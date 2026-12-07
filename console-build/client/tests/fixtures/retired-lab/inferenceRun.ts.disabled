@@ -1,0 +1,223 @@
+import { pointInPolygon, type Det, type FrameInput } from "./pipeline";
+import { preprocess, reidEmbeddings, runYolo, runYoloPrepared, type ReidModel, type YoloModel } from "./ort";
+
+const SIG_W = 160;
+const SIG_H = 90;
+const SIG_PIXELS = SIG_W * SIG_H;
+const SIG_DIFF_T = 24;
+const SIG_CHANGED_FRAC = 0.01;
+const SIG_MAX_CONSEC_SKIPS = 8;
+
+let sigCanvas: HTMLCanvasElement | null = null;
+
+/** Cheap grayscale signature of a captured frame, or null if unavailable. */
+function frameSignature(source: HTMLCanvasElement): Uint8Array | null {
+  if (!sigCanvas) {
+    sigCanvas = document.createElement("canvas");
+    sigCanvas.width = SIG_W;
+    sigCanvas.height = SIG_H;
+  }
+  const g = sigCanvas.getContext("2d", { willReadFrequently: true });
+  if (!g) return null;
+  g.drawImage(source, 0, 0, SIG_W, SIG_H);
+  let data: Uint8ClampedArray;
+  try {
+    data = g.getImageData(0, 0, SIG_W, SIG_H).data;
+  } catch { return null; }
+  const sig = new Uint8Array(SIG_PIXELS);
+  for (let i = 0; i < SIG_PIXELS; i++) {
+    const r = data[i * 4] ?? 0;
+    const gg = data[i * 4 + 1] ?? 0;
+    const b = data[i * 4 + 2] ?? 0;
+    sig[i] = (r * 77 + gg * 150 + b * 29) >> 8;
+  }
+  return sig;
+}
+
+/** Fraction of signature pixels whose grey level moved by more than SIG_DIFF_T. */
+function signatureChange(a: Uint8Array, b: Uint8Array): number {
+  let changed = 0;
+  for (let i = 0; i < SIG_PIXELS; i++) {
+    const d = (a[i] ?? 0) - (b[i] ?? 0);
+    if (d > SIG_DIFF_T || d < -SIG_DIFF_T) changed++;
+  }
+  return changed / SIG_PIXELS;
+}
+
+
+type RunOptions = {
+  ort: any;
+  rack: YoloModel;
+  personModel: YoloModel | null;
+  reidModel: ReidModel | null;
+  caps: HTMLCanvasElement[];
+  vw: number;
+  vh: number;
+  duration: number;
+  sampleFps: number;
+  rackConf: number;
+  personConf: number;
+  personSubsamples?: number;
+  nearRack?: (person: Det) => boolean;
+  skipUnchanged: boolean;
+  mirror: Array<[number, number]>;
+  signal: AbortSignal;
+  capture: (context: CanvasRenderingContext2D, time: number) => Promise<void>;
+  onStart: (total: number) => void;
+  onFrame: (progress: { frame: FrameInput; embeddings: Array<Float32Array | null>; canvas: HTMLCanvasElement; done: number; total: number; skipped: number; elapsedSec: number }) => void;
+};
+
+export async function analyzeVideoSamples(options: RunOptions) {
+  const { ort, rack, personModel, reidModel, caps, vw, vh, duration, sampleFps,
+    rackConf, personConf, skipUnchanged, mirror, signal, capture, onStart, onFrame } = options;
+  if (!Number.isFinite(sampleFps) || sampleFps < 0.5 || sampleFps > 5 || !Number.isFinite(duration)) {
+    throw new Error("Invalid sampling rate or source duration.");
+  }
+  const timings = { capture: 0, rack: 0, person: 0, reid: 0, pipeline: 0 };
+  const time = async <T>(phase: keyof typeof timings, work: () => Promise<T>) => {
+    const started = performance.now();
+    try { return await work(); } finally { timings[phase] += performance.now() - started; }
+  };
+  const capCtx = caps.map((c) => c.getContext("2d", { willReadFrequently: true }));
+  if (!capCtx[0] || !capCtx[1]) throw new Error("Canvas capture unavailable in this browser.");
+  const step = 1 / sampleFps;
+  const subframes = options.personSubsamples ?? 1;
+  const wantedPeople = new Set(["person"]);
+  const weakConfidence = Math.min(personConf, 0.18);
+  const nearRack = options.nearRack;
+  const probe = subframes > 1 ? document.createElement("canvas") : null;
+  if (probe) { probe.width = vw; probe.height = vh; }
+  const probeContext = probe?.getContext("2d", { willReadFrequently: true });
+  if (probe && !probeContext) throw new Error("Could not prepare the person tracking canvas.");
+  let sampleNearby = false;
+  let personProbes = 0;
+  const plan = Math.ceil(duration * sampleFps);
+  if (plan < 2 || plan > 20000) throw new Error("The run needs between 2 and 20,000 samples. Try a shorter video or a lower sampling rate.");
+  const times = Array.from({ length: plan }, (_, i) => i * step);
+  const inputs: FrameInput[] = [];
+  const embeddings: Array<Array<Float32Array | null>> = [];
+  const startTime = performance.now();
+  onStart(plan);
+  // Capture the next sample while the current sample runs inference.
+  // Check the image signature before building any model input.
+  type Prepared = { t: number; cap: HTMLCanvasElement; personBetween: NonNullable<FrameInput["personBetween"]> };
+  const prepareFrame = async (idx: number): Promise<Prepared> => {
+    const t = times[idx]!;
+    const cap = caps[idx % 2] ?? caps[0];
+    const g = capCtx[idx % 2] ?? capCtx[0];
+    if (!cap || !g) throw new Error("Canvas capture unavailable in this browser.");
+    const personBetween: Prepared["personBetween"] = [];
+    if (idx > 0 && probeContext && probe) {
+      const trackNearby = sampleNearby;
+      for (let n = 1; n < subframes; n++) {
+        signal.throwIfAborted();
+        const timeAt = (idx - 1 + n / subframes) * step;
+        await time("capture", () => capture(probeContext, timeAt));
+        if (trackNearby && personModel && nearRack) {
+          const persons = await time("person", () => runYolo(ort, personModel, probe, weakConfidence, wantedPeople));
+          personBetween.push({ t: timeAt, persons: persons.filter(nearRack) });
+          personProbes++;
+        }
+      }
+    }
+    await time("capture", () => capture(g, t));
+    return { t, cap, personBetween };
+  };
+  // Unchanged-frame skip state (see frameSignature above): the
+  // previous ANALYSED frame's signature and detections. A frame
+  // whose signature matches reuses those detections instead of
+  // paying seconds of inference for the same picture again.
+  let prevSig: Uint8Array | null = null;
+  let prevAll: Det[] | null = null;
+  let prevPersons: Det[] | null = null;
+  let prevEmbs: Array<Float32Array | null> = [];
+  let consecSkips = 0;
+  let skippedCount = 0;
+  let prepared: Prepared | null = times.length > 0 ? await prepareFrame(0) : null;
+  for (let i = 0; i < times.length; i++) {
+    signal.throwIfAborted();
+    const cur = prepared;
+    if (!cur) break;
+    const t = cur.t;
+    const cap = cur.cap;
+    // The signature comes from the capture canvas this frame was
+    // already drawn into — no extra seek or capture. It spans
+    // the whole frame, so it covers the person detector too:
+    // a skipped frame reuses the previous frame's person boxes
+    // and embeddings along with its equipment detections.
+    const sig = skipUnchanged ? frameSignature(cap) : null;
+    const changeFrac = sig !== null && prevSig !== null ? signatureChange(sig, prevSig) : null;
+    let nextPromise: Promise<Prepared> | null = null;
+    let all: Det[];
+    let rackInput: ReturnType<typeof preprocess> | null = null;
+    let frameReused = false;
+    if (prevAll !== null && changeFrac !== null && changeFrac < SIG_CHANGED_FRAC && consecSkips < SIG_MAX_CONSEC_SKIPS) {
+      // Same picture as the previous analysed frame: reuse its
+      // detections (person boxes + embeddings are reused below).
+      // Skipped frames don't need a model tensor.
+      all = prevAll;
+      frameReused = true;
+      skippedCount++;
+      consecSkips++;
+      nextPromise = subframes === 1 && i + 1 < times.length && !signal.aborted ? prepareFrame(i + 1) : null;
+      nextPromise?.catch(() => {});
+    } else {
+      rackInput = preprocess(ort, cap, rack);
+      nextPromise = subframes === 1 && i + 1 < times.length && !signal.aborted ? prepareFrame(i + 1) : null;
+      // If the loop ends before the lookahead is consumed, its
+      // late rejection must not surface as unhandled.
+      nextPromise?.catch(() => {});
+      all = await time("rack", () => runYoloPrepared(rack, rackInput!, vw, vh, Math.min(rackConf, 0.25), null));
+      if (sig !== null) { prevSig = sig; consecSkips = 0; }
+      prevAll = all;
+    }
+    const dumbbells = all.filter((d) => d.cls === "dumbbell" && d.conf >= rackConf);
+    // Barbells join the SAME equipment pool as dumbbells — the
+    // pipeline counts, tracks and scores them identically.
+    const barbellDets = all.filter((d) => d.cls === "barbell" && d.conf >= rackConf);
+    const plateDets = all.filter((d) => d.cls === "weight_plate" && d.conf >= rackConf);
+    const plates = plateDets.length;
+    const barbells = barbellDets.length;
+    let persons: FrameInput["persons"] = [];
+    let frameEmbs: Array<Float32Array | null> = [];
+    const pm = personModel;
+    if (frameReused && prevPersons !== null) {
+      // Skipped frame: the whole-frame signature matched, so the
+      // previous analysed frame's person boxes and embeddings
+      // are this frame's too (see frameSignature).
+      persons = prevPersons;
+      frameEmbs = prevEmbs;
+    } else if (pm) {
+      // Worker-mode tensors can be transferred by ORT. Only reuse an
+      // intact tensor with the same detector input dimensions.
+      const shared = pm.inputSize === rack.inputSize && (rackInput?.tensor as { data?: Float32Array } | null)?.data?.byteLength
+        ? rackInput : null;
+      persons = await time("person", () => shared
+        ? runYoloPrepared(pm, shared, vw, vh, weakConfidence, wantedPeople)
+        : runYolo(ort, pm, cap, weakConfidence, wantedPeople));
+      await time("reid", async () => {
+        frameEmbs = Array.from({ length: persons.length }, () => null);
+        if (!reidModel) return;
+        const eligible = persons.flatMap((pd, index) =>
+          pd.conf < personConf || pointInPolygon((pd.x0 + pd.x1) / 2, (pd.y0 + pd.y1) / 2, mirror) ? [] : [{
+            index, box: [pd.x0, pd.y0, pd.x1, pd.y1] as [number, number, number, number],
+          }]);
+        const vectors = await reidEmbeddings(ort, reidModel, cap, eligible.map(item => item.box));
+        eligible.forEach((item, i) => { frameEmbs[item.index] = vectors[i] ?? null; });
+      });
+      prevPersons = persons;
+      prevEmbs = frameEmbs;
+    }
+    sampleNearby = !!nearRack && persons.some(person => person.conf >= personConf && nearRack(person));
+    inputs.push({ t, dumbbells, barbellDets, persons, plates, plateDets, barbells, reused: frameReused, personBetween: cur.personBetween });
+    embeddings.push(frameEmbs);
+    const elapsedSec = (performance.now() - startTime) / 1000;
+    onFrame({ frame: inputs[i]!, embeddings: frameEmbs, canvas: cap, done: i + 1, total: plan, skipped: skippedCount, elapsedSec });
+    prepared = nextPromise ? await nextPromise : i + 1 < times.length ? await prepareFrame(i + 1) : null;
+    // Yield so progress + Stop stay responsive.
+    await new Promise((r) => setTimeout(r, 0));
+  }
+  if (inputs.length !== plan) throw new Error("Video analysis ended before the last expected sample.");
+  signal.throwIfAborted();
+  return { inputs, embeddings, skippedCount, personProbes, timings };
+}

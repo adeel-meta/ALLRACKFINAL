@@ -1,0 +1,4 @@
+ALL Rack Operator Console running at http://localhost:8000
+UI: /home/waisf/Desktop/rack/all-rack/console-export/dist
+Console data: /tmp/allrack-single-contract-o6X5It/console.db
+PASS authenticated upload forwarding, MP4 save, pending Event Log row and range playback in a temporary database

@@ -5,7 +5,7 @@
 - **Root cause of v3 ERROR (fixed in v4):** the kernel had NO dataset attached on Kaggle's side (API showed `datasetDataSources: []`), so `/kaggle/input/allrack-cam04-test-webm` did not exist and the setup cell's `ls` (with `set -e`) died. The `place_dir` logic itself was fine. v4's setup cell auto-discovers the mount under `/kaggle/input/` and falls back to downloading the dataset via the Kaggle API if the mount is absent.
 - **Datasets:** (1) `adeelumer123/allrack-cam04-test-webm` v2 (334 MB) — now also contains `scripts/analyze_slots_2dbox.py` + `slots-cam04-20261124-2dbox.json`. (2) NEW `adeelumer123/allrack-cam04-nov24-video` (208 MB) — contains ONLY the 27.25–35 min segment `seg-27p25-35m.mkv` (MD5 `73159ac58d5a780126f610a958a218d2`, verified after upload). The full 2.1 GB video could NOT be uploaded: the CLI upload kept retrying chunks (3.22 GB sent for a 2.15 GB file, never finished after 17 min) — flaky connection. The segment is all the default test needs; the full video can be added later if the connection improves.
 - **Default run (v4):** Nov-24 segment `seg-27p25-35m.mkv`, `--start-min 0 --end-min 7.75`, 2-D boxes. Event times are segment-relative; the results cell adds 1635 s for absolute video time. Expected: the slot-24 (B6) take at ~27:30 should appear as a TAKE (pre-fix pipeline gave 0 events here). **Pipeline version in v4:** the current `analyze_slots_2dbox.py` already has `person_conf 0.25`, `v3_carry_conf 0.50` and the holder link — if the pipeline-fix agent delivers further changes, swap them in via a dataset-1 version bump (`./kaggle datasets version -p ~/workspace/all-rack/kaggle-dataset -r zip -m "..."`) and re-push the kernel.
-- **test.webm path still works:** set `TARGET = "testwebm"` in cell 1 (rail script, ground truth 8 events).
+- **test.webm path still works:** set `TARGET = "testwebm"` in cell 1 for a historical rail replay. The footage correction below supersedes the earlier acceptance target.
 
 Notebook: **ALL Rack per-slot analysis (GPU)**
 https://www.kaggle.com/code/adeelumer123/all-rack-per-slot-analysis-gpu
@@ -23,8 +23,7 @@ the browser Live Lab.
 Scoring is unchanged: grace **300s**, hold **10s**, carry window **5s**,
 rack conf 0.25 / person conf 0.4. Nothing in the script was modified.
 
-Expected result (ground truth): **8 confirmed events** — takes slots
-17/19/21/23 at 28–29s, returns at 40s/48s/69s, slots 32 → 28 → 32.
+**Correction · 7 Dec 2026.** The old eight-event claim was wrong (slots 17/19/21/23 at 28–29s, returns at 40/48/69s, 32 → 28 → 32). The six-event rail replay contains visually false returns. The grey-cap man picks up one pair of dumbbells around 26–28s and has both at 28.013s. He passes the pair to the seated man, who still holds or presses them at 40.007s, 48.001s and 69.007s. The footage shows one pair pickup and zero re-racks through that window. Exact physical slots are unknown. Adjudicated scores are {}.
 
 ## How to run
 

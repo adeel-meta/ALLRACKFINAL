@@ -1,0 +1,284 @@
+test-webm before {"samples":114,"rawSlotChanges":74,"detector":[36,38],"counted":[30,35],"persistent":[null,null],"slotRange":[31,32],"tracks":40,"groups":9,"unresolved":4,"events":[["RETURN",30,12,0]]}
+item 30 {
+  t: 20,
+  det: {
+    x0: 1286.7550048828125,
+    y0: 429.67279052734375,
+    x1: 1327.23193359375,
+    y1: 442.2129821777344,
+    cls: "dumbbell",
+    conf: 0.8121792078018188,
+  },
+  owner: null,
+  slot: null,
+}
+item 30 {
+  t: 22,
+  det: {
+    x0: 1286.255126953125,
+    y0: 430.11553955078125,
+    x1: 1326.4459228515625,
+    y1: 442.55609130859375,
+    cls: "dumbbell",
+    conf: 0.874646782875061,
+  },
+  owner: null,
+  slot: null,
+}
+item 30 {
+  t: 24,
+  det: {
+    x0: 1286.8135986328125,
+    y0: 430.19366455078125,
+    x1: 1327.1778564453125,
+    y1: 442.737060546875,
+    cls: "dumbbell",
+    conf: 0.7895542979240417,
+  },
+  owner: null,
+  slot: null,
+}
+item 30 {
+  t: 26,
+  det: {
+    x0: 1286.5860595703125,
+    y0: 429.418212890625,
+    x1: 1327.5982666015625,
+    y1: 442.36376953125,
+    cls: "dumbbell",
+    conf: 0.8153804540634155,
+  },
+  owner: null,
+  slot: null,
+}
+item 30 {
+  t: 28,
+  det: {
+    x0: 1285.8131103515625,
+    y0: 430.083251953125,
+    x1: 1327.0645751953125,
+    y1: 443.2922058105469,
+    cls: "dumbbell",
+    conf: 0.8693660497665405,
+  },
+  owner: null,
+  slot: null,
+}
+item 30 {
+  t: 30,
+  det: {
+    x0: 1286.2423095703125,
+    y0: 430.1753845214844,
+    x1: 1327.3798828125,
+    y1: 442.8184509277344,
+    cls: "dumbbell",
+    conf: 0.866605281829834,
+  },
+  owner: null,
+  slot: null,
+}
+item 30 {
+  t: 32,
+  det: {
+    x0: 1286.2552490234375,
+    y0: 429.9623107910156,
+    x1: 1327.1427001953125,
+    y1: 442.6575927734375,
+    cls: "dumbbell",
+    conf: 0.874610185623169,
+  },
+  owner: null,
+  slot: null,
+}
+event [
+  {
+    kind: "RETURN",
+    t: 30,
+    confirmedAt: 32,
+    trackId: 12,
+    itemId: 27,
+    point: [ 1261.9025268554688, 461.0760955810547 ],
+    slot: null,
+    slotCrossing: false,
+  }
+] current {
+  t: 32,
+  det: {
+    x0: 1241.27392578125,
+    y0: 454.4653015136719,
+    x1: 1282.5311279296875,
+    y1: 467.6868896484375,
+    cls: "dumbbell",
+    conf: 0.8090783357620239,
+  },
+  owner: null,
+  slot: null,
+}
+item 30 {
+  t: 34,
+  det: {
+    x0: 1286.5084228515625,
+    y0: 430.29730224609375,
+    x1: 1327.454833984375,
+    y1: 442.9176330566406,
+    cls: "dumbbell",
+    conf: 0.8624510169029236,
+  },
+  owner: null,
+  slot: null,
+}
+test-webm after {"samples":114,"rawSlotChanges":6,"detector":[36,38],"counted":[30,35],"persistent":[34,37],"slotRange":[32,32],"tracks":37,"groups":9,"unresolved":6,"events":[["RETURN",30,12,0]]}
+test2 before {"samples":277,"rawSlotChanges":145,"detector":[32,38],"counted":[22,35],"persistent":[null,null],"slotRange":[26,32],"tracks":95,"groups":11,"unresolved":5,"events":[["RETURN",36,15,0],["RETURN",370,136,0]]}
+item 30 {
+  t: 20,
+  det: {
+    x0: 1286.808837890625,
+    y0: 430.0480041503906,
+    x1: 1326.9134521484375,
+    y1: 442.42431640625,
+    cls: "dumbbell",
+    conf: 0.8495540618896484,
+  },
+  owner: null,
+  slot: null,
+}
+item 30 {
+  t: 22,
+  det: {
+    x0: 1286.7142333984375,
+    y0: 430.0617980957031,
+    x1: 1326.927734375,
+    y1: 442.4103698730469,
+    cls: "dumbbell",
+    conf: 0.8687891960144043,
+  },
+  owner: null,
+  slot: null,
+}
+item 30 {
+  t: 24,
+  det: {
+    x0: 1286.5716552734375,
+    y0: 429.8773193359375,
+    x1: 1326.898193359375,
+    y1: 442.4178466796875,
+    cls: "dumbbell",
+    conf: 0.8567121028900146,
+  },
+  owner: null,
+  slot: null,
+}
+item 30 {
+  t: 26,
+  det: {
+    x0: 1286.407958984375,
+    y0: 430.0074768066406,
+    x1: 1326.66259765625,
+    y1: 442.31378173828125,
+    cls: "dumbbell",
+    conf: 0.8443694114685059,
+  },
+  owner: null,
+  slot: null,
+}
+item 30 {
+  t: 28,
+  det: {
+    x0: 1286.6883544921875,
+    y0: 430.20599365234375,
+    x1: 1327.102783203125,
+    y1: 442.7288818359375,
+    cls: "dumbbell",
+    conf: 0.7866983413696289,
+  },
+  owner: null,
+  slot: null,
+}
+item 30 {
+  t: 30,
+  det: {
+    x0: 1286.912109375,
+    y0: 429.6649475097656,
+    x1: 1326.9462890625,
+    y1: 442.5838928222656,
+    cls: "dumbbell",
+    conf: 0.8565514087677002,
+  },
+  owner: undefined,
+  slot: null,
+}
+item 30 {
+  t: 32,
+  det: {
+    x0: 1286.1622314453125,
+    y0: 429.7682800292969,
+    x1: 1327.3388671875,
+    y1: 442.7918701171875,
+    cls: "dumbbell",
+    conf: 0.8687812089920044,
+  },
+  owner: null,
+  slot: null,
+}
+item 30 {
+  t: 34,
+  det: {
+    x0: 1286.1959228515625,
+    y0: 429.94525146484375,
+    x1: 1327.135986328125,
+    y1: 442.6998291015625,
+    cls: "dumbbell",
+    conf: 0.8691142797470093,
+  },
+  owner: null,
+  slot: null,
+}
+event [
+  {
+    kind: "RETURN",
+    t: 36,
+    confirmedAt: 38,
+    trackId: 20,
+    itemId: 27,
+    point: [ 1261.8028564453125, 461.8391418457031 ],
+    slot: null,
+    slotCrossing: false,
+  }
+] current {
+  t: 38,
+  det: {
+    x0: 1241.2735595703125,
+    y0: 455.2176818847656,
+    x1: 1282.3321533203125,
+    y1: 468.4606018066406,
+    cls: "dumbbell",
+    conf: 0.788465142250061,
+  },
+  owner: null,
+  slot: null,
+}
+event [
+  {
+    kind: "RETURN",
+    t: 370,
+    confirmedAt: 372,
+    trackId: 98,
+    itemId: 23,
+    point: [ 1257.11669921875, 481.7789764404297 ],
+    slot: null,
+    slotCrossing: false,
+  }
+] current {
+  t: 372,
+  det: {
+    x0: 1236.666259765625,
+    y0: 475.5630187988281,
+    x1: 1277.567138671875,
+    y1: 487.99493408203125,
+    cls: "dumbbell",
+    conf: 0.8849040269851685,
+  },
+  owner: null,
+  slot: null,
+}
+test2 after {"samples":277,"rawSlotChanges":24,"detector":[32,38],"counted":[27,35],"persistent":[32,38],"slotRange":[26,32],"tracks":91,"groups":12,"unresolved":7,"events":[["RETURN",36,20,0],["RETURN",370,98,0]]}

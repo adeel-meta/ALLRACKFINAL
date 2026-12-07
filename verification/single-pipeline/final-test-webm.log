@@ -1,0 +1,11 @@
+[0;93m2026-12-07 20:24:30.561994020 [W:onnxruntime:Default, telemetry_1ds.cc:613 operator()] Failed to persist telemetry device ID; using an in-memory identifier[m
+test-webm API samples 30
+test-webm API samples 60
+test-webm API samples 90
+[0;93m2026-12-07 20:27:03.991995521 [W:onnxruntime:Default, telemetry_1ds.cc:613 operator()] Failed to persist telemetry device ID; using an in-memory identifier[m
+30 sampled frames, t=0.97 min, rack=32, 39.6s elapsed
+60 sampled frames, t=1.97 min, rack=32, 77.0s elapsed
+90 sampled frames, t=2.97 min, rack=32, 114.9s elapsed
+114 sampled frames, t=3.77 min, rack=32, 143.4s elapsed
+Wrote 114 samples and 0 events in 143.429s.
+test-webm EXACT PARITY 114 API 149.801 batch 143.429 {'samples': 114, 'minDetected': 36, 'maxDetected': 38, 'overFullFrames': 111, 'detectedTransitions': 22, 'heldExcluded': 18, 'dupesDropped': 133, 'minCounted': 30, 'maxCounted': 35, 'detectedMode': 36, 'carryStarts': 0, 'carryStops': 0, 'carrierMode': 'person', 'trackCount': 40, 'identityCount': 10, 'mergedGroups': 7, 'minSlots': 32, 'maxSlots': 32, 'startSlots': 32, 'endSlots': 32, 'slotFlips': 0}

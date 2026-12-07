@@ -37,17 +37,35 @@ function Login({ onLogin }: { onLogin: () => void }) {
   const [email, setEmail] = useState("adeel@allrack.io");
   const [pass, setPass] = useState("");
   const [err, setErr] = useState("");
-  const submit = (e: FormEvent) => {
+  const [signingIn, setSigningIn] = useState(false);
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!email.trim() || !pass) {
       setErr("Enter your operator email and password.");
       return;
     }
-    onLogin();
+    setSigningIn(true);
+    setErr("");
+    try {
+      const response = await fetch("/operator/session", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password: pass }),
+      });
+      if (response.status === 405 || response.status === 404 || !response.headers.get("content-type")?.includes("application/json")) {
+        throw new Error("This console server is out of date. Stop it, restart with start-console.sh, then refresh this page.");
+      }
+      const data = await response.json();
+      if (!response.ok || !data.authenticated) throw new Error(data.error ?? "Could not sign in.");
+      onLogin();
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : "Could not sign in.");
+    } finally {
+      setSigningIn(false);
+    }
   };
   return (
     <div className="login-wrap">
-      <form className="card login-card" onSubmit={submit}>
+      <form className="card login-card" onSubmit={(e) => void submit(e)}>
         <div className="login-logo"><RackMark size={28} /></div>
         <h1>ALL RACK</h1>
         <p className="sub">Operator console — sign in to review compliance, scoring and the LED board.</p>
@@ -61,9 +79,8 @@ function Login({ onLogin }: { onLogin: () => void }) {
             <input id="loginPass" type="password" autoComplete="current-password" value={pass} onChange={(e) => setPass(e.target.value)} />
             {err && <p className="err">{err}</p>}
           </div>
-          <button className="btn" type="submit" style={{ justifyContent: "center", padding: "11px 16px" }}>Sign In to Console</button>
+          <button className="btn" type="submit" disabled={signingIn} style={{ justifyContent: "center", padding: "11px 16px" }}>{signingIn ? "Signing in…" : "Sign In to Console"}</button>
           <p style={{ fontSize: 11.5, color: "var(--muted)", lineHeight: 1.55, textAlign: "center" }}>
-            Demo operator build for the ALL Rack client demo — any password signs in.
             All console data is stored on the server and persists between visits.
           </p>
         </div>
@@ -74,7 +91,14 @@ function Login({ onLogin }: { onLogin: () => void }) {
 
 export function App() {
   const queryClient = useQueryClient();
-  const [authed, setAuthed] = useState(() => sessionStorage.getItem("allrack-auth") === "1");
+  const [authed, setAuthed] = useState<boolean | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch("/operator/session", { signal: controller.signal, cache: "no-store" })
+      .then(async response => setAuthed(response.ok && (await response.json()).authenticated === true))
+      .catch(() => { if (!controller.signal.aborted) setAuthed(false); });
+    return () => controller.abort();
+  }, []);
   const [page, setPage] = useState<PageId>("dashboard");
   const [menuOpen, setMenuOpen] = useState(false);
   const [theme, setTheme] = useState<"light" | "dark">(() => {
@@ -104,8 +128,9 @@ export function App() {
 
   const state = useQuery({
     queryKey: ["state"],
-    queryFn: () => api.getState({}),
-    enabled: authed,
+    queryFn: () => api.getState({ compact: true }),
+    enabled: authed === true,
+    refetchInterval: 2000,
   });
 
   const seed = useMutation({
@@ -120,11 +145,11 @@ export function App() {
     }
   }, [authed, state.data, seed]);
 
+  if (authed === null) return <p className="sub">Loading console…</p>;
   if (!authed) {
     return (
       <Login
         onLogin={() => {
-          sessionStorage.setItem("allrack-auth", "1");
           setAuthed(true);
         }}
       />
@@ -132,7 +157,7 @@ export function App() {
   }
 
   const data = state.data;
-  const pendingCount = data?.events.filter((e) => e.status === "pending").length ?? 0;
+  const pendingCount = data?.ledger.pending ?? 0;
   const groups = [...new Set(PAGES.map((p) => p.group))];
   const pageLabel = PAGES.find((p) => p.id === page)?.label ?? "Dashboard";
   const go = (p: string) => {
@@ -168,7 +193,8 @@ export function App() {
             <div><b>Adeel Umer</b><span>Console Admin</span></div>
           </div>
           <button className="signout" onClick={() => {
-            sessionStorage.removeItem("allrack-auth");
+            void fetch("/operator/session", { method: "DELETE" }).catch(() => {});
+            queryClient.clear();
             setAuthed(false);
           }}>
             Sign Out

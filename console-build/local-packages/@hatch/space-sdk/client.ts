@@ -4,7 +4,7 @@ import { QueryClient } from "@tanstack/react-query";
 export const spaceQueryClient = new QueryClient();
 
 export type ApiRequest<TActions, TName extends keyof TActions> = TActions[TName] extends {
-  request: { _output: infer O };
+  request: { _input: infer O };
 }
   ? O
   : never;

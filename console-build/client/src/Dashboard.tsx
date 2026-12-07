@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { api } from "./api";
 import {
 Avatar,
 IMGS,
@@ -19,34 +20,22 @@ function Kpi({ label, tag, num, foot, tone }: { label: string; tag: string; num:
   );
 }
 
-function zoneCards(state: State) {
-  const names = [...new Set(state.events.map((e) => e.zone))];
-  return names.map((name) => {
-    const ev = state.events.filter((e) => e.zone === name);
-    const plus = ev.filter((e) => e.pts > 0).length;
-    const minus = ev.filter((e) => e.pts < 0).length;
-    const denom = plus + minus;
-    return {
-      name,
-      events: ev.length,
-      open: ev.filter((e) => e.status === "escalated" || e.status === "pending").length,
-      pct: denom ? (plus / denom) * 100 : 0,
-    };
-  });
-}
-
 export function Dashboard({ state }: { state: State }) {
-  const pending = state.events.filter((e) => e.status === "pending").length;
-  const openEsc = state.events.filter((e) => e.status === "escalated").length;
-  const plus = state.events.filter((e) => e.pts > 0).length;
-  const minus = state.events.filter((e) => e.pts < 0).length;
-  const total = state.events.length;
-  const zones = zoneCards(state);
+  const { total, pending, escalated: openEsc, plus, minus, zones } = state.ledger;
+  const [exporting, setExporting] = useState(false);
 
-  const exportReport = () => {
+  const exportReport = async () => {
+    setExporting(true);
+    try {
+      const events: State["events"] = [];
+      while (true) {
+        const page = await api.listEvents({ offset: events.length, limit: 200 });
+        events.push(...page.events);
+        if (!page.events.length || events.length >= page.matched) break;
+      }
     const rows = [
       "event_id,time,member,zone,equipment,type,status,points,confidence,duration",
-      ...state.events.map((e) =>
+      ...events.map((e) =>
         [e.id, e.timeLabel, e.memberName, e.zone, e.equip, e.type, e.status, e.pts, e.conf, e.dur]
           .map((v) => `"${String(v).replace(/"/g, '""')}"`)
           .join(","),
@@ -54,6 +43,11 @@ export function Dashboard({ state }: { state: State }) {
     ];
     downloadFile("all-rack-daily-report.csv", rows.join("\n"));
     toast("Daily compliance report exported as CSV.");
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Could not export the event ledger.");
+    } finally {
+      setExporting(false);
+    }
   };
 
   return (
@@ -63,9 +57,9 @@ export function Dashboard({ state }: { state: State }) {
           <h1>Compliance Report</h1>
           <p className="sub">{total ? `${total} events in the ledger` : "No events in the ledger yet"} · CAM 04 dumbbell rack</p>
         </div>
-        <button className="btn" onClick={exportReport}>
+        <button className="btn" disabled={exporting} onClick={() => void exportReport()}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v12M7 10l5 5 5-5" /><path d="M4 21h16" /></svg>
-          Export Report
+          {exporting ? "Exporting…" : "Export Report"}
         </button>
       </div>
 
@@ -99,8 +93,8 @@ export function Dashboard({ state }: { state: State }) {
 
       <div className="card">
         <div className="card-head">
-          <div><h3>Audit Ledger</h3><p className="sub">Every scored take &amp; return event, newest first</p></div>
-          <span className="chip gray">{state.events.length} events</span>
+          <div><h3>Audit Ledger</h3><p className="sub">Recent ledger events, newest first</p></div>
+          <span className="chip gray">{total} events</span>
         </div>
         <div className="rows-head ledger-head">
           <span>Time</span><span>Zone / Equipment</span><span>Member</span><span>Status</span><span className="col-num">Points</span>

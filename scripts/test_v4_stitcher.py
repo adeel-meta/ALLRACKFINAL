@@ -3,14 +3,15 @@ Tests: gallery_best_corr, gallery_add, dedup_person_boxes, and the
 v4 matching rules (one-to-one, distance-first, colour veto).
 Run: .venv/bin/python scripts/test_v4_stitcher.py
 """
-import sys, cv2, numpy as np
-sys.path.insert(0, "/home/hatch/workspace/all-rack/scripts")
-import importlib.util
-spec = importlib.util.spec_from_file_location(
-    "v4mod", "/home/hatch/workspace/all-rack/scripts/analyze_slots_2dbox_v4.py")
+from pathlib import Path
+import sys
+
+import cv2
+import numpy as np
+
 # The module has heavy top-level imports (ultralytics etc.) — load it
 # only for the pure helpers by exec'ing just the needed defs.
-src = open("/home/hatch/workspace/all-rack/scripts/analyze_slots_2dbox_v4.py").read()
+src = (Path(__file__).resolve().parents[1] / "verification/single-pipeline/retired-python/analyze_slots_2dbox_v4.py.disabled").read_text()
 ns = {"cv2": cv2, "np": np}
 # exec only the helper defs (they are self-contained)
 for name in ["gallery_best_corr", "gallery_add", "_box_iou", "dedup_person_boxes"]:

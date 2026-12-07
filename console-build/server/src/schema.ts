@@ -57,6 +57,7 @@ export const members = sqliteTable("members", {
 export const events = sqliteTable("events", {
   id: text("id").primaryKey(),
   timeLabel: text("time_label").notNull(),
+  verifiedMemberId: integer("verified_member_id"),
   memberName: text("member_name").notNull(),
   zone: text("zone").notNull(),
   equip: text("equip").notNull(),
@@ -95,6 +96,8 @@ export const dailyLogs = sqliteTable("daily_logs", {
 
 export const evalRuns = sqliteTable("eval_runs", {
   id: integer("id").primaryKey({ autoIncrement: true }),
+  /** Client idempotency key so a finished inference is not logged twice on retry. */
+  runKey: text("run_key").unique(),
   sourceName: text("source_name").notNull(),
   videoName: text("video_name").notNull().default(""),
   rackFull: integer("rack_full").notNull(),

@@ -2,8 +2,10 @@
 
 import asyncio
 import hashlib
+import json
 from collections import OrderedDict
 from importlib.util import find_spec
+from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from starlette.concurrency import run_in_threadpool
@@ -15,6 +17,10 @@ create_lock = asyncio.Lock()
 MAX_SESSIONS = 8
 MAX_MODEL_BYTES = 128_000_000
 MAX_INPUT_BYTES = 32_000_000
+THREADS = 2
+ROOT = Path(__file__).resolve().parent.parent
+MANIFEST = json.loads((ROOT / "model-manifest.json").read_text())
+BUNDLED = {model["sha256"]: ROOT / model["file"] for model in MANIFEST.values()}
 
 
 def cached(id: str):
@@ -28,7 +34,8 @@ def make_session(body: bytes):
     import onnxruntime as ort
 
     options = ort.SessionOptions()
-    options.intra_op_num_threads = 2
+    options.intra_op_num_threads = THREADS
+    options.add_session_config_entry("session.intra_op.allow_spinning", "0")
     options.inter_op_num_threads = 1
     session = ort.InferenceSession(body, options, providers=["CPUExecutionProvider"])
     inputs = session.get_inputs()
@@ -55,12 +62,41 @@ def check_body_size(request: Request, limit: int):
 
 @router.get("/api/native-infer/health")
 async def native_health():
-    return {"ok": find_spec("onnxruntime") is not None, "cached": len(sessions)}
+    return {"ok": find_spec("onnxruntime") is not None, "cached": len(sessions),
+            "threads": THREADS, "provider": "CPUExecutionProvider"}
+
+
+def store(id: str, entry):
+    sessions[id] = entry
+    if len(sessions) > MAX_SESSIONS:
+        # Preserve the shipped sessions when arbitrary local models are used.
+        victim = next(key for key in sessions if key not in BUNDLED)
+        del sessions[victim]
+
+
+def load_bundled(path: Path, expected_id: str):
+    body = path.read_bytes()
+    if hashlib.sha256(body).hexdigest() != expected_id:
+        raise ValueError("Model manifest mismatch")
+    return make_session(body)
 
 
 @router.get("/api/native-infer/has")
 async def native_has(id: str):
     entry = cached(id)
+    path = BUNDLED.get(id)
+    if not entry and path is not None and path.is_file():
+        async with create_lock:
+            entry = cached(id)
+            if not entry:
+                try:
+                    entry = await run_in_threadpool(load_bundled, path, id)
+                except (ImportError, ValueError, OSError):
+                    pass  # The browser can load the shipped asset as a fallback.
+                except Exception:
+                    pass
+                else:
+                    store(id, entry)
     if entry:
         return {"has": True, "found": True, "id": id, **entry[1]}
     return {"has": False, "found": False}
@@ -86,7 +122,10 @@ async def native_create(request: Request, id: str = ""):
     if len(body) > MAX_MODEL_BYTES:
         raise HTTPException(413, "Model upload is too large")
 
-    id = id or hashlib.sha256(body).hexdigest()
+    digest = await run_in_threadpool(lambda: hashlib.sha256(body).hexdigest())
+    if id and id != digest:
+        raise HTTPException(400, "Model checksum does not match its cache ID")
+    id = digest
     async with create_lock:
         entry = cached(id)
         if not entry:
@@ -96,9 +135,7 @@ async def native_create(request: Request, id: str = ""):
                 raise HTTPException(503, "Native ONNX Runtime is unavailable") from None
             except Exception:
                 raise HTTPException(400, "Could not load the ONNX model") from None
-            sessions[id] = entry
-            if len(sessions) > MAX_SESSIONS:
-                sessions.popitem(last=False)
+            store(id, entry)
 
     return {"id": id, **entry[1]}
 

@@ -1,10 +1,11 @@
 services:
   postgres:
+    profiles: [postgres]
     image: postgres:16
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-allrack}
       POSTGRES_USER: ${POSTGRES_USER:-allrack}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD for the local stack}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
     ports:
       - "127.0.0.1:5433:5432"
     volumes:
@@ -28,6 +29,7 @@ services:
       - ./test-clips:/srv/all-rack/test-clips:ro
       - ./scripts:/srv/all-rack/scripts:ro
       - ./weights:/srv/all-rack/weights:ro
+      - ./models/yolo26n-reid.onnx:/srv/all-rack/models/yolo26n-reid.onnx:ro
       - ./yolov8n.pt:/srv/all-rack/yolov8n.pt:ro
 
   frontend:
@@ -37,6 +39,9 @@ services:
     environment:
       CONSOLE_HOST: 0.0.0.0
       BACKEND_INTERNAL_URL: http://backend:8000
+      CONSOLE_LOCAL_PROXY: "1"
+      ALLRACK_OPERATOR_EMAIL: ${ALLRACK_OPERATOR_EMAIL:-}
+      ALLRACK_OPERATOR_PASSWORD: ${ALLRACK_OPERATOR_PASSWORD:-}
     ports:
       - "127.0.0.1:3001:8130"
     volumes:
@@ -47,7 +52,7 @@ services:
   caddy:
     image: caddy:2
     ports:
-      - "0.0.0.0:18082:18082"
+      - "127.0.0.1:18082:18082"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
     depends_on:

@@ -14,5 +14,10 @@
 !console-export/Dockerfile
 !console-export/local-api.js
 !console-export/native-ort-bridge.js
-!console-export/dist/
-!console-export/dist/**
+!console-build/client/
+!console-build/client/build-local.mjs
+!console-build/client/index.html
+!console-build/client/src/
+!console-build/client/src/**
+console-build/client/src/assets/models/cam04cctv-v1.onnx
+!model-manifest.json

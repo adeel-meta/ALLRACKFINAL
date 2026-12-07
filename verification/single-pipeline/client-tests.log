@@ -1,0 +1,61 @@
+bun test v1.4.5 (a7733435c)
+
+console-build/client/tests/physicalSlots.test.ts:
+(pass) visible equipment survives person overlap; an occluded vacancy is unknown [5.97ms]
+(pass) one equipment centre fills one cell; an overlapping neighbour can be unknown [0.26ms]
+(pass) visible EMPTY time pauses across occlusion, resets on occupancy and requires ten seconds at startup [1.44ms]
+(pass) stable motion and weak observations maintain a track without creating weak-only IDs [1.24ms]
+(pass) near-rack observations bridge a gap without increasing rack sample count [10.56ms]
+(pass) scores a late return to the actual re-racker and clips from pickup through re-rack [20.54ms]
+(pass) a bench handoff and a coincidental slot refill keep the original taker [7.58ms]
+(pass) two items can share a carrier without reusing one item crossing for both slots [5.82ms]
+(pass) an item first detected in a visible person's hand can have an unknown slot [4.85ms]
+(pass) a person first seen with equipment does not create a rack pickup [0.91ms]
+(pass) occlusion and a person walking across a stationary item create no events [1.39ms]
+(pass) a return with an unknown slot can close the sole expired take [6.00ms]
+(pass) event evidence follows the take ID across unknown or different slot IDs [4.60ms]
+(pass) a placement without a matching pickup gets review footage and keeps zero points [1.49ms]
+(pass) a machine placement masks the slot and cannot close the take [2.70ms]
+
+console-build/client/tests/preview.test.ts:
+(pass) pixels and overlay stay synchronized even as ping-pong captures are reused [0.22ms]
+(pass) missing preview context cannot publish boxes over stale pixels [0.16ms]
+
+console-build/client/tests/trackingDisplay.test.ts:
+(pass) a lost person without ReID evidence cannot reuse a retained ID [0.24ms]
+(pass) ReID recovers a retained ID at thirty seconds and expires it afterwards [0.46ms]
+(pass) rack presence requires three real observations; brief misses remain unknown [0.25ms]
+(pass) reused frames cannot confirm a new rack detection or advance EMPTY [0.21ms]
+(pass) projection jitter needs three agreeing observations [0.12ms]
+(pass) long-gap reuse rejects conflicting appearance and ambiguous same-position matches [0.21ms]
+(pass) strong ReID can recover a person away from the old box before thirty seconds [0.14ms]
+(pass) stationary display boxes bridge one missing sample and expire with their last-seen timestamp [0.14ms]
+(pass) display continuity never keeps a moving item after it is missed [0.05ms]
+(pass) calibrated machine and plate-rack zones count each unambiguous plate once [1.81ms]
+
+console-build/client/tests/nativeOrt.test.ts:
+(pass) remote hosts never send tensors or model bytes [0.67ms]
+(pass) healthy native service receives original tensor and returns validated results [5.33ms]
+(pass) cached models do not upload again [0.54ms]
+(pass) unavailable service short circuits without model upload [0.16ms]
+Native model unavailable; using browser inference. warn: Invalid native model metadata
+      at metadata (/home/waisf/Desktop/rack/all-rack/console-build/client/src/live/nativeOrt.ts:13:56)
+      at <anonymous> (/home/waisf/Desktop/rack/all-rack/console-build/client/src/live/nativeOrt.ts:42:16)
+      at async <anonymous> (/home/waisf/Desktop/rack/all-rack/console-build/client/tests/nativeOrt.test.ts:67:31)
+
+(pass) invalid model metadata falls back before inference [0.25ms]
+Native inference unavailable; switching this model to browser inference. warn: Incomplete native output
+      at run (/home/waisf/Desktop/rack/all-rack/console-build/client/src/live/nativeOrt.ts:67:86)
+      at async <anonymous> (/home/waisf/Desktop/rack/all-rack/console-build/client/tests/nativeOrt.test.ts:77:26)
+
+(pass) failed native output retries same frame in browser once: {"malformed":true} [1.58ms]
+Native inference unavailable; switching this model to browser inference. warn: Native inference failed
+      at run (/home/waisf/Desktop/rack/all-rack/console-build/client/src/live/nativeOrt.ts:60:41)
+      at async <anonymous> (/home/waisf/Desktop/rack/all-rack/console-build/client/tests/nativeOrt.test.ts:77:26)
+
+(pass) failed native output retries same frame in browser once: {"missing":true} [0.21ms]
+
+ 34 pass
+ 0 fail
+ 152 expect() calls
+Ran 34 tests across 4 files. [311.00ms]

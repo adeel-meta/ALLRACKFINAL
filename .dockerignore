@@ -6,3 +6,4 @@
 !backend/requirements.txt
 !backend/static/
 !backend/static/**
+!model-manifest.json

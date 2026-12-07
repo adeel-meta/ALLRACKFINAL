@@ -1,0 +1,6 @@
+[0;93m2026-12-07 20:29:27.070461457 [W:onnxruntime:Default, telemetry_1ds.cc:613 operator()] Failed to persist telemetry device ID; using an in-memory identifier[m
+.....
+----------------------------------------------------------------------
+Ran 5 tests in 0.001s
+
+OK

@@ -1,0 +1,313 @@
+{
+  "test-webm": {
+    "identical": true,
+    "sha256WithoutElapsedSeconds": "871bd805bb3d264f181b5316e8b113c45ae3d938c09a463bd3cf6782ef3fe560",
+    "processingSeconds": {
+      "api": 149.801,
+      "batch": 143.429
+    },
+    "diagnostics": {
+      "samples": 114,
+      "minDetected": 36,
+      "maxDetected": 38,
+      "overFullFrames": 111,
+      "detectedTransitions": 22,
+      "heldExcluded": 18,
+      "dupesDropped": 133,
+      "minCounted": 30,
+      "maxCounted": 35,
+      "detectedMode": 36,
+      "carryStarts": 0,
+      "carryStops": 0,
+      "carrierMode": "person",
+      "trackCount": 40,
+      "identityCount": 10,
+      "mergedGroups": 7,
+      "minSlots": 32,
+      "maxSlots": 32,
+      "startSlots": 32,
+      "endSlots": 32,
+      "slotFlips": 0
+    },
+    "rawSlotChanges": 6,
+    "carryingWindowsByTrack": {
+      "1": [
+        [
+          18.0,
+          24.0
+        ],
+        [
+          30.0,
+          36.0
+        ]
+      ],
+      "12": [
+        [
+          18.0,
+          18.0
+        ],
+        [
+          22.0,
+          22.0
+        ]
+      ],
+      "17": [
+        [
+          28.0,
+          28.0
+        ]
+      ],
+      "16": [
+        [
+          30.0,
+          30.0
+        ],
+        [
+          42.0,
+          44.0
+        ],
+        [
+          50.0,
+          50.0
+        ]
+      ],
+      "28": [
+        [
+          44.0,
+          52.0
+        ],
+        [
+          108.0,
+          108.0
+        ]
+      ],
+      "40": [
+        [
+          78.0,
+          78.0
+        ]
+      ],
+      "70": [
+        [
+          154.0,
+          154.0
+        ]
+      ]
+    },
+    "events": [],
+    "netPoints": 0
+  },
+  "test2": {
+    "identical": true,
+    "sha256WithoutElapsedSeconds": "71466f56ae3de4b563f433fba103a315e880701de2b7263e700f70f88212d97e",
+    "processingSeconds": {
+      "api": 355.523,
+      "batch": 245.356
+    },
+    "diagnostics": {
+      "samples": 277,
+      "minDetected": 32,
+      "maxDetected": 38,
+      "overFullFrames": 244,
+      "detectedTransitions": 57,
+      "heldExcluded": 173,
+      "dupesDropped": 301,
+      "minCounted": 27,
+      "maxCounted": 35,
+      "detectedMode": 36,
+      "carryStarts": 1,
+      "carryStops": 0,
+      "carrierMode": "person",
+      "trackCount": 99,
+      "identityCount": 15,
+      "mergedGroups": 13,
+      "minSlots": 26,
+      "maxSlots": 32,
+      "startSlots": 32,
+      "endSlots": 32,
+      "slotFlips": 12
+    },
+    "rawSlotChanges": 24,
+    "carryingWindowsByTrack": {
+      "3": [
+        [
+          22.0,
+          28.0
+        ],
+        [
+          34.0,
+          36.0
+        ],
+        [
+          46.0,
+          56.0
+        ]
+      ],
+      "17": [
+        [
+          22.0,
+          22.0
+        ]
+      ],
+      "26": [
+        [
+          32.0,
+          32.0
+        ]
+      ],
+      "22": [
+        [
+          36.0,
+          40.0
+        ]
+      ],
+      "62": [
+        [
+          148.0,
+          148.0
+        ],
+        [
+          178.0,
+          178.0
+        ]
+      ],
+      "74": [
+        [
+          152.0,
+          152.0
+        ]
+      ],
+      "162": [
+        [
+          330.0,
+          332.0
+        ]
+      ],
+      "174": [
+        [
+          336.0,
+          368.0
+        ]
+      ],
+      "175": [
+        [
+          336.0,
+          346.0
+        ],
+        [
+          350.0,
+          352.0
+        ],
+        [
+          356.0,
+          356.0
+        ],
+        [
+          360.0,
+          360.0
+        ]
+      ],
+      "195": [
+        [
+          374.0,
+          376.0
+        ],
+        [
+          452.0,
+          452.0
+        ],
+        [
+          456.0,
+          456.0
+        ],
+        [
+          460.0,
+          460.0
+        ],
+        [
+          466.0,
+          468.0
+        ]
+      ],
+      "224": [
+        [
+          472.0,
+          474.0
+        ]
+      ],
+      "298": [
+        [
+          550.0,
+          552.0
+        ]
+      ]
+    },
+    "events": [
+      {
+        "t": 36.0,
+        "kind": "TAKE",
+        "confirmedAt": 38.0,
+        "trackId": 22,
+        "slot": null,
+        "carryTime": 36.0,
+        "takeId": 1,
+        "durationSec": null,
+        "points": 0,
+        "scored": false,
+        "confirmed": true,
+        "evidence": "carrying",
+        "from": 32,
+        "to": 32,
+        "pickupGroup": 1,
+        "holderTrackId": null,
+        "label": "Take \u00b7 slot unknown",
+        "note": "Track 22 began carrying equipment at the rack.",
+        "identity": "P7",
+        "clip": "event-0.mp4",
+        "windows": [
+          {
+            "start": 36.0,
+            "end": 46.0
+          },
+          {
+            "start": 336.0,
+            "end": 346.0
+          }
+        ]
+      },
+      {
+        "t": 336.0,
+        "kind": "MISSING",
+        "confirmedAt": null,
+        "trackId": 22,
+        "slot": null,
+        "carryTime": 36.0,
+        "takeId": 1,
+        "durationSec": 300,
+        "points": -1,
+        "scored": true,
+        "confirmed": true,
+        "evidence": "carrying",
+        "from": 32,
+        "to": 32,
+        "pickupGroup": 1,
+        "holderTrackId": null,
+        "label": "Not returned \u00b7 grace expired",
+        "note": "Grace expired. This pickup remains eligible for a late return.",
+        "identity": "P7",
+        "clip": "event-0.mp4",
+        "windows": [
+          {
+            "start": 36.0,
+            "end": 46.0
+          },
+          {
+            "start": 336.0,
+            "end": 346.0
+          }
+        ]
+      }
+    ],
+    "netPoints": -1
+  }
+}

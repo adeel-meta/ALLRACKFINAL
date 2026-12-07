@@ -9160,6 +9160,7 @@ var DATA_DIR = resolve2(ROOT, process.env.CONSOLE_DATA_DIR ?? "../console-export
 var DB_PATH = resolve2(DATA_DIR, "console.db");
 var CLIPS_DIR = clipsDir(DATA_DIR);
 var MAX_CLIP_BYTES = 80 * 1024 * 1024;
+var MAX_SOURCE_BYTES = 1024 * 1024 * 1024;
 mkdirSync(DATA_DIR, { recursive: true });
 mkdirSync(CLIPS_DIR, { recursive: true });
 var sqlite = new Database2(DB_PATH);
@@ -9415,7 +9416,7 @@ try {
     port: PORT,
     hostname: process.env.CONSOLE_HOST ?? "127.0.0.1",
     idleTimeout: 120,
-    maxRequestBodySize: MAX_CLIP_BYTES,
+    maxRequestBodySize: MAX_SOURCE_BYTES + 32 * 1024 * 1024,
     async fetch(req) {
       const url = new URL(req.url);
       const apiResponse = await localApi(req, url);

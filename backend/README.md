@@ -1,5 +1,18 @@
 # ALL Rack — Operator Console
 
+## Python video analysis
+
+The operator console on port 8000 uses the local Python service on port 8001 for video inference. `backend/pipeline/all_rack_pipeline.py::process_video` owns the analysis and is shared by the Lab, `scripts/run_allrack.py` and the compatibility `analyze_slots*.py` commands.
+
+From the checkout, `bash start-console.sh` launches the console and local service. The `backend/requirements-native.txt` environment needs FFmpeg and FFprobe available on PATH.
+
+```bash
+.venv-native/bin/python scripts/run_allrack.py test-clips/test.webm --sample-fps .5 --out-dir outputs/my-new-analysis
+```
+
+The Lab creates one job with `POST /api/video-analysis/jobs`, then uploads the video to that same job in 8 MiB `PUT /api/video-analysis/jobs/{id}/source` chunks. Each chunk carries `Content-Range: bytes start-end/total`; the final chunk starts analysis. A single whole-file PUT remains supported. Poll `GET /api/video-analysis/jobs/{id}`; each new `progress.done` value has a matching JPEG at `GET /api/video-analysis/jobs/{id}/preview/{done}`. Retrieve `result` and `clips/{name}` after completion. Only one analysis runs at a time; completed jobs remain available until the client releases them or starts the next job. The full contract and calibration options are in the [single-pipeline report](../verification/single-pipeline/REPORT.md).
+
+
 Figma UI + working FastAPI backend + Evaluation/Testing page. One deployable unit.
 
 ## Run
@@ -33,7 +46,7 @@ Demo login (Figma sample credentials): `admin@apexfitness.com` / `ApexFleet2025!
 - `GET /api/dashboard`, `/api/history`, `/api/events`, `/api/members`, `/api/led`, `/api/roi`
 - `GET/POST /api/settings`, `POST /api/members`
 - `GET /api/videos` — the 5× ~2 GB CAM 04 .mkv + test clips (size + duration)
-- `POST /api/evaluate` — multipart: `file` (upload) **or** `source` (a path from `/api/videos`), plus `start_min`, `end_min`, `hold_seconds` (default 10), `rack_full` (32), `grace_seconds` (300), `process_every` (12), `calib_seconds` (10). Calibrates the 32 rail slots from a full-rack frame, then runs the per-slot analysis (`analyze_slots.py`). Returns a `job_id`.
+- `POST /api/evaluate` — multipart: `file` (upload) **or** `source` (a path from `/api/videos`), plus `start_min`, `end_min`, `hold_seconds` (default 10), `rack_full` (32), `grace_seconds` (300), `process_every` (12), `calib_seconds` (10). Runs the shared Python pipeline and returns a `job_id`. Without a physical calibration it uses projection diagnostics.
 - `GET /api/evaluate/{job_id}` — status (`running`/`done`/`interrupted`/`failed`), progress (sampled frames, last rack), and the full result when done.
 - `GET /api/evaluate` — list jobs. `GET /api/evaluate/{job_id}/per_frame` — the incremental `per_frame.csv`.
 

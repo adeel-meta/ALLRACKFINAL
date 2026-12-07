@@ -1,0 +1,23 @@
+{
+  "weights/cam04cctv-v1.onnx": {
+    "bytes": 81712564,
+    "md5": "e7595a80d3ab75c32e2b6d051e080e58"
+  },
+  "weights/cam04cctv-v1.pt": {
+    "bytes": 44023193,
+    "md5": "af0db6be6706ab2e820dff8a939d4c10"
+  },
+  "weights/yolov8n.pt": {
+    "bytes": 6479594,
+    "md5": "36a7051acd86ad4edba47bb562e3c80c"
+  },
+  "weights/yolov8n.onnx": {
+    "bytes": 12746222,
+    "md5": "b3a0ba9e9ef0c6bd8536667f28d15282"
+  },
+  "models/yolo26n-reid.onnx": {
+    "bytes": 9873245,
+    "md5": "6d01b3f9cd3f166a4fdca8cc3ec3039f"
+  },
+  "rack_model_classes": "{0: 'dumbbell', 1: 'weight_plate', 2: 'barbell'}"
+}

@@ -5,12 +5,14 @@ Live Lab counted-set fix (held exclusion >=60% inside a person box;
 same-class double-box dedup IoU > 0.30). Run:
   .venv/bin/python scripts/test_counted_rack.py
 """
-import sys
+import ast
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from analyze_segment import counted_rack_level  # noqa: E402
+source = Path(__file__).resolve().parents[1] / "verification/single-pipeline/retired-python/analyze_segment.py.disabled"
+names = {"_iou", "_frac_inside", "counted_rack_level"}
+module = ast.parse(source.read_text())
+helpers = ast.Module(body=[node for node in module.body if isinstance(node, ast.FunctionDef) and node.name in names], type_ignores=[])
+exec(compile(helpers, str(source), "exec"))
 
 
 def box(x0, y0, x1, y1, cls="dumbbell"):

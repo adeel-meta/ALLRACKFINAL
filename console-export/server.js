@@ -1,8 +1,7 @@
 // @bun
 // server-local.ts
-import { localApi } from "./local-api.js";
-import { mkdirSync } from "fs";
-import { resolve, sep } from "path";
+import { existsSync, mkdirSync, renameSync, unlinkSync } from "fs";
+import { resolve as resolve2, sep } from "path";
 import { Database as Database2 } from "bun:sqlite";
 
 // node_modules/drizzle-orm/bun-sqlite/driver.js
@@ -2042,6 +2041,11 @@ class TransactionRollbackError extends DrizzleError {
   constructor() {
     super({ message: "Rollback" });
   }
+}
+
+// node_modules/drizzle-orm/sql/functions/aggregate.js
+function count(expression) {
+  return sql`count(${expression || sql.raw("*")})`.mapWith(Number);
 }
 
 // node_modules/drizzle-orm/sqlite-core/view-base.js
@@ -4515,7 +4519,6 @@ var string = (params) => {
 var integer2 = /^-?\d+$/;
 var number = /^-?\d+(?:\.\d+)?$/;
 var boolean = /^(?:true|false)$/i;
-var _null = /^null$/i;
 var lowercase = /^[^A-Z]*$/;
 var uppercase = /^[^a-z]*$/;
 
@@ -5417,23 +5420,6 @@ var $ZodBoolean = /* @__PURE__ */ $constructor("$ZodBoolean", (inst, def) => {
     return payload;
   };
 });
-var $ZodNull = /* @__PURE__ */ $constructor("$ZodNull", (inst, def) => {
-  $ZodType.init(inst, def);
-  inst._zod.pattern = _null;
-  inst._zod.values = new Set([null]);
-  inst._zod.parse = (payload, _ctx) => {
-    const input = payload.value;
-    if (input === null)
-      return payload;
-    payload.issues.push({
-      expected: "null",
-      code: "invalid_type",
-      input,
-      inst
-    });
-    return payload;
-  };
-});
 var $ZodUnknown = /* @__PURE__ */ $constructor("$ZodUnknown", (inst, def) => {
   $ZodType.init(inst, def);
   inst._zod.parse = (payload) => payload;
@@ -5923,132 +5909,6 @@ function handleIntersectionResults(result, left, right) {
   result.value = merged.data;
   return result;
 }
-var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
-  $ZodType.init(inst, def);
-  inst._zod.parse = (payload, ctx) => {
-    const input = payload.value;
-    if (!isPlainObject(input)) {
-      payload.issues.push({
-        expected: "record",
-        code: "invalid_type",
-        input,
-        inst
-      });
-      return payload;
-    }
-    const proms = [];
-    const values = def.keyType._zod.values;
-    if (values) {
-      payload.value = {};
-      const recordKeys = new Set;
-      for (const key of values) {
-        if (typeof key === "string" || typeof key === "number" || typeof key === "symbol") {
-          recordKeys.add(typeof key === "number" ? key.toString() : key);
-          const keyResult = def.keyType._zod.run({ value: key, issues: [] }, ctx);
-          if (keyResult instanceof Promise) {
-            throw new Error("Async schemas not supported in object keys currently");
-          }
-          if (keyResult.issues.length) {
-            payload.issues.push({
-              code: "invalid_key",
-              origin: "record",
-              issues: keyResult.issues.map((iss) => finalizeIssue(iss, ctx, config())),
-              input: key,
-              path: [key],
-              inst
-            });
-            continue;
-          }
-          const outKey = keyResult.value;
-          const result = def.valueType._zod.run({ value: input[key], issues: [] }, ctx);
-          if (result instanceof Promise) {
-            proms.push(result.then((result) => {
-              if (result.issues.length) {
-                payload.issues.push(...prefixIssues(key, result.issues));
-              }
-              payload.value[outKey] = result.value;
-            }));
-          } else {
-            if (result.issues.length) {
-              payload.issues.push(...prefixIssues(key, result.issues));
-            }
-            payload.value[outKey] = result.value;
-          }
-        }
-      }
-      let unrecognized;
-      for (const key in input) {
-        if (!recordKeys.has(key)) {
-          unrecognized = unrecognized ?? [];
-          unrecognized.push(key);
-        }
-      }
-      if (unrecognized && unrecognized.length > 0) {
-        payload.issues.push({
-          code: "unrecognized_keys",
-          input,
-          inst,
-          keys: unrecognized
-        });
-      }
-    } else {
-      payload.value = {};
-      for (const key of Reflect.ownKeys(input)) {
-        if (key === "__proto__")
-          continue;
-        if (!Object.prototype.propertyIsEnumerable.call(input, key))
-          continue;
-        let keyResult = def.keyType._zod.run({ value: key, issues: [] }, ctx);
-        if (keyResult instanceof Promise) {
-          throw new Error("Async schemas not supported in object keys currently");
-        }
-        const checkNumericKey = typeof key === "string" && number.test(key) && keyResult.issues.length;
-        if (checkNumericKey) {
-          const retryResult = def.keyType._zod.run({ value: Number(key), issues: [] }, ctx);
-          if (retryResult instanceof Promise) {
-            throw new Error("Async schemas not supported in object keys currently");
-          }
-          if (retryResult.issues.length === 0) {
-            keyResult = retryResult;
-          }
-        }
-        if (keyResult.issues.length) {
-          if (def.mode === "loose") {
-            payload.value[key] = input[key];
-          } else {
-            payload.issues.push({
-              code: "invalid_key",
-              origin: "record",
-              issues: keyResult.issues.map((iss) => finalizeIssue(iss, ctx, config())),
-              input: key,
-              path: [key],
-              inst
-            });
-          }
-          continue;
-        }
-        const result = def.valueType._zod.run({ value: input[key], issues: [] }, ctx);
-        if (result instanceof Promise) {
-          proms.push(result.then((result) => {
-            if (result.issues.length) {
-              payload.issues.push(...prefixIssues(key, result.issues));
-            }
-            payload.value[keyResult.value] = result.value;
-          }));
-        } else {
-          if (result.issues.length) {
-            payload.issues.push(...prefixIssues(key, result.issues));
-          }
-          payload.value[keyResult.value] = result.value;
-        }
-      }
-    }
-    if (proms.length) {
-      return Promise.all(proms).then(() => payload);
-    }
-    return payload;
-  };
-});
 var $ZodEnum = /* @__PURE__ */ $constructor("$ZodEnum", (inst, def) => {
   $ZodType.init(inst, def);
   const values = getEnumValues(def.entries);
@@ -6326,23 +6186,6 @@ function handleReadonlyResult(payload) {
   payload.value = Object.freeze(payload.value);
   return payload;
 }
-var $ZodLazy = /* @__PURE__ */ $constructor("$ZodLazy", (inst, def) => {
-  $ZodType.init(inst, def);
-  defineLazy(inst._zod, "innerType", () => {
-    const d = def;
-    if (!d._cachedInner)
-      d._cachedInner = def.getter();
-    return d._cachedInner;
-  });
-  defineLazy(inst._zod, "pattern", () => inst._zod.innerType?._zod?.pattern);
-  defineLazy(inst._zod, "propValues", () => inst._zod.innerType?._zod?.propValues);
-  defineLazy(inst._zod, "optin", () => inst._zod.innerType?._zod?.optin ?? undefined);
-  defineLazy(inst._zod, "optout", () => inst._zod.innerType?._zod?.optout ?? undefined);
-  inst._zod.parse = (payload, ctx) => {
-    const inner = inst._zod.innerType;
-    return inner._zod.run(payload, ctx);
-  };
-});
 var $ZodCustom = /* @__PURE__ */ $constructor("$ZodCustom", (inst, def) => {
   $ZodCheck.init(inst, def);
   $ZodType.init(inst, def);
@@ -6686,12 +6529,6 @@ function _int(Class, params) {
 function _boolean(Class, params) {
   return new Class({
     type: "boolean",
-    ...normalizeParams(params)
-  });
-}
-function _null2(Class, params) {
-  return new Class({
-    type: "null",
     ...normalizeParams(params)
   });
 }
@@ -7306,15 +7143,6 @@ var numberProcessor = (schema, ctx, _json, _params) => {
 var booleanProcessor = (_schema, _ctx, json, _params) => {
   json.type = "boolean";
 };
-var nullProcessor = (_schema, ctx, json, _params) => {
-  if (ctx.target === "openapi-3.0") {
-    json.type = "string";
-    json.nullable = true;
-    json.enum = [null];
-  } else {
-    json.type = "null";
-  }
-};
 var neverProcessor = (_schema, _ctx, json, _params) => {
   json.not = {};
 };
@@ -7456,42 +7284,6 @@ var intersectionProcessor = (schema, ctx, json, params) => {
   ];
   json.allOf = allOf;
 };
-var recordProcessor = (schema, ctx, _json, params) => {
-  const json = _json;
-  const def = schema._zod.def;
-  json.type = "object";
-  const keyType = def.keyType;
-  const keyBag = keyType._zod.bag;
-  const patterns = keyBag?.patterns;
-  if (def.mode === "loose" && patterns && patterns.size > 0) {
-    const valueSchema = process2(def.valueType, ctx, {
-      ...params,
-      path: [...params.path, "patternProperties", "*"]
-    });
-    json.patternProperties = {};
-    for (const pattern of patterns) {
-      json.patternProperties[pattern.source] = valueSchema;
-    }
-  } else {
-    if (ctx.target === "draft-07" || ctx.target === "draft-2020-12") {
-      json.propertyNames = process2(def.keyType, ctx, {
-        ...params,
-        path: [...params.path, "propertyNames"]
-      });
-    }
-    json.additionalProperties = process2(def.valueType, ctx, {
-      ...params,
-      path: [...params.path, "additionalProperties"]
-    });
-  }
-  const keyValues = keyType._zod.values;
-  if (keyValues) {
-    const validKeyValues = [...keyValues].filter((v) => typeof v === "string" || typeof v === "number");
-    if (validKeyValues.length > 0) {
-      json.required = validKeyValues;
-    }
-  }
-};
 var nullableProcessor = (schema, ctx, json, params) => {
   const def = schema._zod.def;
   const inner = process2(def.innerType, ctx, params);
@@ -7557,12 +7349,6 @@ var optionalProcessor = (schema, ctx, _json, params) => {
   process2(def.innerType, ctx, params);
   const seen = ctx.seen.get(schema);
   seen.ref = def.innerType;
-};
-var lazyProcessor = (schema, ctx, _json, params) => {
-  const innerType = schema._zod.innerType;
-  process2(innerType, ctx, params);
-  const seen = ctx.seen.get(schema);
-  seen.ref = innerType;
 };
 // node_modules/zod/v4/classic/iso.js
 var ZodISODateTime = /* @__PURE__ */ $constructor("ZodISODateTime", (inst, def) => {
@@ -8055,14 +7841,6 @@ var ZodBoolean = /* @__PURE__ */ $constructor("ZodBoolean", (inst, def) => {
 function boolean2(params) {
   return _boolean(ZodBoolean, params);
 }
-var ZodNull = /* @__PURE__ */ $constructor("ZodNull", (inst, def) => {
-  $ZodNull.init(inst, def);
-  ZodType.init(inst, def);
-  inst._zod.processJSONSchema = (ctx, json, params) => nullProcessor(inst, ctx, json, params);
-});
-function _null3(params) {
-  return _null2(ZodNull, params);
-}
 var ZodUnknown = /* @__PURE__ */ $constructor("ZodUnknown", (inst, def) => {
   $ZodUnknown.init(inst, def);
   ZodType.init(inst, def);
@@ -8185,29 +7963,6 @@ function intersection(left, right) {
     type: "intersection",
     left,
     right
-  });
-}
-var ZodRecord = /* @__PURE__ */ $constructor("ZodRecord", (inst, def) => {
-  $ZodRecord.init(inst, def);
-  ZodType.init(inst, def);
-  inst._zod.processJSONSchema = (ctx, json, params) => recordProcessor(inst, ctx, json, params);
-  inst.keyType = def.keyType;
-  inst.valueType = def.valueType;
-});
-function record(keyType, valueType, params) {
-  if (!valueType || !valueType._zod) {
-    return new ZodRecord({
-      type: "record",
-      keyType: string2(),
-      valueType: keyType,
-      ...normalizeParams(valueType)
-    });
-  }
-  return new ZodRecord({
-    type: "record",
-    keyType,
-    valueType,
-    ...normalizeParams(params)
   });
 }
 var ZodEnum = /* @__PURE__ */ $constructor("ZodEnum", (inst, def) => {
@@ -8437,18 +8192,6 @@ function readonly(innerType) {
     innerType
   });
 }
-var ZodLazy = /* @__PURE__ */ $constructor("ZodLazy", (inst, def) => {
-  $ZodLazy.init(inst, def);
-  ZodType.init(inst, def);
-  inst._zod.processJSONSchema = (ctx, json, params) => lazyProcessor(inst, ctx, json, params);
-  inst.unwrap = () => inst._zod.def.getter();
-});
-function lazy(getter) {
-  return new ZodLazy({
-    type: "lazy",
-    getter
-  });
-}
 var ZodCustom = /* @__PURE__ */ $constructor("ZodCustom", (inst, def) => {
   $ZodCustom.init(inst, def);
   ZodType.init(inst, def);
@@ -8460,380 +8203,10 @@ function refine(fn, _params = {}) {
 function superRefine(fn, params) {
   return _superRefine(fn, params);
 }
-function json(params) {
-  const jsonSchema = lazy(() => {
-    return union2([string2(params), number2(), boolean2(), _null3(), array(jsonSchema), record(string2(), jsonSchema)]);
-  });
-  return jsonSchema;
+// node_modules/@hatch/space-sdk/index.ts
+function defineAction(spec) {
+  return spec;
 }
-// node_modules/@hatch/space-sdk/dist/server-contract.js
-var ACTION_BRAND = "@hatch/space-sdk/action/v1";
-var LEGACY_ACTION_BRAND = Symbol.for("@hatch/space-sdk/action");
-function createDefineAction() {
-  return function defineAction(spec) {
-    return {
-      __brand: ACTION_BRAND,
-      request: spec.request,
-      response: spec.response,
-      ...spec.description !== undefined ? { description: spec.description } : {},
-      ...spec.privileged !== undefined ? { privileged: spec.privileged } : {},
-      handler: spec.handler
-    };
-  };
-}
-// node_modules/@hatch/space-sdk/dist/saved_product_lists.js
-var SAVED_PRODUCT_LISTS_OWNER_ONLY_CODE = "saved_product_lists_owner_only";
-var SAVED_PRODUCT_LISTS_UNAVAILABLE_BRAND = "@hatch/space-sdk/SavedProductListsUnavailableError/v1";
-
-class SavedProductListsUnavailableError extends Error {
-  __brand = SAVED_PRODUCT_LISTS_UNAVAILABLE_BRAND;
-  code = SAVED_PRODUCT_LISTS_OWNER_ONLY_CODE;
-  constructor(message = "Live saved products are available only to the Space owner", options) {
-    super(message, options);
-    this.name = "SavedProductListsUnavailableError";
-  }
-  static is(value) {
-    if (value instanceof SavedProductListsUnavailableError)
-      return true;
-    return typeof value === "object" && value !== null && value.__brand === SAVED_PRODUCT_LISTS_UNAVAILABLE_BRAND;
-  }
-}
-var CHECKED_FIELDS = ["name", "price", "sale_price", "currency"];
-function sameSave(a, b) {
-  return a.product.citation_id !== undefined && a.product.citation_id === b.product.citation_id && a.product.url === b.product.url && a.savedAt !== null && a.savedAt === b.savedAt;
-}
-function mergeSavedProductListsCache(previous, next) {
-  if (!previous)
-    return next;
-  return {
-    lists: next.lists.map((list) => {
-      const earlier = previous.lists.find((candidate) => candidate.list === list.list);
-      if (!earlier)
-        return list;
-      return {
-        ...list,
-        items: list.items.map((item) => {
-          if (item.product.type !== "catalog" || item.price !== "saved" && item.price !== "refreshing") {
-            return item;
-          }
-          const checked = earlier.items.find((candidate) => (candidate.price === "current" || candidate.price === "cached") && sameSave(candidate, item));
-          if (!checked)
-            return item;
-          const product = { ...item.product };
-          for (const field of CHECKED_FIELDS) {
-            if (checked.product[field] === undefined)
-              delete product[field];
-            else
-              product[field] = checked.product[field];
-          }
-          return { ...item, product, price: "cached" };
-        })
-      };
-    })
-  };
-}
-
-// node_modules/@hatch/space-sdk/dist/saved_products_action.js
-var MAX_LISTS = 20;
-var MAX_LIST_NAME_BYTES = 256;
-var CACHE_TABLE = "hatch_saved_products";
-var IMAGE_KEY = /^saved-products\/[0-9a-f]{64}\.img$/;
-var IMAGE_CONTENT_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
-var MAX_COMMIT_ATTEMPTS = 5;
-var displayMessage = string2().refine((message) => message.trim().length > 0);
-var savedProductsMessagesSchema = object({
-  currentPrice: displayMessage,
-  lastCheckedPrice: displayMessage,
-  savedPrice: displayMessage,
-  snapshotNotice: displayMessage,
-  unavailableNotice: displayMessage,
-  ownerSharedCopyNotice: displayMessage
-});
-var ENGLISH_MESSAGES = {
-  currentPrice: "Current price",
-  lastCheckedPrice: "Last checked price",
-  savedPrice: "Saved price",
-  snapshotNotice: "These are the saved products from the owner's last visit; prices may have changed since.",
-  unavailableNotice: "Saved products aren't available in this copy.",
-  ownerSharedCopyNotice: "This is your shared copy. Open the original Space in Muse to see live saved products."
-};
-var SAVED_PRODUCTS_REQUEST_SCHEMA = object({}).strict();
-var PRODUCT_SCHEMA = object({
-  type: _enum(["catalog", "marketplace", "browser"]),
-  url: string2(),
-  name: string2(),
-  image_url: string2().nullable().optional(),
-  citation_id: string2().optional(),
-  product_id: string2().optional(),
-  provider: string2().optional(),
-  retailer_name: string2().optional(),
-  brand: string2().optional(),
-  price: string2().optional(),
-  sale_price: string2().optional(),
-  currency: string2().optional()
-}).catchall(json());
-var SAVED_PRODUCTS_RESPONSE_SCHEMA = object({
-  lists: array(object({
-    list: string2(),
-    missing: boolean2(),
-    items: array(object({
-      product: PRODUCT_SCHEMA,
-      image: string2().nullable(),
-      priceLabel: string2().nullable()
-    }))
-  })),
-  snapshotAt: string2().nullable(),
-  notice: string2().nullable()
-});
-function savedProductsActionFor() {
-  const defineAction = createDefineAction();
-  return function savedProductsAction(options) {
-    const configured = options?.messages;
-    const messages = configured === "en" ? ENGLISH_MESSAGES : authoredMessages(configured);
-    const selection = selectionOf(options);
-    return defineAction({
-      request: SAVED_PRODUCTS_REQUEST_SCHEMA,
-      response: SAVED_PRODUCTS_RESPONSE_SCHEMA,
-      description: "Returns the owner's saved product lists for this page: live for the owner, and the owner's last saved copy for anyone else.",
-      handler: (ctx) => readSavedProducts(ctx, selection, messages)
-    });
-  };
-}
-function authoredMessages(configured) {
-  const result = savedProductsMessagesSchema.safeParse(configured);
-  if (!result.success) {
-    throw new TypeError(`savedProductsAction requires messages: "en" for an English Space or all six display messages in the Space's language`);
-  }
-  return result.data;
-}
-function selectionOf(options) {
-  if (options.lists === undefined)
-    return { key: "declared", lists: [] };
-  const lists = [...options.lists];
-  if (lists.length === 0 || lists.length > MAX_LISTS) {
-    throw new TypeError("savedProductsAction takes 1 to 20 list names");
-  }
-  const encoder = new TextEncoder;
-  for (const name of lists) {
-    if (typeof name !== "string" || name.length === 0 || encoder.encode(name).length > MAX_LIST_NAME_BYTES) {
-      throw new TypeError("savedProductsAction takes list names of 1 to 256 UTF-8 bytes");
-    }
-  }
-  if (new Set(lists).size !== lists.length) {
-    throw new TypeError("savedProductsAction takes unique list names");
-  }
-  return { key: `lists:${JSON.stringify(lists)}`, lists };
-}
-async function readSavedProducts(ctx, selection, messages) {
-  const startedMs = Date.now();
-  let live;
-  try {
-    live = await ctx.tool.saved_product_lists(selection.lists);
-  } catch (error) {
-    if (!SavedProductListsUnavailableError.is(error))
-      throw error;
-    return savedCopy(ctx, selection, messages);
-  }
-  const lists = await commitLiveRead(ctx, selection, live, startedMs);
-  return {
-    lists: await publicLists(ctx, lists, { live: true, messages }),
-    snapshotAt: null,
-    notice: null
-  };
-}
-async function savedCopy(ctx, selection, messages) {
-  const ownerCopy = ctx.viewer?.source === "cloudflare" && ctx.viewer.isOwner === true;
-  const unavailable = { lists: [], snapshotAt: null, notice: ownerCopy ? messages.ownerSharedCopyNotice : messages.unavailableNotice };
-  const declared = ctx.savedProductLists;
-  const names = selection.lists.length === 0 ? declared : selection.lists;
-  if (declared === undefined || names === undefined || names.some((name) => !declared.includes(name))) {
-    return unavailable;
-  }
-  const db = ctx.db();
-  const row = await cacheTableExists(db) ? await readRow(db, selection) : null;
-  if (row === null)
-    return unavailable;
-  const saved = new Map(row.lists.lists.map((list) => [list.list, list]));
-  const lists = names.flatMap((name) => saved.get(name) ?? []);
-  if (lists.length === 0)
-    return unavailable;
-  return {
-    lists: await publicLists(ctx, { lists }, { live: false, messages }),
-    snapshotAt: row.readAt,
-    notice: ownerCopy ? messages.ownerSharedCopyNotice : messages.snapshotNotice
-  };
-}
-async function commitLiveRead(ctx, selection, live, startedMs) {
-  const db = ctx.db();
-  await db.run(sql`CREATE TABLE IF NOT EXISTS hatch_saved_products (
-      selection TEXT PRIMARY KEY NOT NULL,
-      revision INTEGER NOT NULL,
-      started_ms INTEGER NOT NULL,
-      read_at TEXT NOT NULL,
-      fingerprint TEXT NOT NULL,
-      lists TEXT NOT NULL
-    )`);
-  const readAt = new Date().toISOString();
-  const fresh = withoutPhotoUrls(live);
-  for (let attempt = 0;attempt < MAX_COMMIT_ATTEMPTS; attempt += 1) {
-    const row = await readRow(db, selection);
-    if (row !== null && row.startedMs > startedMs)
-      return row.lists;
-    const merged = mergeSavedProductListsCache(row?.lists, fresh);
-    const fingerprint = await fingerprintOf(merged);
-    const body = JSON.stringify(merged);
-    const committed = row === null ? await db.all(sql`INSERT INTO hatch_saved_products (selection, revision, started_ms, read_at, fingerprint, lists)
-              VALUES (${selection.key}, 1, ${startedMs}, ${readAt}, ${fingerprint}, ${body})
-              ON CONFLICT(selection) DO NOTHING RETURNING revision`) : await db.all(sql`UPDATE hatch_saved_products
-              SET revision = revision + 1, started_ms = ${startedMs}, read_at = ${readAt},
-                fingerprint = ${fingerprint}, lists = ${body}
-              WHERE selection = ${selection.key} AND revision = ${row.revision} RETURNING revision`);
-    if (committed.length === 0)
-      continue;
-    if (row?.fingerprint !== fingerprint)
-      ctx.invalidateQueries();
-    return merged;
-  }
-  throw new Error("the saved products cache kept changing during this read; try again");
-}
-async function cacheTableExists(db) {
-  const rows = await db.all(sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${CACHE_TABLE}`);
-  return rows.length > 0;
-}
-var STORED_ITEM = object({
-  product: PRODUCT_SCHEMA,
-  image: _null3(),
-  imageKey: string2().regex(IMAGE_KEY).nullable(),
-  imageVersion: string2().min(1).nullable(),
-  savedAt: string2().nullable(),
-  price: _enum(["current", "saved", "refreshing", "cached"])
-});
-var STORED_LISTS = object({
-  lists: array(object({ list: string2(), missing: boolean2(), items: array(STORED_ITEM) }))
-});
-var STORED_ROW = object({
-  revision: number2().int(),
-  started_ms: number2().int(),
-  read_at: string2(),
-  fingerprint: string2(),
-  lists: string2()
-});
-async function readRow(db, selection) {
-  const rows = await db.all(sql`SELECT revision, started_ms, read_at, fingerprint, lists FROM hatch_saved_products
-      WHERE selection = ${selection.key}`);
-  if (rows.length === 0)
-    return null;
-  const row = STORED_ROW.safeParse(rows[0]);
-  let lists;
-  try {
-    lists = row.success ? JSON.parse(row.data.lists) : undefined;
-  } catch {
-    lists = undefined;
-  }
-  const parsed = STORED_LISTS.safeParse(lists);
-  if (!row.success || !parsed.success) {
-    throw new Error("the saved products cache in this Space's database is unreadable");
-  }
-  return {
-    revision: row.data.revision,
-    startedMs: row.data.started_ms,
-    readAt: row.data.read_at,
-    fingerprint: row.data.fingerprint,
-    lists: parsed.data
-  };
-}
-function withoutPhotoUrls(lists) {
-  return {
-    lists: lists.lists.map((list) => ({
-      ...list,
-      items: list.items.map((item) => ({ ...item, image: null }))
-    }))
-  };
-}
-async function fingerprintOf(lists) {
-  const shown = lists.lists.map((list) => ({
-    list: list.list,
-    missing: list.missing,
-    items: list.items.map((item) => {
-      const { image_url: _expiring, ...product } = item.product;
-      return {
-        product,
-        imageKey: item.imageKey,
-        imageVersion: item.imageVersion,
-        savedAt: item.savedAt,
-        price: item.price === "current" || item.price === "cached" ? "checked" : "saved"
-      };
-    })
-  }));
-  const bytes = new TextEncoder().encode(canonicalJson(shown));
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-function canonicalJson(value) {
-  if (Array.isArray(value))
-    return `[${value.map(canonicalJson).join(",")}]`;
-  if (value !== null && typeof value === "object") {
-    const entries = Object.entries(value).filter(([, field]) => field !== undefined).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
-    return `{${entries.map(([key, field]) => `${JSON.stringify(key)}:${canonicalJson(field)}`).join(",")}}`;
-  }
-  return JSON.stringify(value);
-}
-async function publicLists(ctx, lists, { live, messages }) {
-  const photos = new Map;
-  const photo = (item) => {
-    const { imageKey: key, imageVersion: version } = item;
-    if (key === null || version === null)
-      return Promise.resolve(null);
-    const cacheKey = `${key}
-${version}`;
-    let url = photos.get(cacheKey);
-    if (url === undefined) {
-      url = live ? versionedUrl(ctx, key, version) : storedPhotoUrl(ctx, key);
-      photos.set(cacheKey, url);
-    }
-    return url;
-  };
-  return Promise.all(lists.lists.map(async (list) => ({
-    list: list.list,
-    missing: list.missing,
-    items: await Promise.all(list.items.map(async (item) => ({
-      product: item.product,
-      image: await photo(item),
-      priceLabel: priceLabel(item, live, messages)
-    })))
-  })));
-}
-async function storedPhotoUrl(ctx, key) {
-  const stored = await ctx.blobs.head(key);
-  if (stored === null || stored.key !== key || !IMAGE_CONTENT_TYPES.has(stored.contentType) || stored.size <= 0 || stored.etag.length === 0) {
-    return null;
-  }
-  return versionedUrl(ctx, key, stored.etag);
-}
-async function versionedUrl(ctx, key, version) {
-  const url = await ctx.blobs.getUrl(key);
-  const hash = url.indexOf("#");
-  const [base, fragment] = hash === -1 ? [url, ""] : [url.slice(0, hash), url.slice(hash)];
-  return `${base}${base.includes("?") ? "&" : "?"}v=${encodeURIComponent(version)}${fragment}`;
-}
-function priceLabel(item, live, messages) {
-  const { price, sale_price: sale } = item.product;
-  if (!price && !sale)
-    return null;
-  switch (item.price) {
-    case "current":
-      return live ? messages.currentPrice : messages.lastCheckedPrice;
-    case "cached":
-      return messages.lastCheckedPrice;
-    case "saved":
-    case "refreshing":
-      return messages.savedPrice;
-  }
-}
-
-// node_modules/@hatch/space-sdk/dist/index.js
-var defineAction = createDefineAction();
-var savedProductsAction = savedProductsActionFor();
 
 // server/src/schema.ts
 var settings = sqliteTable("settings", {
@@ -8873,10 +8246,11 @@ var members = sqliteTable("members", {
 var events = sqliteTable("events", {
   id: text("id").primaryKey(),
   timeLabel: text("time_label").notNull(),
+  verifiedMemberId: integer("verified_member_id"),
   memberName: text("member_name").notNull(),
   zone: text("zone").notNull(),
   equip: text("equip").notNull(),
-  type: text("type", { enum: ["return", "missing", "restored"] }).notNull(),
+  type: text("type", { enum: ["take", "return", "missing", "restored"] }).notNull(),
   status: text("status", {
     enum: ["pending", "confirmed", "escalated"]
   }).notNull(),
@@ -8884,8 +8258,16 @@ var events = sqliteTable("events", {
   conf: real("conf").notNull(),
   dur: text("dur").notNull(),
   img: text("img").notNull().default("rack-closeup"),
+  clip: text("clip").notNull().default(""),
+  clipStart: real("clip_start"),
+  clipEnd: real("clip_end"),
   source: text("source").notNull().default("pipeline"),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date)
+});
+var liveEventBatches = sqliteTable("live_event_batches", {
+  requestId: text("request_id").primaryKey(),
+  payload: text("payload").notNull(),
+  idsJson: text("ids_json").notNull()
 });
 var dailyLogs = sqliteTable("daily_logs", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -8898,6 +8280,7 @@ var dailyLogs = sqliteTable("daily_logs", {
 });
 var evalRuns = sqliteTable("eval_runs", {
   id: integer("id").primaryKey({ autoIncrement: true }),
+  runKey: text("run_key").unique(),
   sourceName: text("source_name").notNull(),
   videoName: text("video_name").notNull().default(""),
   rackFull: integer("rack_full").notNull(),
@@ -9155,15 +8538,19 @@ var memberShape = object({
 var eventShape = object({
   id: string2(),
   timeLabel: string2(),
+  verifiedMemberId: number2().nullable(),
   memberName: string2(),
   zone: string2(),
   equip: string2(),
-  type: _enum(["return", "missing", "restored"]),
+  type: _enum(["take", "return", "missing", "restored"]),
   status: _enum(["pending", "confirmed", "escalated"]),
   pts: number2(),
   conf: number2(),
   dur: string2(),
   img: string2(),
+  clip: string2(),
+  clipStart: number2().nullable(),
+  clipEnd: number2().nullable(),
   source: string2()
 });
 var dailyShape = object({
@@ -9201,28 +8588,118 @@ var evalRunSummaryShape = object({
   pushed: boolean2(),
   createdAt: string2()
 });
+function localDayKey(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+function formatDayLabel(key) {
+  const parts = key.split("-").map(Number);
+  const y = parts[0] ?? 0;
+  const m = parts[1] ?? 1;
+  const day = parts[2] ?? 1;
+  return new Date(y, m - 1, day).toLocaleDateString("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric"
+  });
+}
+function dayStatusLabel(events2, plus, minus) {
+  const scored = plus + minus;
+  if (events2 <= 0)
+    return "Quiet";
+  if (events2 >= 180)
+    return "Busy";
+  if (scored && plus / scored >= 0.78)
+    return "Peak day";
+  if (events2 <= 145)
+    return "Quiet";
+  return "Normal";
+}
+function buildDailyRollup(rows) {
+  const buckets = new Map;
+  for (const row of rows) {
+    const created = row.createdAt instanceof Date ? row.createdAt : new Date(row.createdAt);
+    const key = localDayKey(created);
+    const bucket = buckets.get(key) ?? { events: 0, plus: 0, minus: 0 };
+    bucket.events += 1;
+    if (row.status === "confirmed" && row.pts > 0)
+      bucket.plus += 1;
+    if (row.status === "confirmed" && row.pts < 0)
+      bucket.minus += 1;
+    buckets.set(key, bucket);
+  }
+  return [...buckets.entries()].sort((a, b) => b[0].localeCompare(a[0])).map(([key, bucket]) => {
+    const scored = bucket.plus + bucket.minus;
+    return {
+      dateLabel: formatDayLabel(key),
+      events: bucket.events,
+      plus: bucket.plus,
+      minus: bucket.minus,
+      rate: scored ? Math.round(1000 * bucket.plus / scored) / 10 : 0,
+      status: dayStatusLabel(bucket.events, bucket.plus, bucket.minus)
+    };
+  });
+}
+function eventView(e) {
+  return {
+    id: e.id,
+    timeLabel: e.timeLabel,
+    verifiedMemberId: e.verifiedMemberId ?? null,
+    memberName: e.memberName,
+    zone: e.zone,
+    equip: e.equip,
+    type: e.type,
+    status: e.status,
+    pts: e.pts,
+    conf: e.conf,
+    dur: e.dur,
+    img: e.img,
+    clip: e.clip ?? "",
+    clipStart: e.clipStart ?? null,
+    clipEnd: e.clipEnd ?? null,
+    source: e.source
+  };
+}
+var ledgerSummary = object({
+  total: number2(),
+  plus: number2(),
+  minus: number2(),
+  pending: number2(),
+  escalated: number2(),
+  zones: array(object({ name: string2(), events: number2(), open: number2(), pct: number2() }))
+});
 var stateResponse = object({
   seeded: boolean2(),
   settings: settingsShape.nullable(),
   members: array(memberShape),
   events: array(eventShape),
+  ledger: ledgerSummary,
   daily: array(dailyShape),
   evalRuns: array(evalRunSummaryShape)
 });
 var okResponse = object({ ok: literal(true) });
-async function loadState(ctx) {
+async function loadState(ctx, compact) {
   const db = ctx.db();
-  const pre = await db.select().from(settings);
-  const s0 = pre[0];
-  if (s0 && s0.graceSeconds === 120) {
-    await db.update(settings).set({ graceSeconds: 300, updatedAt: new Date }).where(eq(settings.id, s0.id));
-  }
-  const [sRows, mRows, eRows, dRows, rRows] = await Promise.all([
+  const eventsQuery = db.select().from(events).orderBy(desc(events.createdAt), desc(events.id)).$dynamic();
+  if (compact)
+    eventsQuery.limit(24);
+  const [sRows, mRows, eRows, rollupRows, rRows, zoneRows] = await Promise.all([
     db.select().from(settings),
     db.select().from(members).orderBy(desc(members.pts)),
-    db.select().from(events).orderBy(desc(events.createdAt)),
-    db.select().from(dailyLogs).orderBy(desc(dailyLogs.id)),
-    db.select().from(evalRuns).orderBy(desc(evalRuns.id)).limit(12)
+    eventsQuery,
+    db.select({
+      createdAt: events.createdAt,
+      status: events.status,
+      pts: events.pts
+    }).from(events),
+    db.select().from(evalRuns).orderBy(desc(evalRuns.id)).limit(12),
+    db.select({
+      name: events.zone,
+      total: count(),
+      plus: sql`count(case when ${events.pts} > 0 and ${events.status} = 'confirmed' then 1 end)`,
+      minus: sql`count(case when ${events.pts} < 0 and ${events.status} = 'confirmed' then 1 end)`,
+      pending: sql`count(case when ${events.status} = 'pending' then 1 end)`,
+      escalated: sql`count(case when ${events.status} = 'escalated' then 1 end)`
+    }).from(events).groupBy(events.zone)
   ]);
   const s = sRows[0];
   return {
@@ -9258,28 +8735,21 @@ async function loadState(ctx) {
       scoringEnabled: m.scoringEnabled,
       showOnLed: m.showOnLed
     })),
-    events: eRows.map((e) => ({
-      id: e.id,
-      timeLabel: e.timeLabel,
-      memberName: e.memberName,
-      zone: e.zone,
-      equip: e.equip,
-      type: e.type,
-      status: e.status,
-      pts: e.pts,
-      conf: e.conf,
-      dur: e.dur,
-      img: e.img,
-      source: e.source
-    })),
-    daily: dRows.map((d) => ({
-      dateLabel: d.dateLabel,
-      events: d.events,
-      plus: d.plus,
-      minus: d.minus,
-      rate: d.rate,
-      status: d.status
-    })),
+    events: eRows.map(eventView),
+    ledger: {
+      total: zoneRows.reduce((sum, row) => sum + row.total, 0),
+      plus: zoneRows.reduce((sum, row) => sum + row.plus, 0),
+      minus: zoneRows.reduce((sum, row) => sum + row.minus, 0),
+      pending: zoneRows.reduce((sum, row) => sum + row.pending, 0),
+      escalated: zoneRows.reduce((sum, row) => sum + row.escalated, 0),
+      zones: zoneRows.map((row) => ({
+        name: row.name,
+        events: row.total,
+        open: row.pending + row.escalated,
+        pct: row.plus + row.minus ? 100 * row.plus / (row.plus + row.minus) : 0
+      }))
+    },
+    daily: buildDailyRollup(rollupRows),
     evalRuns: rRows.map((r) => ({
       id: r.id,
       sourceName: r.sourceName,
@@ -9312,11 +8782,69 @@ var MEMBER_COLORS = [
 ];
 var Actions = {
   getState: defineAction({
-    description: "Loads the full console state: settings, members, events, daily history and recent evaluation runs.",
-    request: object({}),
+    description: "Loads console settings, members, history, ledger summary and recent runs.",
+    request: object({ compact: boolean2().default(false) }),
     response: stateResponse,
-    async handler(ctx) {
-      return loadState(ctx);
+    async handler(ctx, args) {
+      return loadState(ctx, args.compact);
+    }
+  }),
+  listEvents: defineAction({
+    description: "Searches the entire event ledger and returns a page.",
+    request: object({
+      offset: number2().int().min(0).default(0),
+      limit: number2().int().min(1).max(200).default(50),
+      search: string2().trim().max(160).default(""),
+      type: eventShape.shape.type.optional(),
+      status: eventShape.shape.status.optional()
+    }),
+    response: object({ events: array(eventShape), matched: number2() }),
+    async handler(ctx, args) {
+      const db = ctx.db();
+      const e = events;
+      const where = and(args.type ? eq(e.type, args.type) : undefined, args.status ? eq(e.status, args.status) : undefined, args.search ? sql`instr(lower(${e.memberName} || ' ' || ${e.equip} || ' ' || ${e.zone} || ' ' || ${e.id}), ${args.search.toLowerCase()}) > 0` : undefined);
+      const matched = db.select({ value: count() }).from(e).where(where).get()?.value ?? 0;
+      const rows = db.select().from(e).where(where).orderBy(desc(e.createdAt), desc(e.id)).limit(args.limit).offset(args.offset).all();
+      return { events: rows.map(eventView), matched };
+    }
+  }),
+  getEventClipSource: defineAction({
+    description: "Returns the original source and recorded evidence windows for an existing Lab event.",
+    request: object({ eventId: string2().regex(/^EV-\d+$/) }),
+    response: object({
+      videoName: string2(),
+      windows: array(object({ start: number2(), end: number2() })).min(1).max(2)
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db();
+      const event = db.select().from(events).where(eq(events.id, args.eventId)).get();
+      if (!event)
+        throw new Error("Event was not found.");
+      const batches = db.select().from(liveEventBatches).all();
+      for (const batch of batches) {
+        const ids = JSON.parse(batch.idsJson);
+        const index = ids.indexOf(args.eventId);
+        if (index < 0)
+          continue;
+        const payload = object({ videoName: string2().min(1), events: array(object({
+          windows: array(object({ start: number2(), end: number2() })).min(1).max(2).optional(),
+          clipStart: number2().optional(),
+          clipEnd: number2().optional()
+        })) }).parse(JSON.parse(batch.payload));
+        const saved = payload.events[index];
+        const start = saved?.clipStart ?? event.clipStart;
+        const end = saved?.clipEnd ?? event.clipEnd;
+        const windows = saved?.windows ?? (start != null && end != null ? [{ start, end }] : []);
+        if (!windows.length || windows.some((w) => w.start < 0 || w.end <= w.start || w.end > 86400)) {
+          throw new Error("The saved event has no usable source interval.");
+        }
+        return { videoName: payload.videoName, windows };
+      }
+      const legacyName = /^Live Lab output, pending frame verification \u00B7 (.+?)(?: \u00B7 carrying | \u00B7 Source excerpts | \u00B7 Matching pickup unresolved|$)/.exec(event.source)?.[1];
+      if (legacyName && event.clipStart != null && event.clipEnd != null && event.clipStart >= 0 && event.clipEnd > event.clipStart) {
+        return { videoName: legacyName, windows: [{ start: event.clipStart, end: event.clipEnd }] };
+      }
+      throw new Error("The original video reference is unavailable for this event.");
     }
   }),
   seedConsole: defineAction({
@@ -9413,12 +8941,58 @@ var Actions = {
     description: "Confirms or escalates a compliance event; the change is reflected on the Dashboard, Events page and audit ledger.",
     request: object({
       eventId: string2().min(1).max(20),
+      memberId: number2().int().positive().optional(),
       status: _enum(["pending", "confirmed", "escalated"])
     }),
     response: okResponse,
     async handler(ctx, args) {
       const db = ctx.db();
-      await db.update(events).set({ status: args.status }).where(eq(events.id, args.eventId));
+      db.transaction((tx) => {
+        const event = tx.select().from(events).where(eq(events.id, args.eventId)).get();
+        if (!event)
+          throw new Error("Event was not found.");
+        if (event.status === args.status)
+          return;
+        const confirm = args.status === "confirmed";
+        if (confirm && event.status !== "pending") {
+          throw new Error("This event was already reviewed. Refresh the Event Log.");
+        }
+        if (confirm && event.source.startsWith("Live Lab") && !event.clip) {
+          throw new Error("Review the saved video before confirming.");
+        }
+        const memberId = confirm ? args.memberId ?? event.verifiedMemberId : event.verifiedMemberId;
+        const settingsRow = tx.select().from(settings).where(eq(settings.id, 1)).get();
+        const ptsPlus = settingsRow?.ptsPlus ?? 1;
+        const needsVerifiedMember = confirm && event.source.startsWith("Live Lab") && (event.pts !== 0 || event.type === "return" || event.type === "missing");
+        if (needsVerifiedMember && !memberId) {
+          throw new Error("Select the member you verified on the footage, or escalate for review.");
+        }
+        let ledgerPts = event.pts;
+        if (confirm && event.source.startsWith("Live Lab") && event.type === "return" && ledgerPts === 0 && memberId) {
+          ledgerPts = ptsPlus;
+        }
+        if (memberId && (confirm || event.status === "confirmed")) {
+          const member = tx.select().from(members).where(eq(members.id, memberId)).get();
+          if (!member || confirm && !member.scoringEnabled)
+            throw new Error("This member is unavailable for scoring.");
+          const direction = confirm ? 1 : -1;
+          const returns = member.returns + (ledgerPts > 0 ? direction : 0);
+          const missed = member.missed + (ledgerPts < 0 ? direction : 0);
+          tx.update(members).set({
+            pts: member.pts + direction * ledgerPts,
+            returns,
+            missed,
+            rate: returns + missed ? Math.round(100 * returns / (returns + missed)) : 0
+          }).where(eq(members.id, memberId)).run();
+        }
+        const changed = tx.update(events).set({
+          status: args.status,
+          verifiedMemberId: memberId,
+          ...confirm && ledgerPts !== event.pts ? { pts: ledgerPts } : {}
+        }).where(and(eq(events.id, args.eventId), eq(events.status, event.status))).run();
+        if (!changed.changes)
+          throw new Error("This event was updated elsewhere. Refresh the Event Log.");
+      }, { behavior: "immediate" });
       ctx.invalidateQueries();
       return { ok: true };
     }
@@ -9588,6 +9162,7 @@ var Actions = {
   saveLiveRun: defineAction({
     description: "Stores a Live Model Lab browser run (real cam04cctv-v1 inference in the browser, mirrored pipeline) so it appears in Previous Runs alongside server evaluation runs.",
     request: object({
+      runKey: string2().uuid(),
       sourceName: string2().trim().min(1).max(200),
       videoName: string2().trim().max(200).default(""),
       rackFull: number2().int().min(4).max(120),
@@ -9617,6 +9192,9 @@ var Actions = {
     response: object({ runId: number2() }),
     async handler(ctx, args) {
       const db = ctx.db();
+      const existing = db.select({ id: evalRuns.id }).from(evalRuns).where(eq(evalRuns.runKey, args.runKey)).get();
+      if (existing)
+        return { runId: existing.id };
       const suppressed = Math.max(0, args.rawTransitions - args.heldTransitions);
       const mapped = args.events.map((e) => ({
         t: e.t,
@@ -9629,93 +9207,563 @@ var Actions = {
         scored: e.scored,
         note: e.note
       }));
-      const inserted = await db.insert(evalRuns).values({
-        sourceName: args.sourceName,
-        videoName: args.videoName,
-        rackFull: args.rackFull,
-        holdSeconds: args.holdSeconds,
-        graceSeconds: args.graceSeconds,
-        sampleCount: args.sampleCount,
-        durationSec: args.durationSec,
-        rawTransitions: args.rawTransitions,
-        heldTransitions: args.heldTransitions,
-        suppressed,
-        clamped: 0,
-        scoredPlus: args.scoredPlus,
-        scoredMinus: args.scoredMinus,
-        inconclusive: args.inconclusive,
-        pending: args.pending,
-        netPoints: args.netPoints,
-        eventsJson: JSON.stringify(mapped),
-        pushed: false
-      }).returning({ id: evalRuns.id });
-      const row = inserted[0];
-      if (!row)
-        throw new Error("saveLiveRun: insert returned no rows");
-      ctx.invalidateQueries();
-      return { runId: row.id };
+      try {
+        const inserted = await db.insert(evalRuns).values({
+          runKey: args.runKey,
+          sourceName: args.sourceName,
+          videoName: args.videoName,
+          rackFull: args.rackFull,
+          holdSeconds: args.holdSeconds,
+          graceSeconds: args.graceSeconds,
+          sampleCount: args.sampleCount,
+          durationSec: args.durationSec,
+          rawTransitions: args.rawTransitions,
+          heldTransitions: args.heldTransitions,
+          suppressed,
+          clamped: 0,
+          scoredPlus: args.scoredPlus,
+          scoredMinus: args.scoredMinus,
+          inconclusive: args.inconclusive,
+          pending: args.pending,
+          netPoints: args.netPoints,
+          eventsJson: JSON.stringify(mapped),
+          pushed: false
+        }).returning({ id: evalRuns.id });
+        const row = inserted[0];
+        if (!row)
+          throw new Error("saveLiveRun: insert returned no rows");
+        ctx.invalidateQueries();
+        return { runId: row.id };
+      } catch (error) {
+        const again = db.select({ id: evalRuns.id }).from(evalRuns).where(eq(evalRuns.runKey, args.runKey)).get();
+        if (again)
+          return { runId: again.id };
+        throw error;
+      }
     }
   }),
   pushLiveEvents: defineAction({
-    description: "Pushes operator-accepted scored events from a Live Model Lab browser run into the shared events ledger as Pending, with their browser track attribution (and merged ReID identity when the run's post-hoc merge assigned one), so confirming them updates the Dashboard and LED like any pipeline event.",
+    description: "Saves Lab TAKE, RETURN and MISSING proposals for review. Retrying a request reuses its event IDs.",
     request: object({
+      requestId: string2().uuid(),
       videoName: string2().trim().max(200).default(""),
       events: array(object({
         t: number2().min(0).max(86400),
-        kind: _enum(["RETURN", "MISSING"]),
+        kind: _enum(["TAKE", "RETURN", "MISSING"]),
         trackId: number2().int().nullable(),
         identity: string2().trim().max(12).nullable().default(null),
         durationSec: number2().nullable(),
-        points: number2().int().min(-10).max(10)
+        points: number2().int().min(-10).max(10),
+        slot: number2().int().min(0).max(31).nullable().optional(),
+        carryTime: number2().min(0).max(86400).nullable().optional(),
+        equipment: _enum(["dumbbell", "barbell"]).optional(),
+        windows: array(object({ start: number2().min(0).max(86400), end: number2().min(0).max(86400) })).min(1).max(2).optional(),
+        clipStart: number2().min(0).max(86400).optional(),
+        clipEnd: number2().min(0).max(86400).optional()
       })).min(1).max(200)
     }),
-    response: object({ created: number2() }),
+    response: object({ created: number2(), ids: array(string2()) }),
     async handler(ctx, args) {
       const db = ctx.db();
-      const existing = await db.select({ id: events.id }).from(events).orderBy(asc(events.id));
-      let maxNum = 2481;
-      for (const r of existing) {
-        const n = Number(r.id.replace("EV-", ""));
-        if (Number.isFinite(n) && n > maxNum)
-          maxNum = n;
-      }
-      const now = Date.now();
-      let created = 0;
-      for (const e of args.events) {
-        maxNum += 1;
-        const mm = Math.floor(e.t / 60);
-        const ss = Math.floor(e.t % 60);
-        await db.insert(events).values({
-          id: `EV-${maxNum}`,
-          timeLabel: `${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}`,
-          memberName: e.trackId !== null ? e.identity ? `${e.identity} \xB7 Track ${e.trackId} \xB7 Live Lab` : `Track ${e.trackId} \xB7 Live Lab` : "Unattributed (live lab)",
-          zone: "Dumbbell Rack Area",
-          equip: "Equipment \xB7 CAM 04 \xB7 browser model (dumbbell + barbell pool)",
-          type: e.kind === "RETURN" ? "return" : "missing",
-          status: "pending",
-          pts: e.points,
-          conf: 0.4,
-          dur: e.durationSec != null ? `${Math.floor(e.durationSec / 60)} min ${String(Math.round(e.durationSec % 60)).padStart(2, "0")} s` : "grace expired",
-          img: "rack-closeup",
-          source: `live lab \xB7 cam04cctv-v1 (browser)${args.videoName ? ` \xB7 ${args.videoName}` : ""}`,
-          createdAt: new Date(now + created * 1000)
-        });
-        created += 1;
-      }
+      const payload = JSON.stringify({ videoName: args.videoName, events: args.events });
+      const ids = db.transaction((tx) => {
+        const byId = tx.select().from(liveEventBatches).where(eq(liveEventBatches.requestId, args.requestId)).get();
+        if (byId) {
+          if (byId.payload !== payload)
+            throw new Error("This save request belongs to different events.");
+          return JSON.parse(byId.idsJson);
+        }
+        const byPayload = tx.select().from(liveEventBatches).where(eq(liveEventBatches.payload, payload)).get();
+        if (byPayload) {
+          tx.insert(liveEventBatches).values({
+            requestId: args.requestId,
+            payload,
+            idsJson: byPayload.idsJson
+          }).run();
+          return JSON.parse(byPayload.idsJson);
+        }
+        const existing = tx.select({ id: events.id }).from(events).all();
+        let maxNum = 2481;
+        for (const row of existing) {
+          const number = Number(row.id.replace("EV-", ""));
+          if (Number.isFinite(number))
+            maxNum = Math.max(maxNum, number);
+        }
+        const savedIds = [];
+        for (const event of args.events) {
+          const id = `EV-${++maxNum}`;
+          const clock = (time) => `${String(Math.floor(time / 60)).padStart(2, "0")}:${String(Math.floor(time % 60)).padStart(2, "0")}`;
+          tx.insert(events).values({
+            id,
+            timeLabel: clock(event.t),
+            memberName: event.trackId === null ? "Unattributed (live lab)" : `${event.identity ? event.identity + " \xB7 " : ""}Track ${event.trackId} \xB7 Live Lab`,
+            zone: "Dumbbell Rack Area",
+            equip: `${event.equipment ?? "Equipment"} \xB7 CAM 04 \xB7 Slot ${event.slot != null ? event.slot + 1 : "unknown"}`,
+            type: event.kind === "TAKE" ? "take" : event.kind === "RETURN" ? "return" : "missing",
+            status: "pending",
+            pts: event.kind === "TAKE" ? 0 : event.points,
+            conf: 0,
+            dur: event.durationSec != null ? `${Math.floor(event.durationSec / 60)} min ${String(Math.floor(event.durationSec % 60)).padStart(2, "0")} s` : "Awaiting return",
+            img: "",
+            clip: "",
+            clipStart: event.clipStart ?? null,
+            clipEnd: event.clipEnd ?? null,
+            source: `Live Lab output, pending frame verification \xB7 ${args.videoName}${event.carryTime != null ? ` \xB7 carrying ${event.kind === "RETURN" ? "STOP" : "START"} at ${clock(event.carryTime)}` : ""}${event.windows ? " \xB7 Source excerpts " + event.windows.map((w) => clock(w.start) + "\u2013" + clock(w.end)).join(", ") : ""}${event.kind === "RETURN" && event.points === 0 ? " \xB7 Matching pickup unresolved" : ""}`,
+            createdAt: new Date(Date.now() + savedIds.length)
+          }).run();
+          savedIds.push(id);
+        }
+        tx.insert(liveEventBatches).values({
+          requestId: args.requestId,
+          payload,
+          idsJson: JSON.stringify(savedIds)
+        }).run();
+        return savedIds;
+      }, { behavior: "immediate" });
       ctx.invalidateQueries();
-      return { created };
+      return { created: ids.length, ids };
     }
   })
 };
 
+// server/src/dbMaintenance.ts
+import { resolve } from "path";
+function clipsDir(dataDir) {
+  return resolve(dataDir, "clips");
+}
+
+// server/src/operatorSession.ts
+import { createHash, timingSafeEqual } from "crypto";
+var COOKIE = "allrack_session";
+var MAX_AGE = 12 * 60 * 60;
+var sessions = new Map;
+var password = process.env.ALLRACK_OPERATOR_PASSWORD;
+var configuredEmail = process.env.ALLRACK_OPERATOR_EMAIL?.trim().toLowerCase();
+var digest = (value) => createHash("sha256").update(value).digest();
+function isOperator(request) {
+  const token = request.headers.get("cookie")?.split(";").map((value) => value.trim()).find((value) => value.startsWith(COOKIE + "="))?.slice(COOKIE.length + 1);
+  if (!token)
+    return false;
+  const expiry = sessions.get(token);
+  if (!expiry || expiry <= Date.now()) {
+    sessions.delete(token);
+    return false;
+  }
+  return true;
+}
+async function operatorSession(request, url, trustedLocal) {
+  const origin = request.headers.get("origin");
+  if (origin && origin !== url.origin)
+    return new Response("Forbidden", { status: 403 });
+  const headers = new Headers({ "Cache-Control": "no-store" });
+  const secure = url.protocol === "https:" ? "; Secure" : "";
+  if (request.method === "GET")
+    return Response.json({ authenticated: isOperator(request) }, { headers });
+  if (request.method === "DELETE") {
+    for (const value of request.headers.get("cookie")?.split(";") ?? []) {
+      const cookie = value.trim();
+      if (cookie.startsWith(COOKIE + "="))
+        sessions.delete(cookie.slice(COOKIE.length + 1));
+    }
+    headers.set("Set-Cookie", COOKIE + "=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict" + secure);
+    return Response.json({ authenticated: false }, { headers });
+  }
+  if (request.method !== "POST")
+    return new Response(null, { status: 405, headers });
+  if (!password && !trustedLocal) {
+    return Response.json({ error: "Set an operator password before accepting network sign-ins." }, { status: 503, headers });
+  }
+  const length = Number(request.headers.get("content-length"));
+  if (!Number.isInteger(length) || length < 1 || length > 4096)
+    return new Response(null, { status: 400, headers });
+  const body = await request.json().catch(() => null);
+  if (!body || typeof body.email !== "string" || typeof body.password !== "string" || body.email.length > 320 || body.password.length > 512) {
+    return Response.json({ error: "Enter your operator email and password." }, { status: 400, headers });
+  }
+  const email = body.email.trim().toLowerCase();
+  const valid = password ? timingSafeEqual(digest(password), digest(body.password)) : body.password.length > 0;
+  if (!email || !valid || configuredEmail && email !== configuredEmail) {
+    return Response.json({ error: "Operator credentials did not match." }, { status: 401, headers });
+  }
+  const now = Date.now();
+  for (const [id, expiry] of sessions)
+    if (expiry <= now)
+      sessions.delete(id);
+  if (sessions.size >= 64)
+    sessions.delete(sessions.keys().next().value);
+  const token = crypto.randomUUID() + crypto.randomUUID();
+  sessions.set(token, now + MAX_AGE * 1000);
+  headers.set("Set-Cookie", COOKIE + "=" + token + "; Path=/; Max-Age=" + MAX_AGE + "; HttpOnly; SameSite=Strict" + secure);
+  return Response.json({ authenticated: true }, { headers });
+}
+
+// server/src/localMedia.ts
+import { createWriteStream, statSync } from "fs";
+import { mkdtemp, rm, writeFile } from "fs/promises";
+import { tmpdir } from "os";
+import { join } from "path";
+import { Readable, Transform } from "stream";
+import { pipeline } from "stream/promises";
+var MAX_SOURCE_BYTES = 1024 * 1024 * 1024;
+var MAX_MARKS_BYTES = 16 * 1024 * 1024;
+var TTL_MS = 2 * 60 * 60 * 1000;
+var MAX_SOURCES = 6;
+var DEMUX = "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,avi";
+var INPUT_OPTIONS = ["-protocol_whitelist", "file", "-format_whitelist", DEMUX];
+var ffmpeg = Bun.which("ffmpeg");
+var ffprobe = Bun.which("ffprobe");
+var sources = new Map;
+function error(message, status = 400) {
+  return Response.json({ error: message }, { status });
+}
+async function remove(id, source) {
+  if (source.busy > 0)
+    return false;
+  sources.delete(id);
+  await rm(source.dir, { recursive: true, force: true });
+  return true;
+}
+var STUCK_BUSY_MS = 3 * 60 * 1000;
+async function evictIdleSources(keep = MAX_SOURCES - 1) {
+  const now = Date.now();
+  for (const source of sources.values()) {
+    if (source.busy > 0 && now - source.touched > STUCK_BUSY_MS)
+      source.busy = 0;
+  }
+  while (activeUploads + sources.size > keep) {
+    let oldest = null;
+    for (const [id, source] of sources) {
+      if (source.busy > 0)
+        continue;
+      if (!oldest || source.touched < oldest.source.touched)
+        oldest = { id, source };
+    }
+    if (!oldest)
+      break;
+    await remove(oldest.id, oldest.source);
+  }
+}
+async function resetAllSources() {
+  for (const [id, source] of [...sources]) {
+    source.busy = 0;
+    await rm(source.dir, { recursive: true, force: true }).catch(() => {});
+    sources.delete(id);
+  }
+  activeUploads = 0;
+}
+var cleanupTimer = setInterval(() => {
+  const cutoff = Date.now() - TTL_MS;
+  for (const [id, source] of sources) {
+    if (source.touched < cutoff)
+      remove(id, source).catch(console.error);
+  }
+}, 60000);
+cleanupTimer.unref();
+async function inspect(dir, signal) {
+  const probe = Bun.spawn([
+    ffprobe,
+    "-v",
+    "error",
+    ...INPUT_OPTIONS,
+    "-select_streams",
+    "v:0",
+    "-show_entries",
+    "stream=width,height",
+    "-of",
+    "json",
+    "source"
+  ], { cwd: dir, stdout: "pipe", stderr: "ignore", signal });
+  const result = await new Response(probe.stdout).json();
+  if (await probe.exited !== 0)
+    throw new Error("Could not read this video file.");
+  const { width = 0, height = 0 } = result.streams?.[0] ?? {};
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 2 || height < 2 || width > 4096 || height > 4096 || width * height > 4096 * 2160) {
+    throw new Error("Unsupported source frame size for local media processing.");
+  }
+  return { width, height };
+}
+function sampleResponse(source, fps, signal) {
+  if (source.busy)
+    return error("This video already has an active media job.", 409);
+  source.busy++;
+  let child;
+  try {
+    child = Bun.spawn([
+      ffmpeg,
+      "-nostdin",
+      "-v",
+      "error",
+      "-threads",
+      "2",
+      ...INPUT_OPTIONS,
+      "-i",
+      "source",
+      "-map",
+      "0:v:0",
+      "-an",
+      "-vf",
+      `fps=${fps}:start_time=0:round=up:eof_action=pass`,
+      "-threads",
+      "1",
+      "-f",
+      "rawvideo",
+      "-pix_fmt",
+      "rgba",
+      "pipe:1"
+    ], { cwd: source.dir, stdin: "ignore", stdout: "pipe", stderr: "ignore", signal });
+  } catch (cause) {
+    source.busy--;
+    throw cause;
+  }
+  child.exited.then(() => {
+    source.busy--;
+    source.touched = Date.now();
+  });
+  const reader = child.stdout.getReader();
+  const stream = new ReadableStream({
+    async pull(controller) {
+      const next = await reader.read();
+      if (next.done) {
+        if (await child.exited !== 0)
+          controller.error(new Error("Source decoding failed."));
+        else
+          controller.close();
+      } else
+        controller.enqueue(next.value);
+    },
+    async cancel() {
+      child.kill();
+      await reader.cancel();
+      await child.exited;
+    }
+  });
+  return new Response(stream, { headers: {
+    "Content-Type": "application/octet-stream",
+    "Cache-Control": "no-store",
+    "X-Frame-Width": String(source.width),
+    "X-Frame-Height": String(source.height)
+  } });
+}
+async function encode2(source, args, dest, signal, maxBitrate) {
+  const mp4 = dest.endsWith(".mp4");
+  const rate = maxBitrate ? ["-b:v", String(maxBitrate), "-maxrate", String(maxBitrate), "-bufsize", String(maxBitrate * 2)] : ["-crf", "23", "-b:v", "0"];
+  const child = Bun.spawn([
+    ffmpeg,
+    "-nostdin",
+    "-v",
+    "error",
+    "-y",
+    "-threads",
+    "2",
+    ...INPUT_OPTIONS,
+    ...args,
+    ...args.includes("-filter_complex") ? ["-map", "[video]"] : ["-map", "0:v:0"],
+    "-an",
+    ...mp4 ? ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-movflags", "+faststart"] : ["-c:v", "libvpx", "-pix_fmt", "yuv420p", "-deadline", "realtime", "-cpu-used", "6", ...rate],
+    "-threads",
+    "2",
+    dest
+  ], { cwd: source.dir, stdin: "ignore", stdout: "ignore", stderr: "pipe", signal });
+  const stderr = await new Response(child.stderr).text();
+  if (await child.exited !== 0) {
+    if (stderr)
+      console.error("Local video encode failed:", stderr.slice(-1200));
+    throw new Error("Local video encoding failed.");
+  }
+}
+var activeUploads = 0;
+async function localMedia(req, url, enabled) {
+  if (!enabled || !ffmpeg || !ffprobe)
+    return error("Local media service is unavailable.", 503);
+  const origin = req.headers.get("origin");
+  if (origin && origin !== url.origin || req.headers.get("sec-fetch-site") === "cross-site") {
+    return error("Only this console may access local media.", 403);
+  }
+  if (req.method === "GET" && url.pathname === "/media/health") {
+    return Response.json({ ok: true, sources: sources.size, uploads: activeUploads });
+  }
+  if (req.method === "POST" && url.pathname === "/media/reset") {
+    await resetAllSources();
+    return Response.json({ ok: true });
+  }
+  if (req.method === "POST" && url.pathname === "/media/source") {
+    await evictIdleSources(0);
+    if (activeUploads > 0) {
+      await new Promise((r) => setTimeout(r, 300));
+      if (activeUploads > 0 && sources.size === 0)
+        activeUploads = 0;
+    }
+    if (activeUploads + sources.size >= MAX_SOURCES) {
+      await resetAllSources();
+    }
+    if (!req.body)
+      return error("Source video is empty.");
+    if (Number(req.headers.get("content-length")) > MAX_SOURCE_BYTES)
+      return error("Source video exceeds 1 GiB.", 413);
+    activeUploads++;
+    let dir;
+    try {
+      dir = await mkdtemp(join(tmpdir(), "allrack-media-"));
+      let bytes = 0;
+      await pipeline(Readable.fromWeb(req.body), new Transform({ transform(chunk, _encoding, done) {
+        bytes += chunk.length;
+        if (bytes > MAX_SOURCE_BYTES)
+          done(new Error("Source video exceeds 1 GiB."));
+        else
+          done(null, chunk);
+      } }), createWriteStream(join(dir, "source"), { mode: 384 }), { signal: req.signal });
+      if (!bytes)
+        throw new Error("Source video is empty.");
+      const info = await inspect(dir, req.signal);
+      const id = crypto.randomUUID();
+      sources.set(id, { dir, ...info, touched: Date.now(), busy: 0 });
+      dir = undefined;
+      return Response.json({ id });
+    } catch (cause) {
+      return error(cause instanceof Error ? cause.message : "Could not stage this source.");
+    } finally {
+      activeUploads--;
+      if (dir)
+        await rm(dir, { recursive: true, force: true });
+    }
+  }
+  const match = /^\/media\/source\/([a-f0-9-]{36})(?:\/(samples|marked|clip|equipment))?$/.exec(url.pathname);
+  const source = match && sources.get(match[1]);
+  if (!source || !match)
+    return error("Source video is unavailable. Load it again.", 404);
+  source.touched = Date.now();
+  const mode = match[2];
+  if (req.method === "DELETE" && !mode) {
+    if (source.busy)
+      return error("Media is still in use.", 409);
+    await remove(match[1], source);
+    return new Response(null, { status: 204 });
+  }
+  if (req.method === "GET" && mode === "samples") {
+    const fps = Number(url.searchParams.get("fps"));
+    if (!Number.isFinite(fps) || fps < 0.5 || fps > 5)
+      return error("Invalid sampling rate.");
+    return sampleResponse(source, fps, req.signal);
+  }
+  if (req.method !== "POST" || mode !== "marked" && mode !== "clip" && mode !== "equipment")
+    return error("Unsupported media request.", 405);
+  if (source.busy)
+    return error("This video already has an active media job.", 409);
+  source.busy++;
+  const output = `${crypto.randomUUID()}.${mode === "equipment" ? "mp4" : "webm"}`;
+  const path = join(source.dir, output);
+  let handedOff = false;
+  try {
+    if (mode === "marked" || mode === "equipment") {
+      if (Number(req.headers.get("content-length")) > MAX_MARKS_BYTES)
+        return error("Overlay is too large.", 413);
+      const overlay = await req.arrayBuffer();
+      if (overlay.byteLength > MAX_MARKS_BYTES)
+        return error("Overlay is too large.", 413);
+      await writeFile(join(source.dir, "marks.ass"), new Uint8Array(overlay));
+      await encode2(source, [
+        "-i",
+        "source",
+        "-vf",
+        "fps=25,ass=marks.ass,scale=w='min(1280,iw)':h=-2"
+      ], output, req.signal);
+    } else {
+      let windows;
+      try {
+        windows = url.searchParams.has("windows") ? JSON.parse(url.searchParams.get("windows")) : [{ start: Number(url.searchParams.get("start")), end: Number(url.searchParams.get("end")) }];
+      } catch {
+        return error("Invalid evidence windows.");
+      }
+      if (!Array.isArray(windows) || windows.length < 1 || windows.length > 2 || windows.some((w, i) => !w || !Number.isFinite(w.start) || !Number.isFinite(w.end) || w.start < 0 || w.end <= w.start || w.end > 86400 || i > 0 && w.start < windows[i - 1].end))
+        return error("Invalid evidence windows.");
+      const seconds = windows.reduce((sum, w) => sum + w.end - w.start, 0);
+      const rate = Math.min(2000000, Math.floor(64 * 1024 ** 2 * 8 / seconds));
+      const args = windows.flatMap((w, i) => [...i ? INPUT_OPTIONS : [], "-ss", String(w.start), "-t", String(w.end - w.start), "-i", "source"]);
+      const filter = "fps=20,scale=w='min(960,iw)':h=-2";
+      if (windows.length === 1)
+        args.push("-vf", filter);
+      else
+        args.push("-filter_complex_threads", "1", "-filter_complex", `[0:v]${filter},setpts=PTS-STARTPTS[a];[1:v]${filter},setpts=PTS-STARTPTS[b];[a][b]concat=n=2:v=1:a=0[video]`);
+      await encode2(source, args, output, req.signal, rate);
+    }
+    const size = statSync(path).size;
+    if (size < 100)
+      throw new Error("Encoded video is empty.");
+    const reader = Bun.file(path).stream().getReader();
+    const finish = () => {
+      source.busy--;
+      rm(path, { force: true }).catch(console.error);
+    };
+    const body = new ReadableStream({
+      async pull(controller) {
+        try {
+          const next = await reader.read();
+          if (next.done) {
+            finish();
+            controller.close();
+          } else
+            controller.enqueue(next.value);
+        } catch (cause) {
+          finish();
+          controller.error(cause);
+        }
+      },
+      async cancel() {
+        try {
+          await reader.cancel();
+        } finally {
+          finish();
+        }
+      }
+    });
+    handedOff = true;
+    return new Response(body, { headers: { "Content-Type": mode === "equipment" ? "video/mp4" : "video/webm", "Content-Length": String(size), "Cache-Control": "no-store" } });
+  } catch (cause) {
+    return error(cause instanceof Error ? cause.message : "Could not encode this video.", 422);
+  } finally {
+    if (!handedOff) {
+      source.busy--;
+      await rm(path, { force: true });
+    }
+  }
+}
+
+// ../console-export/local-api.js
+var backend = process.env.BACKEND_INTERNAL_URL?.trim() || "http://127.0.0.1:8001";
+var bridge = Bun.file(new URL("./native-ort-bridge.js", import.meta.url));
+async function localApi(request, url) {
+  if (request.method === "GET" && url.pathname === "/native-ort-bridge.js") {
+    return new Response(bridge, { headers: { "Content-Type": "text/javascript" } });
+  }
+  if (!url.pathname.startsWith("/api/"))
+    return null;
+  const headers = new Headers(request.headers);
+  headers.delete("host");
+  headers.delete("connection");
+  try {
+    return await fetch(new URL(url.pathname + url.search, backend), {
+      method: request.method,
+      headers,
+      body: request.body,
+      signal: request.signal,
+      redirect: "manual"
+    });
+  } catch {
+    return Response.json({ error: "Local backend is unavailable" }, { status: 502 });
+  }
+}
+
 // server-local.ts
 var PORT = Number(process.env.CONSOLE_PORT ?? 8130);
-var HOST = process.env.CONSOLE_HOST ?? "127.0.0.1";
 var ROOT = import.meta.dir;
-var DIST_DIR = resolve(ROOT, "dist");
-var DATA_DIR = resolve(ROOT, process.env.CONSOLE_DATA_DIR ?? "data");
-var DB_PATH = resolve(DATA_DIR, "console.db");
+var EXPORT_DIR = existsSync(resolve2(ROOT, "dist/index.html")) ? ROOT : resolve2(ROOT, "../console-export");
+var DIST_DIR = resolve2(EXPORT_DIR, "dist");
+var DATA_DIR = process.env.CONSOLE_DATA_DIR ? resolve2(ROOT, process.env.CONSOLE_DATA_DIR) : resolve2(EXPORT_DIR, "data");
+var DB_PATH = resolve2(DATA_DIR, "console.db");
+var CLIPS_DIR = clipsDir(DATA_DIR);
+var MAX_CLIP_BYTES = 80 * 1024 * 1024;
 mkdirSync(DATA_DIR, { recursive: true });
+mkdirSync(CLIPS_DIR, { recursive: true });
 var sqlite = new Database2(DB_PATH);
 sqlite.exec(`
 CREATE TABLE IF NOT EXISTS settings (
@@ -9764,6 +9812,9 @@ CREATE TABLE IF NOT EXISTS events (
   conf REAL NOT NULL,
   dur TEXT NOT NULL,
   img TEXT NOT NULL DEFAULT 'rack-closeup',
+  clip TEXT NOT NULL DEFAULT '',
+  clip_start REAL,
+  clip_end REAL,
   source TEXT NOT NULL DEFAULT 'pipeline',
   created_at INTEGER NOT NULL
 );
@@ -9798,6 +9849,39 @@ CREATE TABLE IF NOT EXISTS eval_runs (
   pushed INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS live_event_batches (
+  request_id TEXT PRIMARY KEY,
+  payload TEXT NOT NULL,
+  ids_json TEXT NOT NULL
+);
+`);
+function migrateEventsClipColumns() {
+  const cols = sqlite.prepare("PRAGMA table_info(events)").all();
+  const names = new Set(cols.map((c) => c.name));
+  if (!names.has("verified_member_id"))
+    sqlite.exec(`ALTER TABLE events ADD COLUMN verified_member_id INTEGER`);
+  if (!names.has("clip"))
+    sqlite.exec(`ALTER TABLE events ADD COLUMN clip TEXT NOT NULL DEFAULT ''`);
+  if (!names.has("clip_start"))
+    sqlite.exec(`ALTER TABLE events ADD COLUMN clip_start REAL`);
+  if (!names.has("clip_end"))
+    sqlite.exec(`ALTER TABLE events ADD COLUMN clip_end REAL`);
+}
+migrateEventsClipColumns();
+function migrateEvalRunKeys() {
+  const cols = sqlite.prepare("PRAGMA table_info(eval_runs)").all();
+  const names = new Set(cols.map((c) => c.name));
+  if (!names.has("run_key"))
+    sqlite.exec(`ALTER TABLE eval_runs ADD COLUMN run_key TEXT`);
+  sqlite.exec(`CREATE UNIQUE INDEX IF NOT EXISTS eval_runs_run_key ON eval_runs(run_key) WHERE run_key IS NOT NULL`);
+}
+migrateEvalRunKeys();
+sqlite.exec(`
+  CREATE INDEX IF NOT EXISTS events_recent ON events (created_at DESC, id DESC);
+  CREATE INDEX IF NOT EXISTS live_event_batches_payload ON live_event_batches (payload);
+  CREATE INDEX IF NOT EXISTS events_status_recent ON events (status, created_at DESC, id DESC);
+  CREATE INDEX IF NOT EXISTS events_type_recent ON events (type, created_at DESC, id DESC);
+  UPDATE settings SET grace_seconds = 300 WHERE grace_seconds = 120;
 `);
 var db = drizzle(sqlite);
 var ctx = {
@@ -9839,25 +9923,156 @@ async function dispatch(name, args) {
     return { status: 400, body: { error: message } };
   }
 }
+function sameOrigin(req, url) {
+  const origin = req.headers.get("origin");
+  if (!origin)
+    return true;
+  try {
+    const o = new URL(origin);
+    return o.hostname === url.hostname && o.port === url.port;
+  } catch {
+    return false;
+  }
+}
+function clipEventId(pathname, suffix) {
+  const m = pathname.match(new RegExp(`^/clips/(EV-\\d+)${suffix}$`));
+  return m?.[1] ?? null;
+}
+async function handleClipPost(req, url) {
+  const id = clipEventId(url.pathname, "");
+  if (!id)
+    return Response.json({ error: "invalid clip path" }, { status: 400 });
+  if (!sameOrigin(req, url))
+    return new Response("Forbidden", { status: 403 });
+  const event = db.select({ id: events.id }).from(events).where(eq(events.id, id)).get();
+  if (!event)
+    return Response.json({ error: "event not found" }, { status: 404 });
+  const len = Number(req.headers.get("content-length") ?? "0");
+  if (len > MAX_CLIP_BYTES)
+    return Response.json({ error: "clip too large" }, { status: 413 });
+  let buf;
+  try {
+    buf = await req.arrayBuffer();
+  } catch {
+    return Response.json({ error: "video upload interrupted" }, { status: 400 });
+  }
+  if (buf.byteLength > MAX_CLIP_BYTES)
+    return Response.json({ error: "clip too large" }, { status: 413 });
+  const magic = new Uint8Array(buf, 0, Math.min(12, buf.byteLength));
+  const webm = magic[0] === 26 && magic[1] === 69 && magic[2] === 223 && magic[3] === 163;
+  const mp4 = magic.length >= 12 && String.fromCharCode(...magic.subarray(4, 8)) === "ftyp";
+  if (!webm && !mp4)
+    return Response.json({ error: "Invalid WebM or MP4 video" }, { status: 400 });
+  const fname = `${id}.${mp4 ? "mp4" : "webm"}`;
+  const temporary = resolve2(CLIPS_DIR, `.${id}-${crypto.randomUUID()}.upload`);
+  try {
+    const written = await Bun.write(temporary, buf);
+    if (written !== buf.byteLength)
+      throw new Error("Incomplete video write");
+    renameSync(temporary, resolve2(CLIPS_DIR, fname));
+    db.update(events).set({ clip: fname }).where(eq(events.id, id)).run();
+    return Response.json({ ok: true, clip: fname, bytes: written });
+  } catch {
+    return Response.json({ error: "Could not store the event video. Retry the upload." }, { status: 500 });
+  } finally {
+    try {
+      unlinkSync(temporary);
+    } catch {}
+  }
+}
+async function handleClipGet(req, url) {
+  const id = clipEventId(url.pathname, "\\.(?:mp4|webm)");
+  if (!id)
+    return null;
+  const name = url.pathname.slice("/clips/".length);
+  const event = db.select({ clip: events.clip }).from(events).where(eq(events.id, id)).get();
+  if (event?.clip !== name)
+    return new Response("Event video is not available", { status: 404 });
+  return serveRangedFile(req, Bun.file(resolve2(CLIPS_DIR, name)), name.endsWith(".mp4") ? "video/mp4" : "video/webm");
+}
+async function serveRangedFile(req, file, type) {
+  if (!await file.exists())
+    return new Response("Not found", { status: 404 });
+  const size = file.size;
+  const headers = { "Content-Type": type, "Accept-Ranges": "bytes", "Content-Length": String(size), "Cache-Control": "no-store" };
+  if (req.method === "HEAD")
+    return new Response(null, { headers });
+  const range = req.headers.get("range");
+  if (!range) {
+    return new Response(file, { headers });
+  }
+  const m = /^bytes=(\d*)-(\d*)$/.exec(range);
+  const unsatisfied = () => new Response(null, { status: 416, headers: { "Content-Range": `bytes */${size}` } });
+  if (!m || !m[1] && !m[2])
+    return unsatisfied();
+  const start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]));
+  const end = m[1] && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start > end || start >= size)
+    return unsatisfied();
+  const chunk = file.slice(start, end + 1);
+  return new Response(chunk, {
+    status: 206,
+    headers: {
+      "Content-Type": type,
+      "Accept-Ranges": "bytes",
+      "Content-Range": `bytes ${start}-${end}/${size}`,
+      "Content-Length": String(end - start + 1),
+      "Cache-Control": "no-store"
+    }
+  });
+}
 function serveStatic(pathname) {
   const rel = pathname === "/" ? "/index.html" : pathname;
-  const resolved = resolve(DIST_DIR, `.${rel}`);
+  const resolved = resolve2(DIST_DIR, `.${rel}`);
   if (resolved !== DIST_DIR && !resolved.startsWith(DIST_DIR + sep)) {
     return null;
   }
-  const file = Bun.file(resolved);
-  return file;
+  return Bun.file(resolved);
 }
 var server;
 try {
   server = Bun.serve({
     port: PORT,
-    hostname: HOST,
+    hostname: process.env.CONSOLE_HOST ?? "127.0.0.1",
     idleTimeout: 120,
+    maxRequestBodySize: MAX_SOURCE_BYTES + 32 * 1024 * 1024,
     async fetch(req) {
       const url = new URL(req.url);
+      const peer = server.requestIP(req)?.address;
+      const hosts = ["localhost", "127.0.0.1", "::1", "[::1]", "::ffff:127.0.0.1"];
+      const fromLocal = hosts.includes(peer ?? "") && hosts.includes(url.hostname);
+      const trustedLocalProxy = process.env.CONSOLE_LOCAL_PROXY === "1" && hosts.includes(url.hostname);
+      if (url.pathname === "/operator/session") {
+        return operatorSession(req, url, fromLocal || trustedLocalProxy);
+      }
+      const protectedRoute = url.pathname === "/actions" || ["/clips/", "/media/", "/api/"].some((prefix) => url.pathname.startsWith(prefix));
+      if (protectedRoute && !isOperator(req))
+        return Response.json({ error: "Sign in to the operator console." }, { status: 401 });
+      if (url.pathname.startsWith("/media/")) {
+        const loopback = hosts.includes(process.env.CONSOLE_HOST ?? "127.0.0.1") && fromLocal;
+        server.timeout(req, 0);
+        return localMedia(req, url, loopback || trustedLocalProxy);
+      }
+      if (url.pathname.startsWith("/api/video-analysis/")) {
+        if (!(fromLocal || trustedLocalProxy) || !sameOrigin(req, url))
+          return new Response("Forbidden", { status: 403 });
+        server.timeout(req, 0);
+        return await localApi(req, url) ?? new Response("Backend unavailable", { status: 502 });
+      }
+      if (Number(req.headers.get("content-length")) > MAX_CLIP_BYTES) {
+        return new Response("Request too large", { status: 413 });
+      }
       const apiResponse = await localApi(req, url);
-      if (apiResponse) return apiResponse;
+      if (apiResponse)
+        return apiResponse;
+      if (req.method === "POST" && url.pathname.startsWith("/clips/")) {
+        return handleClipPost(req, url);
+      }
+      if ((req.method === "GET" || req.method === "HEAD") && url.pathname.startsWith("/clips/")) {
+        const clipRes = await handleClipGet(req, url);
+        if (clipRes)
+          return clipRes;
+      }
       if (req.method === "POST" && url.pathname === "/actions") {
         let body;
         try {
@@ -9875,19 +10090,18 @@ try {
       if (file && await file.exists()) {
         return new Response(file);
       }
-      return new Response(Bun.file(resolve(DIST_DIR, "index.html")));
+      return new Response(Bun.file(resolve2(DIST_DIR, "index.html")));
     }
   });
 } catch (err) {
   const message = err instanceof Error ? err.message : String(err);
   if (/EADDRINUSE/i.test(message)) {
-    console.error(`Port ${PORT} is already in use \u2014 another copy of the console (or another app) is already running.
-Close the other console window and double-click start-console.bat again.`);
+    console.error(`Port ${PORT} is already in use. Close the other console and try again.`);
   } else {
     console.error(`Could not start the console server: ${message}`);
   }
   process.exit(1);
 }
 console.log(`ALL Rack Operator Console running at http://localhost:${server.port}`);
+console.log(`UI: ${DIST_DIR}`);
 console.log(`Console data: ${DB_PATH}`);
-console.log("Keep this window open while you use the console. Close it (or press Ctrl+C) to stop.");

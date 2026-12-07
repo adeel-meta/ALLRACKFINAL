@@ -1,0 +1,114 @@
+const SOURCE = "/media/source";
+
+export function localMediaAvailable() {
+  return ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+}
+
+async function mediaError(response: Response) {
+  const body = await response.json().catch(() => null);
+  return new Error(body?.error ?? `Local media request failed (HTTP ${response.status}).`);
+}
+
+export async function stageSource(file: File, signal: AbortSignal): Promise<string | null> {
+  if (!localMediaAvailable() || file.size > 1024 ** 3) return null;
+  // Probe before sending a large source file to an older or non-local console.
+  const probe = await fetch("/media/health", { signal, cache: "no-store", credentials: "same-origin" });
+  if (!probe.ok || !(await probe.json().catch(() => null))?.ok) return null;
+  const post = () => fetch(SOURCE, { method: "POST", body: file, signal, credentials: "same-origin" });
+  let response = await post();
+  if (response.status === 409) {
+    await fetch("/media/reset", { method: "POST", credentials: "same-origin", signal }).catch(() => null);
+    await new Promise((r) => setTimeout(r, 300));
+    response = await post();
+  }
+  if (!response.ok) throw await mediaError(response);
+  const { id } = await response.json();
+  if (typeof id !== "string" || !/^[a-f0-9-]{36}$/.test(id)) throw new Error("Invalid source reference.");
+  return id;
+}
+
+export async function releaseSource(id: string) {
+  try {
+    const response = await fetch(`${SOURCE}/${id}`, {
+      method: "DELETE",
+      credentials: "same-origin",
+      signal: AbortSignal.timeout(15000),
+    });
+    if (response.status === 409) {
+      await new Promise((r) => setTimeout(r, 500));
+      await fetch(`${SOURCE}/${id}`, { method: "DELETE", credentials: "same-origin", signal: AbortSignal.timeout(15000) });
+    }
+  } catch {
+    // best-effort cleanup
+  }
+}
+
+export async function openSamples(id: string, fps: number, dimensions: { w: number; h: number }, signal: AbortSignal) {
+  const response = await fetch(`${SOURCE}/${id}/samples?fps=${fps}`, { signal, credentials: "same-origin" });
+  if (!response.ok) throw await mediaError(response);
+  const sourceWidth = Number(response.headers.get("X-Frame-Width"));
+  const sourceHeight = Number(response.headers.get("X-Frame-Height"));
+  if (sourceWidth !== dimensions.w || sourceHeight !== dimensions.h || !response.body) {
+    await response.body?.cancel();
+    throw new Error("Decoded source dimensions differ from the browser video.");
+  }
+  const reader = response.body.getReader();
+  let remaining: Uint8Array = new Uint8Array(0);
+  const buffers = new WeakMap<CanvasRenderingContext2D, ImageData>();
+  return {
+    async read(context: CanvasRenderingContext2D) {
+      let frame = buffers.get(context);
+      if (!frame) {
+        frame = context.createImageData(sourceWidth, sourceHeight);
+        buffers.set(context, frame);
+      }
+      let offset = 0;
+      while (offset < frame.data.length) {
+        if (!remaining.length) {
+          const next = await reader.read();
+          if (next.done) throw new Error("Video decoding ended before the last expected sample.");
+          remaining = next.value;
+        }
+        const size = Math.min(remaining.length, frame.data.length - offset);
+        frame.data.set(remaining.subarray(0, size), offset);
+        remaining = remaining.subarray(size);
+        offset += size;
+      }
+      context.putImageData(frame, 0, 0);
+    },
+    async close() {
+      await reader.cancel().catch(() => {});
+    },
+  };
+}
+
+export async function encodeMedia(id: string, mode: "marked" | "clip" | "equipment", signal: AbortSignal, options: { marks: string } | { windows: Array<{ start: number; end: number }> }) {
+  let path = `${SOURCE}/${id}/${mode}`;
+  if ("windows" in options) path += "?windows=" + encodeURIComponent(JSON.stringify(options.windows));
+  const response = await fetch(path, {
+    method: "POST",
+    signal,
+    credentials: "same-origin",
+    body: "marks" in options ? options.marks : null,
+  });
+  if (!response.ok) throw await mediaError(response);
+  return response.blob();
+}
+
+export async function uploadEventClip(id: string, clip: Blob) {
+  const mime = clip.type.startsWith("video/mp4") ? "video/mp4" : "video/webm";
+  const extension = mime.split("/")[1];
+  const response = await fetch(`./clips/${id}`, {
+    method: "POST", body: clip, headers: { "Content-Type": mime },
+    signal: AbortSignal.timeout(60000),
+  });
+  if (!response.ok) throw await mediaError(response);
+  const receipt = await response.json();
+  if (receipt.ok !== true || receipt.clip !== `${id}.${extension}`) throw new Error(`Video save for ${id} was not acknowledged.`);
+  const stored = await fetch(`./clips/${id}.${extension}`, {
+    method: "HEAD", cache: "no-store", signal: AbortSignal.timeout(10000),
+  });
+  if (!stored.ok || !stored.headers.get("content-type")?.startsWith(mime)) {
+    throw new Error(`Saved video for ${id} could not be retrieved.`);
+  }
+}

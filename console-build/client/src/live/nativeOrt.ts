@@ -16,23 +16,26 @@ function metadata(value: any, id: string): Meta {
 
 export function nativeProvider() {
   let health: Promise<boolean> | undefined;
-  return async (ort: any, bytes: ArrayBuffer, fallback: () => Promise<any>, onFallback: () => void): Promise<any | null> => {
+  return async (ort: any, source: ArrayBuffer | string, fallback: () => Promise<any>, onFallback: () => void): Promise<any | null> => {
     if (typeof location === "undefined" || !isLoopback(location.hostname) || !globalThis.crypto?.subtle) return null;
     try {
       health ??= fetch("/api/native-infer/health", { signal: AbortSignal.timeout(1500) })
         .then(async (r) => r.ok && (await r.json()).ok === true).catch(() => false);
       if (!await health) { health = undefined; return null; }
-      const hash = await crypto.subtle.digest("SHA-256", bytes);
-      const id = Array.from(new Uint8Array(hash), (v) => v.toString(16).padStart(2, "0")).join("");
-      const lookup = await fetch(`/api/native-infer/has?id=${id}`, { signal: AbortSignal.timeout(3000) });
+      const id = typeof source === "string" ? source : Array.from(
+        new Uint8Array(await crypto.subtle.digest("SHA-256", source)),
+        (value) => value.toString(16).padStart(2, "0"),
+      ).join("");
+      const lookup = await fetch(`/api/native-infer/has?id=${id}`, { signal: AbortSignal.timeout(typeof source === "string" ? 12000 : 3000) });
       if (!lookup.ok) throw new Error("Native model lookup failed");
       const cached = await lookup.json();
       let meta: Meta;
       if (cached.has === true || cached.found === true) meta = metadata(cached, id);
       else {
+        if (typeof source === "string") return null;
         if (cached.has !== false && cached.found !== false) throw new Error("Invalid native cache response");
         const created = await fetch(`/api/native-infer/create?id=${id}`, {
-          method: "POST", body: bytes, headers: { "Content-Type": "application/octet-stream" },
+          method: "POST", body: source, headers: { "Content-Type": "application/octet-stream" },
           signal: AbortSignal.timeout(30000),
         });
         if (!created.ok) throw new Error("Native model creation failed");

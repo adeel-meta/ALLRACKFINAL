@@ -28,6 +28,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from native_infer import router as native_infer_router
+from video_pipeline_api import router as video_router
 
 BASE = Path(__file__).resolve().parent.parent  # ~/workspace/all-rack
 BACKEND = Path(__file__).resolve().parent
@@ -204,6 +205,7 @@ SAMPLE_MEMBERS = [
 
 app = FastAPI(title="ALL Rack — Operator Console", version="1.4.2")
 app.include_router(native_infer_router)
+app.include_router(video_router)
 
 
 def _auth(request: Request) -> bool:
@@ -220,7 +222,7 @@ def _require_auth(request: Request):
 
 
 @app.get("/api/health")
-def health():
+async def health():
     return {"ok": True, "service": "ALL Rack Operator Console", "version": "1.4.2"}
 
 
@@ -481,7 +483,7 @@ def _pid_alive(pid) -> bool:
     # confirm it is really our analysis (PID reuse guard)
     try:
         cmd = Path(f"/proc/{int(pid)}/cmdline").read_bytes().decode(errors="ignore")
-        return "analyze_segment" in cmd or "analyze_slots" in cmd
+        return any(name in cmd for name in ("analyze_segment", "analyze_slots", "run_evaluation_job.py"))
     except Exception:
         return False
 
@@ -519,7 +521,9 @@ def _job_status(job: dict) -> dict:
         except Exception:
             pf_rows = 0
     status = job.get("status", "pending")
-    if ev_path.exists():
+    if (jdir / "worker-error.json").exists():
+        status = "failed"
+    elif ev_path.exists():
         status = "done"
     elif _pid_alive(job.get("pid")):
         status = "running"
@@ -528,6 +532,11 @@ def _job_status(job: dict) -> dict:
     elif log_path.exists():
         status = "failed"
     result = None
+    params = dict(job.get("params") or {})
+    if (jdir / "slots.json").exists():
+        calibration = _read_json(jdir / "slots.json") or {}
+        if isinstance(calibration.get("slots"), list):
+            params["n_slots"] = len(calibration["slots"])
     if ev_path.exists():
         try:
             result = json.loads(ev_path.read_text())
@@ -535,7 +544,7 @@ def _job_status(job: dict) -> dict:
             result = None
     return {
         "id": jid, "status": status,
-        "source": job.get("source"), "params": job.get("params"),
+        "source": job.get("source"), "params": params,
         "created_at": job.get("created_at"),
         "sampled_frames": sampled, "per_frame_rows": pf_rows,
         "last_progress": last_t, "last_rack": last_rack,
@@ -596,7 +605,7 @@ async def submit_evaluate(
     _require_auth(request)
     if end_min <= start_min:
         raise HTTPException(status_code=400, detail="end_min must be > start_min")
-    if hold_seconds < 0 or rack_full < 1 or grace_seconds < 0:
+    if hold_seconds != 10 or rack_full != 32 or grace_seconds not in (30, 300) or carrying:
         raise HTTPException(status_code=400, detail="Invalid parameters")
     job_id = uuid.uuid4().hex[:12]
     jdir = _job_path(job_id)
@@ -605,9 +614,9 @@ async def submit_evaluate(
     src_label = ""
     if file is not None and file.filename:
         ext = Path(file.filename).suffix.lower()
-        if ext not in (".mp4", ".mkv", ".mov", ".avi"):
+        if ext not in (".mp4", ".mkv", ".mov", ".avi", ".webm"):
             raise HTTPException(status_code=400,
-                                detail="Upload must be .mp4 / .mkv / .mov / .avi")
+                                detail="Upload must be .mp4 / .mkv / .mov / .avi / .webm")
         video_path = jdir / f"upload{ext}"
         with open(video_path, "wb") as f:
             while True:
@@ -638,47 +647,32 @@ async def submit_evaluate(
     out_dir = jdir / "out"
     out_dir.mkdir(exist_ok=True)
     log_path = jdir / "run.log"
-    # Per-slot (30 Nov 2026): calibrate the rail slots from a full-rack
-    # frame first (fast, one frame), then run the per-slot analysis.
-    # Total-count is kept only as a diagnostic in analyze_segment.py.
-    slots_path = jdir / "slots.json"
-    calib = subprocess.run(
-        [sys.executable, str(BASE / "scripts" / "calibrate_slots.py"),
-         str(video_path), "--t-seconds", str(calib_seconds),
-         "--out", str(slots_path)],
-        cwd=str(BASE), capture_output=True, text=True, timeout=600)
-    if calib.returncode != 0:
-        detail = (calib.stderr or calib.stdout or "unknown error").strip()
-        raise HTTPException(
-            status_code=400,
-            detail="Slot calibration failed (rack not full at "
-                   f"{calib_seconds}s?): {detail[-300:]}")
-    try:
-        n_slots = len(json.loads(slots_path.read_text())["slots"])
-    except Exception:
-        n_slots = rack_full
-    params["n_slots"] = n_slots
-    cmd = [sys.executable, str(BASE / "scripts" / "analyze_slots.py"),
-           str(video_path),
-           "--slots", str(slots_path),
-           "--start-min", str(start_min), "--end-min", str(end_min),
-           "--process-every", str(process_every),
-           "--hold-seconds", str(hold_seconds),
-           "--grace-seconds", str(grace_seconds),
-           "--carry-window", "5.0",
-           "--carry-hold-seconds", "3.0",
-           "--out-dir", str(out_dir)]
-    if carrying:
-        cmd.append("--carry-model")
-    logf = open(log_path, "wb")
-    proc = subprocess.Popen(cmd, cwd=str(BASE), stdout=logf, stderr=subprocess.STDOUT,
-                            start_new_session=True)
-    logf.close()
+    # Poll the detached worker through the existing job endpoint. Its PID
+    # gates new work, so two jobs cannot contend for all model resources.
+    for old in JOBS_DIR.glob("*/job.json"):
+        record = _read_json(old) or {}
+        if _pid_alive(record.get("pid")):
+            raise HTTPException(409, "An evaluation is already running locally.")
+    job_path = jdir / "job.json"
     job = {"id": job_id, "status": "running", "source": src_label,
            "video": str(video_path), "params": params,
            "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-           "pid": proc.pid, "out_dir": str(out_dir)}
-    (jdir / "job.json").write_text(json.dumps(job, indent=2))
+           "out_dir": str(out_dir)}
+    # The worker waits for the finalized job file including its PID.
+    command = [sys.executable, str(BASE / "scripts" / "run_evaluation_job.py"), str(job_path)]
+    try:
+        with log_path.open("wb") as logf:
+            proc = subprocess.Popen(command, cwd=BASE, stdout=logf, stderr=subprocess.STDOUT,
+                                    start_new_session=True, stdin=subprocess.PIPE)
+            try:
+                job["pid"] = proc.pid
+                pending = job_path.with_suffix(".tmp")
+                pending.write_text(json.dumps(job, indent=2))
+                pending.replace(job_path)
+            finally:
+                proc.stdin.close()
+    except OSError as error:
+        raise HTTPException(500, "Could not start evaluation worker.") from error
     return {"job_id": job_id, "status": "running", "pid": proc.pid}
 
 

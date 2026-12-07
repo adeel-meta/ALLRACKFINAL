@@ -1,17 +1,16 @@
-import type { ApiResponse } from "./api";
 import type { api } from "./api";
 import { assetUrl } from "./assetUrl";
 import rackCloseup from "./assets/rack-closeup.jpg";
 import gymWide from "./assets/gym-wide.jpg";
 import rackDark from "./assets/rack-dark.jpg";
 
-export type State = ApiResponse<typeof api, "getState">;
+export type State = Awaited<ReturnType<typeof api.getState>>;
 export type Member = State["members"][number];
 export type ConsoleEvent = State["events"][number];
 export type DailyLog = State["daily"][number];
 export type Settings = NonNullable<State["settings"]>;
 export type EvalRunSummary = State["evalRuns"][number];
-export type EvalResult = ApiResponse<typeof api, "runEvaluation">;
+export type EvalResult = Awaited<ReturnType<typeof api.runEvaluation>>;
 export type EvalEvent = EvalResult["events"][number];
 
 export const IMGS: Record<string, string> = {

@@ -1,0 +1,15 @@
+# Pipeline duplication audit before cutover
+
+| Logic | Lab source | Python source | Agreement |
+|---|---|---|---|
+| Detection and sampling | `live/inferenceRun.ts:140–212`, `live/ort.ts` | `scripts/analyze_slots.py:273–324`, `scripts/analyze_slots_2dbox.py:422,694`, `scripts/analyze_slots_2dbox_v3.py:562,967` | CAM04 and YOLO person families agree. Input sizing, sampling, v3 use and person confidence differ. |
+| Track creation and assignment | `live/pipeline.ts:408–576` | `scripts/analyze_slots.py:273`, `scripts/analyze_slots_2dbox.py:422`, `scripts/analyze_slots_2dbox_v3.py:562`, `identity/botsort_reid.yaml` | Lab uses its own geometric matcher. Python uses Ultralytics BoT-SORT. |
+| ID retention and ReID | `live/pipeline.ts:479–576,1176–1302` | `identity/retained_botsort.py:14–125`, `scripts/analyze_slots_2dbox.py:242–244`, `identity/reid_pipeline.py:133–273` | Both retain 30s with 0.60 cosine where wired. Python adapter applies only to the active 2-D script, while post-run grouping is separate. The association algorithms differ. |
+| Carrying and rack interaction | `live/pipeline.ts:948–967`, `live/carryMotion.ts:57–175` | `scripts/analyze_slots.py:324–383`, `scripts/analyze_slots_2dbox.py:694–1040`, `scripts/analyze_slots_2dbox_v3.py:967–1230` | Lab uses CAM04 dumbbell centres and observed movement. Legacy Python uses distinct streak and proximity tests and can load v3. |
+| Slots, hold and EMPTY | `live/physicalSlots.ts:57–127`, `live/pipeline.ts:945–1048`, `live/slotVisibility.ts:1–30` | `scripts/analyze_slots.py:394–496`, `scripts/analyze_slots_2dbox.py:1055–1109`, `scripts/analyze_slots_2dbox_v3.py:1527–1570` | Hold defaults to 10s. Legacy absence streaks lack the Lab's reference-image visibility and pause semantics. |
+| Rack persistence | `live/rackPersistence.ts:12–76`, `live/pipeline.ts:889–890,946,1021` | `scripts/analyze_slots_2dbox.py:1055–1109` | Three-sample box persistence and projection stabilization are Lab-only. Python has a separate slot flip hold. |
+| Events, matching and review | `live/pipeline.ts:1077–1167`, `Evaluation.tsx:830–897` | `scripts/analyze_slots.py:401–488`, `scripts/analyze_slots_2dbox.py:824–1040,1078–1109` | Python legacy paths couple rack evidence and carrying differently. Lab allows unknown slots and preserves unmatched placements for review. |
+| Scoring | `live/pipeline.ts:757–795,1098–1155` | `identity/scoring.py`, `scripts/analyze_slots.py:240–263`, `scripts/analyze_slots_2dbox.py:334–364` | Policy agrees on grace and ±1. Matching, expiry boundary and which observations produce eligible events differ. |
+| Equipment and clips | `EquipmentVideo.tsx:175–285`, `live/eventEvidence.ts:5–39`, `server/src/localMedia.ts:116–239` | `scripts/analyze_slots_2dbox.py:1150–1275` | Separate Lab equipment inference and polygon editor, plus browser-selected evidence windows. Legacy Python produces diagnostic renders and event JSON. |
+
+Lab paths above are relative to `console-build/client/src` except `server/src/localMedia.ts`. References capture the state before this refactor.

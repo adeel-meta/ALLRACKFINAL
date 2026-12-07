@@ -1,7 +1,10 @@
 # Per-Slot Occupancy Design — ALL Rack (CAM 04)
 
 **Date:** 2026-11-29 (draft, for review — not yet implemented)
-**Status:** **IMPLEMENTED + VERIFIED 2026-11-30** (`scripts/analyze_slots.py` + `scripts/calibrate_slots.py`; console Live Lab ported, v19). test.webm: 6 confirmed events where total counting gave 0. This design doc is now the spec for the implemented system.
+**Status:** Historical 1-D rail design. The 2-D slot prototype superseded this geometry on 3 Dec 2026. The current Lab uses carrying-based events.
+
+**Correction · 7 Dec 2026.** The old eight-event claim was wrong (slots 17/19/21/23 at 28–29s, returns at 40/48/69s, 32 → 28 → 32). The six-event rail replay contains visually false returns. The grey-cap man picks up one pair of dumbbells around 26–28s and has both at 28.013s. He passes the pair to the seated man, who still holds or presses them at 40.007s, 48.001s and 69.007s. The footage shows one pair pickup and zero re-racks through that window. Exact physical slots are unknown. Adjudicated scores are {}.
+
 **Measured on:** frame t=1500 s (25:00), 3 Nov video, rack at 31/32.
 
 ## 1. What the data says (measured 2026-11-29)

@@ -2,3 +2,7 @@ fastapi==0.115.12
 uvicorn>=0.29
 numpy
 onnxruntime
+opencv-python==4.11.0.86
+ultralytics==8.4.224
+lap==0.5.14
+scipy

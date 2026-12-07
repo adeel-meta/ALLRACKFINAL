@@ -1,0 +1,17 @@
+{
+  "rack": {
+    "file": "weights/cam04cctv-v1.onnx",
+    "bytes": 81712564,
+    "sha256": "02973c1fdd416a983684799a21fe596fe77931785e94fdb7412a37abcbf10d80"
+  },
+  "person": {
+    "file": "weights/yolov8n.onnx",
+    "bytes": 12746222,
+    "sha256": "88f4564b8e643288d38969f8aa686f843acd6e25ba1c02b9e704638ac85fa86b"
+  },
+  "reid": {
+    "file": "models/yolo26n-reid.onnx",
+    "bytes": 9873245,
+    "sha256": "8529c383197ae4c468eda535d1b165f8b4162cf17bf5fbcff49c7cb6455bc0bb"
+  }
+}

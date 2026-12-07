@@ -1,0 +1,134 @@
+{
+  "test-webm": {
+    "before": {
+      "samples": 114,
+      "filteredSlotChanges": 74,
+      "detected": [
+        36,
+        38
+      ],
+      "counted": [
+        30,
+        35
+      ],
+      "projectionBins": [
+        31,
+        32
+      ],
+      "tracks": 40,
+      "appearanceGroups": 9,
+      "unresolved": 4,
+      "events": [
+        {
+          "t": 30,
+          "kind": "RETURN",
+          "track": 12,
+          "points": 0
+        }
+      ]
+    },
+    "after": {
+      "samples": 114,
+      "filteredSlotChanges": 6,
+      "detected": [
+        36,
+        38
+      ],
+      "counted": [
+        30,
+        35
+      ],
+      "projectionBins": [
+        32,
+        32
+      ],
+      "tracks": 37,
+      "appearanceGroups": 9,
+      "unresolved": 6,
+      "events": [
+        {
+          "t": 30,
+          "kind": "RETURN",
+          "track": 12,
+          "points": 0
+        }
+      ],
+      "persistentRackBoxes": [
+        34,
+        37
+      ]
+    }
+  },
+  "test2": {
+    "before": {
+      "samples": 277,
+      "filteredSlotChanges": 145,
+      "detected": [
+        32,
+        38
+      ],
+      "counted": [
+        22,
+        35
+      ],
+      "projectionBins": [
+        26,
+        32
+      ],
+      "tracks": 95,
+      "appearanceGroups": 11,
+      "unresolved": 5,
+      "events": [
+        {
+          "t": 36,
+          "kind": "RETURN",
+          "track": 15,
+          "points": 0
+        },
+        {
+          "t": 370,
+          "kind": "RETURN",
+          "track": 136,
+          "points": 0
+        }
+      ]
+    },
+    "after": {
+      "samples": 277,
+      "filteredSlotChanges": 24,
+      "detected": [
+        32,
+        38
+      ],
+      "counted": [
+        27,
+        35
+      ],
+      "projectionBins": [
+        26,
+        32
+      ],
+      "tracks": 91,
+      "appearanceGroups": 12,
+      "unresolved": 7,
+      "events": [
+        {
+          "t": 36,
+          "kind": "RETURN",
+          "track": 20,
+          "points": 0
+        },
+        {
+          "t": 370,
+          "kind": "RETURN",
+          "track": 98,
+          "points": 0
+        }
+      ],
+      "persistentRackBoxes": [
+        32,
+        38
+      ]
+    }
+  }
+}

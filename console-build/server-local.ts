@@ -2,7 +2,7 @@
 // Run from console-build:  bun server-local.ts
 // UI: ../console-export/dist   DB: ../console-export/data/console.db
 
-import { mkdirSync, renameSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, unlinkSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import { Database } from "bun:sqlite";
 import { drizzle } from "drizzle-orm/bun-sqlite";
@@ -10,12 +10,17 @@ import { eq } from "drizzle-orm";
 import { Actions } from "./server/src/actions";
 import * as schema from "./server/src/schema";
 import { clipsDir } from "./server/src/dbMaintenance";
+import { isOperator, operatorSession } from "./server/src/operatorSession";
+import { localMedia, MAX_SOURCE_BYTES } from "./server/src/localMedia";
 import { localApi } from "../console-export/local-api.js";
 
 const PORT = Number(process.env.CONSOLE_PORT ?? 8130);
 const ROOT = import.meta.dir;
-const DIST_DIR = resolve(ROOT, "../console-export/dist");
-const DATA_DIR = resolve(ROOT, process.env.CONSOLE_DATA_DIR ?? "../console-export/data");
+const EXPORT_DIR = existsSync(resolve(ROOT, "dist/index.html")) ? ROOT : resolve(ROOT, "../console-export");
+const DIST_DIR = resolve(EXPORT_DIR, "dist");
+const DATA_DIR = process.env.CONSOLE_DATA_DIR
+  ? resolve(ROOT, process.env.CONSOLE_DATA_DIR)
+  : resolve(EXPORT_DIR, "data");
 const DB_PATH = resolve(DATA_DIR, "console.db");
 const CLIPS_DIR = clipsDir(DATA_DIR);
 const MAX_CLIP_BYTES = 80 * 1024 * 1024;
@@ -117,11 +122,28 @@ CREATE TABLE IF NOT EXISTS live_event_batches (
 function migrateEventsClipColumns() {
   const cols = sqlite.prepare("PRAGMA table_info(events)").all() as { name: string }[];
   const names = new Set(cols.map((c) => c.name));
+  if (!names.has("verified_member_id")) sqlite.exec(`ALTER TABLE events ADD COLUMN verified_member_id INTEGER`);
   if (!names.has("clip")) sqlite.exec(`ALTER TABLE events ADD COLUMN clip TEXT NOT NULL DEFAULT ''`);
   if (!names.has("clip_start")) sqlite.exec(`ALTER TABLE events ADD COLUMN clip_start REAL`);
   if (!names.has("clip_end")) sqlite.exec(`ALTER TABLE events ADD COLUMN clip_end REAL`);
 }
 migrateEventsClipColumns();
+
+function migrateEvalRunKeys() {
+  const cols = sqlite.prepare("PRAGMA table_info(eval_runs)").all() as { name: string }[];
+  const names = new Set(cols.map((c) => c.name));
+  if (!names.has("run_key")) sqlite.exec(`ALTER TABLE eval_runs ADD COLUMN run_key TEXT`);
+  sqlite.exec(`CREATE UNIQUE INDEX IF NOT EXISTS eval_runs_run_key ON eval_runs(run_key) WHERE run_key IS NOT NULL`);
+}
+migrateEvalRunKeys();
+
+sqlite.exec(`
+  CREATE INDEX IF NOT EXISTS events_recent ON events (created_at DESC, id DESC);
+  CREATE INDEX IF NOT EXISTS live_event_batches_payload ON live_event_batches (payload);
+  CREATE INDEX IF NOT EXISTS events_status_recent ON events (status, created_at DESC, id DESC);
+  CREATE INDEX IF NOT EXISTS events_type_recent ON events (type, created_at DESC, id DESC);
+  UPDATE settings SET grace_seconds = 300 WHERE grace_seconds = 120;
+`);
 
 const db = drizzle(sqlite);
 
@@ -209,11 +231,11 @@ async function handleClipPost(req: Request, url: URL): Promise<Response> {
     return Response.json({ error: "video upload interrupted" }, { status: 400 });
   }
   if (buf.byteLength > MAX_CLIP_BYTES) return Response.json({ error: "clip too large" }, { status: 413 });
-  const magic = new Uint8Array(buf, 0, Math.min(4, buf.byteLength));
-  if (magic.length !== 4 || magic[0] !== 0x1a || magic[1] !== 0x45 || magic[2] !== 0xdf || magic[3] !== 0xa3) {
-    return Response.json({ error: "empty or invalid WebM video" }, { status: 400 });
-  }
-  const fname = `${id}.webm`;
+  const magic = new Uint8Array(buf, 0, Math.min(12, buf.byteLength));
+  const webm = magic[0] === 0x1a && magic[1] === 0x45 && magic[2] === 0xdf && magic[3] === 0xa3;
+  const mp4 = magic.length >= 12 && String.fromCharCode(...magic.subarray(4, 8)) === "ftyp";
+  if (!webm && !mp4) return Response.json({ error: "Invalid WebM or MP4 video" }, { status: 400 });
+  const fname = `${id}.${mp4 ? "mp4" : "webm"}`;
   const temporary = resolve(CLIPS_DIR, `.${id}-${crypto.randomUUID()}.upload`);
   try {
     const written = await Bun.write(temporary, buf);
@@ -230,12 +252,12 @@ async function handleClipPost(req: Request, url: URL): Promise<Response> {
 }
 
 async function handleClipGet(req: Request, url: URL): Promise<Response | null> {
-  const id = clipEventId(url.pathname, "\\.webm");
+  const id = clipEventId(url.pathname, "\\.(?:mp4|webm)");
   if (!id) return null;
+  const name = url.pathname.slice("/clips/".length);
   const event = db.select({ clip: schema.events.clip }).from(schema.events).where(eq(schema.events.id, id)).get();
-  if (event?.clip !== `${id}.webm`) return new Response("Event video is not available", { status: 404 });
-  const file = Bun.file(resolve(CLIPS_DIR, `${id}.webm`));
-  return serveRangedFile(req, file, "video/webm");
+  if (event?.clip !== name) return new Response("Event video is not available", { status: 404 });
+  return serveRangedFile(req, Bun.file(resolve(CLIPS_DIR, name)), name.endsWith(".mp4") ? "video/mp4" : "video/webm");
 }
 
 async function serveRangedFile(req: Request, file: Bun.BunFile, type: string): Promise<Response> {
@@ -281,9 +303,33 @@ try {
     port: PORT,
     hostname: process.env.CONSOLE_HOST ?? "127.0.0.1",
     idleTimeout: 120,
-    maxRequestBodySize: MAX_CLIP_BYTES,
+    // Slightly above the Python cap so over-limit uploads reach the backend and return JSON detail.
+    maxRequestBodySize: MAX_SOURCE_BYTES + 32 * 1024 * 1024,
     async fetch(req) {
       const url = new URL(req.url);
+      const peer = server.requestIP(req)?.address;
+      const hosts = ["localhost", "127.0.0.1", "::1", "[::1]", "::ffff:127.0.0.1"];
+      const fromLocal = hosts.includes(peer ?? "") && hosts.includes(url.hostname);
+      const trustedLocalProxy = process.env.CONSOLE_LOCAL_PROXY === "1" && hosts.includes(url.hostname);
+      if (url.pathname === "/operator/session") {
+        return operatorSession(req, url, fromLocal || trustedLocalProxy);
+      }
+      const protectedRoute = url.pathname === "/actions" || ["/clips/", "/media/", "/api/"].some(prefix => url.pathname.startsWith(prefix));
+      if (protectedRoute && !isOperator(req)) return Response.json({ error: "Sign in to the operator console." }, { status: 401 });
+      if (url.pathname.startsWith("/media/")) {
+        const loopback = hosts.includes(process.env.CONSOLE_HOST ?? "127.0.0.1")
+          && fromLocal;
+        server.timeout(req, 0);
+        return localMedia(req, url, loopback || trustedLocalProxy);
+      }
+      if (url.pathname.startsWith("/api/video-analysis/")) {
+        if (!(fromLocal || trustedLocalProxy) || !sameOrigin(req, url)) return new Response("Forbidden", { status: 403 });
+        server.timeout(req, 0);
+        return (await localApi(req, url)) ?? new Response("Backend unavailable", { status: 502 });
+      }
+      if (Number(req.headers.get("content-length")) > MAX_CLIP_BYTES) {
+        return new Response("Request too large", { status: 413 });
+      }
       const apiResponse = await localApi(req, url);
       if (apiResponse) return apiResponse;
       if (req.method === "POST" && url.pathname.startsWith("/clips/")) {

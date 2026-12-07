@@ -1,0 +1,4 @@
+test-webm before {"samples":114,"rawSlotChanges":74,"detector":[36,38],"counted":[30,35],"persistent":[null,null],"slotRange":[31,32],"tracks":40,"groups":9,"unresolved":4,"events":[["RETURN",30,12,0]]}
+test-webm after {"samples":114,"rawSlotChanges":6,"detector":[36,38],"counted":[30,35],"persistent":[34,37],"slotRange":[32,32],"tracks":37,"groups":9,"unresolved":6,"events":[["RETURN",30,12,0]]}
+test2 before {"samples":277,"rawSlotChanges":145,"detector":[32,38],"counted":[22,35],"persistent":[null,null],"slotRange":[26,32],"tracks":95,"groups":11,"unresolved":5,"events":[["RETURN",36,15,0],["RETURN",370,136,0]]}
+test2 after {"samples":277,"rawSlotChanges":24,"detector":[32,38],"counted":[27,35],"persistent":[32,38],"slotRange":[26,32],"tracks":91,"groups":12,"unresolved":7,"events":[["RETURN",36,20,0],["RETURN",370,98,0]]}

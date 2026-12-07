@@ -42,4 +42,4 @@ console-export/runtime/bun.exe
 .DS_Store
 *.swp
 .idea/
-.vscode/
+.vscode/cam04cctv-v2-held/*.zip

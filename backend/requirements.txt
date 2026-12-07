@@ -5,7 +5,9 @@ numpy
 opencv-python-headless
 onnxruntime
 onnx
-ultralytics
+ultralytics==8.4.224
+lap==0.5.14
+scipy
 sqlalchemy
 psycopg2-binary
 pydantic

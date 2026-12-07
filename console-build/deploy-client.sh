@@ -3,8 +3,15 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
 bun ./client/build-local.mjs
-DEST="$(cd "$ROOT/../console-export/dist" && pwd)"
+EXPORT="$(cd "$ROOT/../console-export" && pwd)"
+DEST="$EXPORT/dist"
 mkdir -p "$DEST"
+# The portable launchers use server.js. Build it from the same checkout as
+# the UI, so changes to routes and actions ship together.
+SERVER_BUNDLE="$(mktemp -d "$EXPORT/.server-build.XXXXXX")"
+trap 'rm -rf "$SERVER_BUNDLE"' EXIT
+bun build ./server-local.ts --target=bun --outfile="$SERVER_BUNDLE/server.js"
+mv "$SERVER_BUNDLE/server.js" "$EXPORT/server.js"
 rsync -a --delete "$ROOT/client/dist/" "$DEST/"
 # Drop stale hashed bundles (keep only files referenced by index.html)
 REF_JS="$(grep -oE 'assets/(index|main)-[^"]+\.js' "$DEST/index.html" | head -1)"
@@ -19,4 +26,4 @@ for f in "$DEST/assets"/index-*.css; do
   rel="assets/$(basename "$f")"
   if [[ "$rel" != "$REF_CSS" ]]; then rm -f "$f"; fi
 done
-echo "Deployed UI to $DEST"
+echo "Deployed UI to $DEST and rebuilt $EXPORT/server.js"

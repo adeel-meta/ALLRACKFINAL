@@ -1,0 +1,60 @@
+{
+  "note": "FORMAT EXAMPLE ONLY: synthetic fixture, not calibrated for this video",
+  "version": 1,
+  "width": 840,
+  "height": 526,
+  "zones": [
+    {
+      "id": "example",
+      "name": "Example bench",
+      "type": "bench",
+      "points": [
+        [
+          0.1,
+          0.1
+        ],
+        [
+          0.2,
+          0.1
+        ],
+        [
+          0.2,
+          0.2
+        ],
+        [
+          0.1,
+          0.2
+        ]
+      ]
+    }
+  ],
+  "native": {
+    "w": 2560,
+    "h": 1440
+  },
+  "machines": [
+    {
+      "name": "Example bench",
+      "type": "bench",
+      "points": [
+        [
+          256,
+          144
+        ],
+        [
+          512,
+          144
+        ],
+        [
+          512,
+          288
+        ],
+        [
+          256,
+          288
+        ]
+      ]
+    }
+  ],
+  "plateRacks": []
+}

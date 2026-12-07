@@ -10,7 +10,7 @@ z,
 type ActionsModule,
 type Ctx,
 } from "@hatch/space-sdk";
-import { asc, desc, eq } from "drizzle-orm";
+import { and, asc, count, desc, eq, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import * as schema from "./schema";
 import { runEngine, type Sample } from "./engine";
@@ -53,6 +53,7 @@ const memberShape = z.object({
 const eventShape = z.object({
   id: z.string(),
   timeLabel: z.string(),
+  verifiedMemberId: z.number().nullable(),
   memberName: z.string(),
   zone: z.string(),
   equip: z.string(),
@@ -106,43 +107,121 @@ const evalRunSummaryShape = z.object({
   createdAt: z.string(),
 });
 
+type DailyEntry = z.infer<typeof dailyShape>;
+
+function localDayKey(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function formatDayLabel(key: string): string {
+  const parts = key.split("-").map(Number);
+  const y = parts[0] ?? 0;
+  const m = parts[1] ?? 1;
+  const day = parts[2] ?? 1;
+  return new Date(y, m - 1, day).toLocaleDateString("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  });
+}
+
+function dayStatusLabel(events: number, plus: number, minus: number): string {
+  const scored = plus + minus;
+  if (events <= 0) return "Quiet";
+  if (events >= 180) return "Busy";
+  if (scored && plus / scored >= 0.78) return "Peak day";
+  if (events <= 145) return "Quiet";
+  return "Normal";
+}
+
+function buildDailyRollup(
+  rows: Pick<typeof schema.events.$inferSelect, "createdAt" | "status" | "pts">[],
+): DailyEntry[] {
+  const buckets = new Map<string, { events: number; plus: number; minus: number }>();
+  for (const row of rows) {
+    const created = row.createdAt instanceof Date ? row.createdAt : new Date(row.createdAt);
+    const key = localDayKey(created);
+    const bucket = buckets.get(key) ?? { events: 0, plus: 0, minus: 0 };
+    bucket.events += 1;
+    if (row.status === "confirmed" && row.pts > 0) bucket.plus += 1;
+    if (row.status === "confirmed" && row.pts < 0) bucket.minus += 1;
+    buckets.set(key, bucket);
+  }
+  return [...buckets.entries()]
+    .sort((a, b) => b[0].localeCompare(a[0]))
+    .map(([key, bucket]) => {
+      const scored = bucket.plus + bucket.minus;
+      return {
+        dateLabel: formatDayLabel(key),
+        events: bucket.events,
+        plus: bucket.plus,
+        minus: bucket.minus,
+        rate: scored ? Math.round((1000 * bucket.plus) / scored) / 10 : 0,
+        status: dayStatusLabel(bucket.events, bucket.plus, bucket.minus),
+      };
+    });
+}
+
+function eventView(e: typeof schema.events.$inferSelect) {
+  return ({
+      id: e.id,
+      timeLabel: e.timeLabel,
+      verifiedMemberId: e.verifiedMemberId ?? null,
+      memberName: e.memberName,
+      zone: e.zone,
+      equip: e.equip,
+      type: e.type,
+      status: e.status,
+      pts: e.pts,
+      conf: e.conf,
+      dur: e.dur,
+      img: e.img,
+      clip: e.clip ?? "",
+      clipStart: e.clipStart ?? null,
+      clipEnd: e.clipEnd ?? null,
+      source: e.source,
+    });
+}
+
+const ledgerSummary = z.object({
+  total: z.number(), plus: z.number(), minus: z.number(), pending: z.number(), escalated: z.number(),
+  zones: z.array(z.object({ name: z.string(), events: z.number(), open: z.number(), pct: z.number() })),
+});
+
 const stateResponse = z.object({
   seeded: z.boolean(),
   settings: settingsShape.nullable(),
   members: z.array(memberShape),
   events: z.array(eventShape),
+  ledger: ledgerSummary,
   daily: z.array(dailyShape),
   evalRuns: z.array(evalRunSummaryShape),
 });
 
 const okResponse = z.object({ ok: z.literal(true) });
 
-async function loadState(ctx: Ctx): Promise<z.infer<typeof stateResponse>> {
-  const db = ctx.db<typeof schema>();
-  // One-time rules migration (user rule, 2026-11-30): consoles seeded
-  // under the old 120s grace move to the agreed 300s grace. This runs
-  // here, on the state load itself, because the same check inside
-  // seedConsole could never fire for an already-seeded console — the
-  // client only calls seedConsole when nothing is seeded yet — so
-  // seeded consoles kept showing the old 120s value (the operator's
-  // "I'm still getting the old one" report; their stored row was
-  // still 120 after the fix that was supposed to migrate it). Only
-  // the untouched 120 default is migrated; any other stored value
-  // is the operator's own and is left alone.
-  const pre = await db.select().from(schema.settings);
-  const s0 = pre[0];
-  if (s0 && s0.graceSeconds === 120) {
-    await db
-      .update(schema.settings)
-      .set({ graceSeconds: 300, updatedAt: new Date() })
-      .where(eq(schema.settings.id, s0.id));
-  }
-  const [sRows, mRows, eRows, dRows, rRows] = await Promise.all([
+async function loadState(ctx: Ctx, compact: boolean): Promise<z.infer<typeof stateResponse>> {
+  const db = ctx.db<BunSQLiteDatabase<typeof schema>>();
+  const eventsQuery = db.select().from(schema.events).orderBy(desc(schema.events.createdAt), desc(schema.events.id)).$dynamic();
+  if (compact) eventsQuery.limit(24);
+  const [sRows, mRows, eRows, rollupRows, rRows, zoneRows] = await Promise.all([
     db.select().from(schema.settings),
     db.select().from(schema.members).orderBy(desc(schema.members.pts)),
-    db.select().from(schema.events).orderBy(desc(schema.events.createdAt)),
-    db.select().from(schema.dailyLogs).orderBy(desc(schema.dailyLogs.id)),
+    eventsQuery,
+    db.select({
+      createdAt: schema.events.createdAt,
+      status: schema.events.status,
+      pts: schema.events.pts,
+    }).from(schema.events),
     db.select().from(schema.evalRuns).orderBy(desc(schema.evalRuns.id)).limit(12),
+    db.select({
+      name: schema.events.zone,
+      total: count(),
+      plus: sql<number>`count(case when ${schema.events.pts} > 0 and ${schema.events.status} = 'confirmed' then 1 end)`,
+      minus: sql<number>`count(case when ${schema.events.pts} < 0 and ${schema.events.status} = 'confirmed' then 1 end)`,
+      pending: sql<number>`count(case when ${schema.events.status} = 'pending' then 1 end)`,
+      escalated: sql<number>`count(case when ${schema.events.status} = 'escalated' then 1 end)`,
+    }).from(schema.events).groupBy(schema.events.zone),
   ]);
   const s = sRows[0];
   return {
@@ -180,31 +259,19 @@ async function loadState(ctx: Ctx): Promise<z.infer<typeof stateResponse>> {
       scoringEnabled: m.scoringEnabled,
       showOnLed: m.showOnLed,
     })),
-    events: eRows.map((e) => ({
-      id: e.id,
-      timeLabel: e.timeLabel,
-      memberName: e.memberName,
-      zone: e.zone,
-      equip: e.equip,
-      type: e.type,
-      status: e.status,
-      pts: e.pts,
-      conf: e.conf,
-      dur: e.dur,
-      img: e.img,
-      clip: e.clip ?? "",
-      clipStart: e.clipStart ?? null,
-      clipEnd: e.clipEnd ?? null,
-      source: e.source,
-    })),
-    daily: dRows.map((d) => ({
-      dateLabel: d.dateLabel,
-      events: d.events,
-      plus: d.plus,
-      minus: d.minus,
-      rate: d.rate,
-      status: d.status,
-    })),
+    events: eRows.map(eventView),
+    ledger: {
+      total: zoneRows.reduce((sum, row) => sum + row.total, 0),
+      plus: zoneRows.reduce((sum, row) => sum + row.plus, 0),
+      minus: zoneRows.reduce((sum, row) => sum + row.minus, 0),
+      pending: zoneRows.reduce((sum, row) => sum + row.pending, 0),
+      escalated: zoneRows.reduce((sum, row) => sum + row.escalated, 0),
+      zones: zoneRows.map(row => ({
+        name: row.name, events: row.total, open: row.pending + row.escalated,
+        pct: (row.plus + row.minus) ? 100 * row.plus / (row.plus + row.minus) : 0,
+      })),
+    },
+    daily: buildDailyRollup(rollupRows),
     evalRuns: rRows.map((r) => ({
       id: r.id,
       sourceName: r.sourceName,
@@ -231,11 +298,72 @@ const MEMBER_COLORS = [
 
 export const Actions = {
   getState: defineAction({
-    description: "Loads the full console state: settings, members, events, daily history and recent evaluation runs.",
-    request: z.object({}),
+    description: "Loads console settings, members, history, ledger summary and recent runs.",
+    request: z.object({ compact: z.boolean().default(false) }),
     response: stateResponse,
-    async handler(ctx) {
-      return loadState(ctx);
+    async handler(ctx, args) {
+      return loadState(ctx, args.compact);
+    },
+  }),
+
+  listEvents: defineAction({
+    description: "Searches the entire event ledger and returns a page.",
+    request: z.object({
+      offset: z.number().int().min(0).default(0),
+      limit: z.number().int().min(1).max(200).default(50),
+      search: z.string().trim().max(160).default(""),
+      type: eventShape.shape.type.optional(),
+      status: eventShape.shape.status.optional(),
+    }),
+    response: z.object({ events: z.array(eventShape), matched: z.number() }),
+    async handler(ctx, args) {
+      const db = ctx.db<BunSQLiteDatabase<typeof schema>>();
+      const e = schema.events;
+      const where = and(
+        args.type ? eq(e.type, args.type) : undefined,
+        args.status ? eq(e.status, args.status) : undefined,
+        args.search ? sql`instr(lower(${e.memberName} || ' ' || ${e.equip} || ' ' || ${e.zone} || ' ' || ${e.id}), ${args.search.toLowerCase()}) > 0` : undefined,
+      );
+      const matched = db.select({ value: count() }).from(e).where(where).get()?.value ?? 0;
+      const rows = db.select().from(e).where(where).orderBy(desc(e.createdAt), desc(e.id)).limit(args.limit).offset(args.offset).all();
+      return { events: rows.map(eventView), matched };
+    },
+  }),
+
+  getEventClipSource: defineAction({
+    description: "Returns the original source and recorded evidence windows for an existing Lab event.",
+    request: z.object({ eventId: z.string().regex(/^EV-\d+$/) }),
+    response: z.object({
+      videoName: z.string(),
+      windows: z.array(z.object({ start: z.number(), end: z.number() })).min(1).max(2),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<BunSQLiteDatabase<typeof schema>>();
+      const event = db.select().from(schema.events).where(eq(schema.events.id, args.eventId)).get();
+      if (!event) throw new Error("Event was not found.");
+      const batches = db.select().from(schema.liveEventBatches).all();
+      for (const batch of batches) {
+        const ids = JSON.parse(batch.idsJson) as string[];
+        const index = ids.indexOf(args.eventId);
+        if (index < 0) continue;
+        const payload = z.object({ videoName: z.string().min(1), events: z.array(z.object({
+          windows: z.array(z.object({ start: z.number(), end: z.number() })).min(1).max(2).optional(),
+          clipStart: z.number().optional(), clipEnd: z.number().optional(),
+        })) }).parse(JSON.parse(batch.payload));
+        const saved = payload.events[index];
+        const start = saved?.clipStart ?? event.clipStart;
+        const end = saved?.clipEnd ?? event.clipEnd;
+        const windows = saved?.windows ?? (start != null && end != null ? [{ start, end }] : []);
+        if (!windows.length || windows.some(w => w.start < 0 || w.end <= w.start || w.end > 86400)) {
+          throw new Error("The saved event has no usable source interval.");
+        }
+        return { videoName: payload.videoName, windows };
+      }
+      const legacyName = /^Live Lab output, pending frame verification · (.+?)(?: · carrying | · Source excerpts | · Matching pickup unresolved|$)/.exec(event.source)?.[1];
+      if (legacyName && event.clipStart != null && event.clipEnd != null && event.clipStart >= 0 && event.clipEnd > event.clipStart) {
+        return { videoName: legacyName, windows: [{ start: event.clipStart, end: event.clipEnd }] };
+      }
+      throw new Error("The original video reference is unavailable for this event.");
     },
   }),
 
@@ -244,7 +372,7 @@ export const Actions = {
     request: z.object({}),
     response: z.object({ seeded: z.boolean() }),
     async handler(ctx) {
-      const db = ctx.db<typeof schema>();
+      const db = ctx.db<BunSQLiteDatabase<typeof schema>>();
       const existing = await db.select().from(schema.settings);
       if (existing.length > 0) {
         // One-time rules migration (user rule, 2026-11-30): consoles
@@ -301,7 +429,7 @@ export const Actions = {
     }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
-      const db = ctx.db<typeof schema>();
+      const db = ctx.db<BunSQLiteDatabase<typeof schema>>();
       await db
         .insert(schema.settings)
         .values({ id: 1, ...args, updatedAt: new Date() })
@@ -334,7 +462,7 @@ export const Actions = {
     }),
     response: z.object({ id: z.number(), name: z.string() }),
     async handler(ctx, args) {
-      const db = ctx.db<typeof schema>();
+      const db = ctx.db<BunSQLiteDatabase<typeof schema>>();
       const countRows = await db.select({ id: schema.members.id }).from(schema.members);
       const color = MEMBER_COLORS[countRows.length % MEMBER_COLORS.length] ?? "#68779a";
       const inserted = await db
@@ -352,20 +480,53 @@ export const Actions = {
     description: "Confirms or escalates a compliance event; the change is reflected on the Dashboard, Events page and audit ledger.",
     request: z.object({
       eventId: z.string().min(1).max(20),
+      memberId: z.number().int().positive().optional(),
       status: z.enum(["pending", "confirmed", "escalated"]),
     }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<BunSQLiteDatabase<typeof schema>>();
-      const event = db.select().from(schema.events).where(eq(schema.events.id, args.eventId)).get();
-      if (!event) throw new Error("Event was not found.");
-      if (args.status === "confirmed" && event.source.startsWith("Live Lab") && !event.clip) {
-        throw new Error("Save and review this event's video before confirming it.");
-      }
-      await db
-        .update(schema.events)
-        .set({ status: args.status })
-        .where(eq(schema.events.id, args.eventId));
+      db.transaction(tx => {
+        const event = tx.select().from(schema.events).where(eq(schema.events.id, args.eventId)).get();
+        if (!event) throw new Error("Event was not found.");
+        if (event.status === args.status) return;
+        const confirm = args.status === "confirmed";
+        if (confirm && event.status !== "pending") {
+          throw new Error("This event was already reviewed. Refresh the Event Log.");
+        }
+        if (confirm && event.source.startsWith("Live Lab") && !event.clip) {
+          throw new Error("Review the saved video before confirming.");
+        }
+        const memberId = confirm ? args.memberId ?? event.verifiedMemberId : event.verifiedMemberId;
+        const settingsRow = tx.select().from(schema.settings).where(eq(schema.settings.id, 1)).get();
+        const ptsPlus = settingsRow?.ptsPlus ?? 1;
+        const needsVerifiedMember = confirm && event.source.startsWith("Live Lab") && (
+          event.pts !== 0 || event.type === "return" || event.type === "missing"
+        );
+        if (needsVerifiedMember && !memberId) {
+          throw new Error("Select the member you verified on the footage, or escalate for review.");
+        }
+        let ledgerPts = event.pts;
+        if (confirm && event.source.startsWith("Live Lab") && event.type === "return" && ledgerPts === 0 && memberId) {
+          ledgerPts = ptsPlus;
+        }
+        if (memberId && (confirm || event.status === "confirmed")) {
+          const member = tx.select().from(schema.members).where(eq(schema.members.id, memberId)).get();
+          if (!member || (confirm && !member.scoringEnabled)) throw new Error("This member is unavailable for scoring.");
+          const direction = confirm ? 1 : -1;
+          const returns = member.returns + (ledgerPts > 0 ? direction : 0);
+          const missed = member.missed + (ledgerPts < 0 ? direction : 0);
+          tx.update(schema.members).set({ pts: member.pts + direction * ledgerPts, returns, missed,
+            rate: returns + missed ? Math.round(100 * returns / (returns + missed)) : 0
+          }).where(eq(schema.members.id, memberId)).run();
+        }
+        const changed = tx.update(schema.events).set({
+          status: args.status,
+          verifiedMemberId: memberId,
+          ...(confirm && ledgerPts !== event.pts ? { pts: ledgerPts } : {}),
+        }).where(and(eq(schema.events.id, args.eventId), eq(schema.events.status, event.status))).run();
+        if (!changed.changes) throw new Error("This event was updated elsewhere. Refresh the Event Log.");
+      }, { behavior: "immediate" });
       ctx.invalidateQueries();
       return { ok: true as const };
     },
@@ -427,7 +588,7 @@ export const Actions = {
       netPoints: z.number(),
     }),
     async handler(ctx, args) {
-      const db = ctx.db<typeof schema>();
+      const db = ctx.db<BunSQLiteDatabase<typeof schema>>();
       const result = runEngine(args.samples, {
         rackFull: args.rackFull,
         holdSeconds: args.holdSeconds,
@@ -502,7 +663,7 @@ export const Actions = {
     request: z.object({ runId: z.number().int().positive() }),
     response: z.object({ created: z.number() }),
     async handler(ctx, args) {
-      const db = ctx.db<typeof schema>();
+      const db = ctx.db<BunSQLiteDatabase<typeof schema>>();
       const runs = await db
         .select()
         .from(schema.evalRuns)
@@ -559,6 +720,7 @@ export const Actions = {
   saveLiveRun: defineAction({
     description: "Stores a Live Model Lab browser run (real cam04cctv-v1 inference in the browser, mirrored pipeline) so it appears in Previous Runs alongside server evaluation runs.",
     request: z.object({
+      runKey: z.string().uuid(),
       sourceName: z.string().trim().min(1).max(200),
       videoName: z.string().trim().max(200).default(""),
       rackFull: z.number().int().min(4).max(120),
@@ -587,7 +749,10 @@ export const Actions = {
     }),
     response: z.object({ runId: z.number() }),
     async handler(ctx, args) {
-      const db = ctx.db<typeof schema>();
+      const db = ctx.db<BunSQLiteDatabase<typeof schema>>();
+      const existing = db.select({ id: schema.evalRuns.id }).from(schema.evalRuns)
+        .where(eq(schema.evalRuns.runKey, args.runKey)).get();
+      if (existing) return { runId: existing.id };
       const suppressed = Math.max(0, args.rawTransitions - args.heldTransitions);
       const mapped = args.events.map((e) => ({
         t: e.t,
@@ -603,40 +768,48 @@ export const Actions = {
         scored: e.scored,
         note: e.note,
       }));
-      const inserted = await db
-        .insert(schema.evalRuns)
-        .values({
-          sourceName: args.sourceName,
-          videoName: args.videoName,
-          rackFull: args.rackFull,
-          holdSeconds: args.holdSeconds,
-          graceSeconds: args.graceSeconds,
-          sampleCount: args.sampleCount,
-          durationSec: args.durationSec,
-          rawTransitions: args.rawTransitions,
-          heldTransitions: args.heldTransitions,
-          suppressed,
-          clamped: 0,
-          scoredPlus: args.scoredPlus,
-          scoredMinus: args.scoredMinus,
-          inconclusive: args.inconclusive,
-          pending: args.pending,
-          netPoints: args.netPoints,
-          eventsJson: JSON.stringify(mapped),
-          pushed: false,
-        })
-        .returning({ id: schema.evalRuns.id });
-      const row = inserted[0];
-      if (!row) throw new Error("saveLiveRun: insert returned no rows");
-      ctx.invalidateQueries();
-      return { runId: row.id };
+      try {
+        const inserted = await db
+          .insert(schema.evalRuns)
+          .values({
+            runKey: args.runKey,
+            sourceName: args.sourceName,
+            videoName: args.videoName,
+            rackFull: args.rackFull,
+            holdSeconds: args.holdSeconds,
+            graceSeconds: args.graceSeconds,
+            sampleCount: args.sampleCount,
+            durationSec: args.durationSec,
+            rawTransitions: args.rawTransitions,
+            heldTransitions: args.heldTransitions,
+            suppressed,
+            clamped: 0,
+            scoredPlus: args.scoredPlus,
+            scoredMinus: args.scoredMinus,
+            inconclusive: args.inconclusive,
+            pending: args.pending,
+            netPoints: args.netPoints,
+            eventsJson: JSON.stringify(mapped),
+            pushed: false,
+          })
+          .returning({ id: schema.evalRuns.id });
+        const row = inserted[0];
+        if (!row) throw new Error("saveLiveRun: insert returned no rows");
+        ctx.invalidateQueries();
+        return { runId: row.id };
+      } catch (error) {
+        const again = db.select({ id: schema.evalRuns.id }).from(schema.evalRuns)
+          .where(eq(schema.evalRuns.runKey, args.runKey)).get();
+        if (again) return { runId: again.id };
+        throw error;
+      }
     },
   }),
 
   pushLiveEvents: defineAction({
     description: "Saves Lab TAKE, RETURN and MISSING proposals for review. Retrying a request reuses its event IDs.",
     request: z.object({
-      requestId: z.string().uuid().optional(),
+      requestId: z.string().uuid(),
       videoName: z.string().trim().max(200).default(""),
       events: z.array(z.object({
         t: z.number().min(0).max(86400),
@@ -645,8 +818,10 @@ export const Actions = {
         identity: z.string().trim().max(12).nullable().default(null),
         durationSec: z.number().nullable(),
         points: z.number().int().min(-10).max(10),
-        slot: z.number().int().min(0).nullable().optional(),
+        slot: z.number().int().min(0).max(31).nullable().optional(),
         carryTime: z.number().min(0).max(86400).nullable().optional(),
+        equipment: z.enum(["dumbbell", "barbell"]).optional(),
+        windows: z.array(z.object({ start: z.number().min(0).max(86400), end: z.number().min(0).max(86400) })).min(1).max(2).optional(),
         clipStart: z.number().min(0).max(86400).optional(),
         clipEnd: z.number().min(0).max(86400).optional(),
       })).min(1).max(200),
@@ -656,13 +831,19 @@ export const Actions = {
       const db = ctx.db<BunSQLiteDatabase<typeof schema>>();
       const payload = JSON.stringify({ videoName: args.videoName, events: args.events });
       const ids = db.transaction((tx) => {
-        if (args.requestId) {
-          const batch = tx.select().from(schema.liveEventBatches)
-            .where(eq(schema.liveEventBatches.requestId, args.requestId)).get();
-          if (batch) {
-            if (batch.payload !== payload) throw new Error("This save request belongs to different events.");
-            return JSON.parse(batch.idsJson) as string[];
-          }
+        const byId = tx.select().from(schema.liveEventBatches)
+          .where(eq(schema.liveEventBatches.requestId, args.requestId)).get();
+        if (byId) {
+          if (byId.payload !== payload) throw new Error("This save request belongs to different events.");
+          return JSON.parse(byId.idsJson) as string[];
+        }
+        const byPayload = tx.select().from(schema.liveEventBatches)
+          .where(eq(schema.liveEventBatches.payload, payload)).get();
+        if (byPayload) {
+          tx.insert(schema.liveEventBatches).values({
+            requestId: args.requestId, payload, idsJson: byPayload.idsJson,
+          }).run();
+          return JSON.parse(byPayload.idsJson) as string[];
         }
         const existing = tx.select({ id: schema.events.id }).from(schema.events).all();
         let maxNum = 2481;
@@ -680,11 +861,11 @@ export const Actions = {
             memberName: event.trackId === null ? "Unattributed (live lab)"
               : `${event.identity ? event.identity + " · " : ""}Track ${event.trackId} · Live Lab`,
             zone: "Dumbbell Rack Area",
-            equip: `Equipment · CAM 04${event.slot != null ? ` · Slot ${event.slot}` : ""}`,
+            equip: `${event.equipment ?? "Equipment"} · CAM 04 · Slot ${event.slot != null ? event.slot + 1 : "unknown"}`,
             type: event.kind === "TAKE" ? "take" : event.kind === "RETURN" ? "return" : "missing",
             status: "pending",
             pts: event.kind === "TAKE" ? 0 : event.points,
-            conf: 0.4,
+            conf: 0,
             dur: event.durationSec != null
               ? `${Math.floor(event.durationSec / 60)} min ${String(Math.floor(event.durationSec % 60)).padStart(2, "0")} s`
               : "Awaiting return",
@@ -692,16 +873,14 @@ export const Actions = {
             clip: "",
             clipStart: event.clipStart ?? null,
             clipEnd: event.clipEnd ?? null,
-            source: `Live Lab output, pending frame verification · ${args.videoName}${event.carryTime != null ? ` · carrying ${event.kind === "RETURN" ? "STOP" : "START"} at ${clock(event.carryTime)}` : ""}`,
+            source: `Live Lab output, pending frame verification · ${args.videoName}${event.carryTime != null ? ` · carrying ${event.kind === "RETURN" ? "STOP" : "START"} at ${clock(event.carryTime)}` : ""}${event.windows ? " · Source excerpts " + event.windows.map(w => clock(w.start) + "–" + clock(w.end)).join(", ") : ""}${event.kind === "RETURN" && event.points === 0 ? " · Matching pickup unresolved" : ""}`,
             createdAt: new Date(Date.now() + savedIds.length),
           }).run();
           savedIds.push(id);
         }
-        if (args.requestId) {
-          tx.insert(schema.liveEventBatches).values({
-            requestId: args.requestId, payload, idsJson: JSON.stringify(savedIds),
-          }).run();
-        }
+        tx.insert(schema.liveEventBatches).values({
+          requestId: args.requestId, payload, idsJson: JSON.stringify(savedIds),
+        }).run();
         return savedIds;
       }, { behavior: "immediate" });
       ctx.invalidateQueries();

@@ -1,11 +1,8 @@
 import { useRef, useState, type FormEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { actionFields } from "@hatch/space-sdk/fields";
 import { api } from "./api";
-import type { Actions } from "../../server/src/actions";
 import { Avatar, toast, type State } from "./shared";
 
-const FIELDS = actionFields<typeof Actions>();
 
 function Switch({ label, sub, checked, onChange }: { label: string; sub: string; checked: boolean; onChange: (v: boolean) => void }) {
   return (
@@ -109,14 +106,14 @@ export function MemberPage({ state, go }: { state: State; go: (p: string) => voi
             <div style={{ padding: "0 18px 18px", display: "grid", gap: 13 }}>
               <div className="field">
                 <label htmlFor="mName">Full name</label>
-                <input id="mName" {...FIELDS.addMember.name} placeholder="e.g. Ahmed Raza"
+                <input id="mName" placeholder="e.g. Ahmed Raza"
                   value={name} onChange={(e) => setName(e.target.value)} />
                 {nameErr && <p className="err">{nameErr}</p>}
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
                 <div className="field">
                   <label htmlFor="mPhone">Phone</label>
-                  <input id="mPhone" {...FIELDS.addMember.phone} placeholder="03xx-xxxxxxx"
+                  <input id="mPhone" placeholder="03xx-xxxxxxx"
                     value={phone} onChange={(e) => setPhone(e.target.value)} />
                 </div>
                 <div className="field">
@@ -126,7 +123,7 @@ export function MemberPage({ state, go }: { state: State; go: (p: string) => voi
               </div>
               <div className="field">
                 <label htmlFor="mEmail">Email</label>
-                <input id="mEmail" type="email" {...FIELDS.addMember.email} placeholder="member@example.com"
+                <input id="mEmail" type="email" placeholder="member@example.com"
                   value={email} onChange={(e) => setEmail(e.target.value)} />
               </div>
             </div>

@@ -1,0 +1,23 @@
+[0;93m2026-12-07 20:24:31.509084225 [W:onnxruntime:Default, telemetry_1ds.cc:613 operator()] Failed to persist telemetry device ID; using an in-memory identifier[m
+test2 API samples 30
+test2 API samples 60
+test2 API samples 90
+test2 API samples 120
+test2 API samples 150
+test2 API samples 180
+test2 API samples 210
+test2 API samples 240
+test2 API samples 270
+[0;93m2026-12-07 20:30:33.586159888 [W:onnxruntime:Default, telemetry_1ds.cc:613 operator()] Failed to persist telemetry device ID; using an in-memory identifier[m
+30 sampled frames, t=0.97 min, rack=32, 25.0s elapsed
+60 sampled frames, t=1.97 min, rack=32, 47.5s elapsed
+90 sampled frames, t=2.97 min, rack=32, 69.8s elapsed
+120 sampled frames, t=3.97 min, rack=32, 91.9s elapsed
+150 sampled frames, t=4.97 min, rack=32, 113.9s elapsed
+180 sampled frames, t=5.97 min, rack=27, 136.3s elapsed
+210 sampled frames, t=6.97 min, rack=32, 169.0s elapsed
+240 sampled frames, t=7.97 min, rack=32, 191.7s elapsed
+270 sampled frames, t=8.97 min, rack=32, 214.3s elapsed
+277 sampled frames, t=9.20 min, rack=32, 219.3s elapsed
+Wrote 277 samples and 2 events in 245.356s.
+test2 EXACT PARITY 277 API 355.523 batch 245.356 {'samples': 277, 'minDetected': 32, 'maxDetected': 38, 'overFullFrames': 244, 'detectedTransitions': 57, 'heldExcluded': 173, 'dupesDropped': 301, 'minCounted': 27, 'maxCounted': 35, 'detectedMode': 36, 'carryStarts': 1, 'carryStops': 0, 'carrierMode': 'person', 'trackCount': 99, 'identityCount': 15, 'mergedGroups': 13, 'minSlots': 26, 'maxSlots': 32, 'startSlots': 32, 'endSlots': 32, 'slotFlips': 12}

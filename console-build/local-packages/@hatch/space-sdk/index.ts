@@ -22,6 +22,11 @@ export type ActionsModule = Record<
   }
 >;
 
-export function defineAction<T extends ActionsModule[string]>(spec: T): T {
+export function defineAction<Request extends z.ZodType, Response extends z.ZodType>(spec: {
+  description?: string;
+  request: Request;
+  response: Response;
+  handler: (ctx: Ctx, args: z.output<Request>) => Promise<z.output<Response>>;
+}) {
   return spec;
 }

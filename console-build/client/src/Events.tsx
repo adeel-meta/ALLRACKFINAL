@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
+import { encodeMedia, releaseSource, stageSource, uploadEventClip } from "./live/media";
 import {
 Avatar,
 fmtClock,
@@ -20,50 +21,117 @@ export function Events({ state }: { state: State }) {
   const [statusF, setStatusF] = useState("all");
   const [selId, setSelId] = useState<string | null>(null);
   const [videoError, setVideoError] = useState(false);
+  const [clipRevision, setClipRevision] = useState(0);
+  const [manualSelection, setManualSelection] = useState(false);
+  const sourcePicker = useRef<HTMLInputElement>(null);
+  const recoveryTarget = useRef<string | null>(null);
+  const [assignment, setAssignment] = useState<{ eventId: string; memberId: number }>();
+  const [page, setPage] = useState(0);
+  const limit = 50;
+  const params = {
+    offset: page * limit, limit, search: search.trim(),
+    type: typeF === "all" ? undefined : typeF as ConsoleEvent["type"],
+    status: statusF === "all" ? undefined : statusF as ConsoleEvent["status"],
+  };
+  const listing = useQuery({
+    queryKey: ["state", "events", params],
+    queryFn: () => api.listEvents(params),
+    refetchInterval: 2000,
+  });
+  const filtered = listing.data?.events ?? [];
+  const matched = listing.data?.matched ?? 0;
+  const hasNext = (page + 1) * limit < matched;
+  const changePage = (next: number) => {
+    setPage(next);
+    setSelId(null);
+    setManualSelection(false);
+  };
+  useEffect(() => {
+    if (!listing.data) return;
+    const last = Math.max(0, Math.ceil(listing.data.matched / limit) - 1);
+    if (page > last) { setPage(last); setSelId(null); }
+  }, [listing.data, page]);
 
   const setStatus = useMutation({
-    mutationFn: async (args: { eventId: string; status: "confirmed" | "escalated" }) =>
+    mutationFn: async (args: { eventId: string; memberId?: number; status: "confirmed" | "escalated" }) =>
       await api.setEventStatus(args),
     onSuccess: (_d, args) => {
       void queryClient.invalidateQueries({ queryKey: ["state"] });
       const idx = filtered.findIndex((e) => e.id === args.eventId);
       const nextPending = filtered.slice(idx + 1).find((e) => e.status === "pending")
         ?? filtered.find((e) => e.status === "pending" && e.id !== args.eventId);
-      if (nextPending) setSelId(nextPending.id);
+      if (nextPending) { setManualSelection(true); setSelId(nextPending.id); }
+      const evt = filtered.find((e) => e.id === args.eventId);
       toast(
         args.status === "confirmed"
-          ? "Event confirmed — points stand in the ledger."
-          : "Event escalated to floor staff.",
+          ? evt && (evt.pts !== 0 || evt.type === "return") && args.memberId
+            ? "Event confirmed — points were applied to the member ledger."
+            : "Event confirmed."
+          : "Event marked for floor-staff review.",
       );
     },
     onError: (e) => toast(e instanceof Error ? e.message : "Could not update the event."),
   });
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return state.events.filter((e) => {
-      if (typeF !== "all" && e.type !== typeF) return false;
-      if (statusF !== "all" && e.status !== statusF) return false;
-      if (q && !`${e.memberName} ${e.equip} ${e.zone} ${e.id}`.toLowerCase().includes(q)) return false;
-      return true;
-    });
-  }, [state.events, search, typeF, statusF]);
-
   const selected: ConsoleEvent | undefined =
-    filtered.find((e) => e.id === selId) ?? filtered[0] ?? state.events[0];
+    filtered.find((e) => e.id === selId) ?? filtered[0];
 
+  const restoreClip = useMutation({
+    mutationFn: async ({ eventId, file }: { eventId: string; file: File }) => {
+      const metadata = await api.getEventClipSource({ eventId });
+      if (file.name !== metadata.videoName) throw new Error(`Choose the original ${metadata.videoName} video for this event.`);
+      let source: string | null = null;
+      try {
+        source = await stageSource(file, AbortSignal.timeout(600000));
+        if (!source) throw new Error("The local video service is unavailable. Start the console with start-console.sh.");
+        const clip = await encodeMedia(source, "clip", AbortSignal.timeout(600000), { windows: metadata.windows });
+        await uploadEventClip(eventId, clip);
+      } finally {
+        if (source) await releaseSource(source);
+      }
+    },
+    onSuccess: () => {
+      setVideoError(false);
+      setClipRevision(revision => revision + 1);
+      toast("Event video saved. Review the original footage before confirming.");
+    },
+    onError: error => toast(error instanceof Error ? error.message : "Could not restore the event video."),
+    onSettled: () => { void queryClient.invalidateQueries({ queryKey: ["state"] }); },
+  });
+
+  const memberId = assignment?.eventId === selected?.id ? assignment?.memberId : selected?.verifiedMemberId;
   const selIndex = selected ? filtered.findIndex((e) => e.id === selected.id) : -1;
+  const ptsPlus = state.settings?.ptsPlus ?? 1;
+  const needsLiveLabMember = !!selected
+    && selected.source.startsWith("Live Lab")
+    && selected.status !== "confirmed"
+    && (selected.pts !== 0 || selected.type === "return" || selected.type === "missing");
+  const displayPts = selected
+    && selected.type === "return"
+    && selected.pts === 0
+    && memberId
+    && selected.status !== "confirmed"
+    ? ptsPlus
+    : selected?.pts ?? 0;
+  const confirmBlockedReason = useMemo(() => {
+    if (!selected || selected.status === "confirmed") return null;
+    if (setStatus.isPending) return "Saving…";
+    if (!selected.clip) return "Attach or save the event video before you can confirm scoring.";
+    if (videoError) return "Replace the broken event video before confirming.";
+    if (needsLiveLabMember && !memberId) return "Choose the gym member you verified in the footage.";
+    return null;
+  }, [selected, setStatus.isPending, videoError, needsLiveLabMember, memberId]);
   useEffect(() => { setVideoError(false); }, [selected?.id, selected?.clip]);
 
   useEffect(() => {
-    if (selId && filtered.some((e) => e.id === selId)) return;
+    if (manualSelection && selId && filtered.some((e) => e.id === selId)) return;
     if (filtered[0]) setSelId(filtered[0].id);
-  }, [filtered, selId]);
+  }, [filtered, selId, manualSelection]);
 
   const goRel = (delta: number) => {
     if (selIndex < 0 || !filtered.length) return;
     const next = filtered[selIndex + delta];
-    if (next) setSelId(next.id);
+    if (next) { setManualSelection(true); setSelId(next.id); }
   };
 
   return (
@@ -74,22 +142,23 @@ export function Events({ state }: { state: State }) {
           <p className="sub">Review evidence, confirm scoring, or escalate to floor staff</p>
         </div>
       </div>
+      {listing.isError && <p role="alert">{listing.error instanceof Error ? listing.error.message : "Events could not be loaded."}</p>}
       <div className="grid-2">
         <div className="card">
           <div className="filterbar">
             <div className="search">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
               <input type="search" aria-label="Search events" placeholder="Search member, equipment, zone…"
-                value={search} onChange={(e) => setSearch(e.target.value)} />
+                value={search} maxLength={160} onChange={(e) => { setSearch(e.target.value); changePage(0); }} />
             </div>
-            <select aria-label="Filter by event type" value={typeF} onChange={(e) => setTypeF(e.target.value)}>
+            <select aria-label="Filter by event type" value={typeF} onChange={(e) => { setTypeF(e.target.value); changePage(0); }}>
               <option value="all">All types</option>
               <option value="take">Pickup</option>
               <option value="return">Returned</option>
               <option value="missing">Not returned</option>
               <option value="restored">Restored</option>
             </select>
-            <select aria-label="Filter by status" value={statusF} onChange={(e) => setStatusF(e.target.value)}>
+            <select aria-label="Filter by status" value={statusF} onChange={(e) => { setStatusF(e.target.value); changePage(0); }}>
               <option value="all">All statuses</option>
               <option value="pending">Pending</option>
               <option value="confirmed">Confirmed</option>
@@ -102,7 +171,7 @@ export function Events({ state }: { state: State }) {
           <div>
             {filtered.map((e) => (
               <button key={e.id} className={`lrow events-row ${selected?.id === e.id ? "sel" : ""}`}
-                onClick={() => setSelId(e.id)} aria-label={`Inspect event ${e.id}`}>
+                onClick={() => { setManualSelection(true); setSelId(e.id); }} aria-label={`Inspect event ${e.id}`}>
                 <span className="mono">{e.timeLabel}</span>
                 <span className="who"><Avatar name={e.memberName} color={memberColor(state, e.memberName)} size={28} /><span>{e.memberName}</span></span>
                 <span>{typeChip(e)}</span>
@@ -110,12 +179,18 @@ export function Events({ state }: { state: State }) {
                 <span className={`pts col-num ${e.pts >= 0 ? "pos" : "neg"}`}>{e.pts >= 0 ? "+" : ""}{e.pts}</span>
               </button>
             ))}
-            {filtered.length === 0 && (
+            {listing.isPending && <p className="sub" style={{ padding: "16px 18px" }}>Loading events…</p>}
+            {listing.isError && <p role="alert" className="sub" style={{ padding: "16px 18px" }}>Could not load events. <button className="btn ghost sm" onClick={() => void listing.refetch()}>Retry</button></p>}
+            {listing.isSuccess && filtered.length === 0 && (
               <p className="sub" style={{ padding: "16px 18px" }}>No events match these filters.</p>
             )}
           </div>
           <div style={{ padding: "10px 18px", fontSize: 12, color: "var(--muted)", fontWeight: 600 }}>
-            Showing {filtered.length} of {state.events.length} events
+            {matched ? `Showing ${page * limit + 1}–${page * limit + filtered.length} of ${matched} events` : "Showing 0 events"}
+            {(page > 0 || hasNext) && <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+              <button className="btn ghost sm" disabled={page === 0 || listing.isPending} onClick={() => changePage(page - 1)}>Previous page</button>
+              <button className="btn ghost sm" disabled={!hasNext || listing.isPending} onClick={() => changePage(page + 1)}>Next page</button>
+            </div>}
           </div>
         </div>
 
@@ -140,35 +215,48 @@ export function Events({ state }: { state: State }) {
                 <div className="evidence evidence-box">
                   {selected.clip && !videoError ? (
                     <>
-                      <video key={selected.id} src={`./clips/${encodeURIComponent(selected.clip)}`}
+                      <video key={`${selected.id}:${selected.clip}:${clipRevision}`} src={`./clips/${encodeURIComponent(selected.clip)}?v=${clipRevision}`}
                         controls playsInline preload="auto" onError={() => setVideoError(true)} />
                       <p className="evidence-cap">
                         Recorded event video
-                        {selected.clipStart != null && selected.clipEnd != null
+                        {!selected.source?.includes("Source excerpts ") && selected.clipStart != null && selected.clipEnd != null
                           ? ` · ${fmtClock(selected.clipStart)}–${fmtClock(selected.clipEnd)}`
                           : ""}
                       </p>
                     </>
                   ) : (
-                    <p role="status">
-                      {videoError ? "The saved video could not be played. Retry its upload from the Lab."
-                        : "Video is not available yet. Finish saving this event in the Lab."}
-                    </p>
+                    <div>
+                      <p role="status">{videoError ? "The saved video could not be played." : "This event's video has not been saved yet."}</p>
+                      <button className="btn ghost sm" disabled={restoreClip.isPending} onClick={() => {
+                        recoveryTarget.current = selected.id;
+                        sourcePicker.current?.click();
+                      }}>{restoreClip.isPending ? "Saving event video…" : "Attach original video"}</button>
+                      <input ref={sourcePicker} className="hidden" type="file" accept="video/*,.mkv,.webm" aria-label="Choose original event source video" onChange={event => {
+                        const file = event.target.files?.[0];
+                        const eventId = recoveryTarget.current;
+                        event.currentTarget.value = "";
+                        if (file && eventId) restoreClip.mutate({ eventId, file });
+                      }} />
+                      {restoreClip.isError && <p role="alert">{restoreClip.error instanceof Error ? restoreClip.error.message : "Video recovery failed."}</p>}
+                    </div>
                   )}
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                   <Avatar name={selected.memberName} color={memberColor(state, selected.memberName)} size={38} />
                   <div>
                     <b style={{ fontSize: 14.5 }}>{selected.memberName}</b>
-                    <p style={{ fontSize: 12, color: "var(--muted)" }}>Attributed by ByteTrack session ID · face match on file</p>
+                    <p style={{ fontSize: 12, color: "var(--muted)" }}>{selected.verifiedMemberId ? `Operator-verified member · ${state.members.find(m => m.id === selected.verifiedMemberId)?.name ?? selected.verifiedMemberId}` : "Operator verification pending"}</p>
                   </div>
-                  <span className={`pts ${selected.pts >= 0 ? "pos" : "neg"}`} style={{ marginLeft: "auto", fontSize: 16 }}>
-                    {selected.pts >= 0 ? "+" : ""}{selected.pts} PTS
+                  <span className={`pts ${displayPts >= 0 ? "pos" : "neg"}`} style={{ marginLeft: "auto", fontSize: 16 }}>
+                    {displayPts >= 0 ? "+" : ""}{displayPts} PTS
+                    {displayPts !== selected.pts && selected.status !== "confirmed" && (
+                      <span className="micro" style={{ display: "block", fontWeight: 600 }}>after confirm</span>
+                    )}
                   </span>
                 </div>
                 <div className="kv">
                   <div><span>Equipment</span><b>{selected.equip}</b></div>
-                  <div><span>Detection confidence</span><b>{Math.round(selected.conf * 100)}%</b></div>
+                  <div><span>Detection confidence</span><b>{selected.conf > 0 ? Math.round(selected.conf * 100) + "%" : "Unavailable"}</b></div>
                   <div><span>Out-of-rack duration</span><b>{selected.dur}</b></div>
                   <div><span>Grace rule</span><b>{state.settings?.graceSeconds ?? 300} sec · Settings</b></div>
                 </div>
@@ -179,16 +267,25 @@ export function Events({ state }: { state: State }) {
                     ? "The grace period expired with the equipment still off the rack. Confirm to let the −1 stand, or escalate so floor staff can locate and restore it."
                     : selected.type === "restored"
                       ? "Equipment was put back after staff intervention. Confirming closes the loop on the original take."
+                      : selected.pts === 0 ? "Placement needs review. The matching pickup is unresolved — choose the verified member and confirm to award +1 when the re-rack is valid."
                       : "Lab output, pending frame verification. Confirm +1 only after the video shows the equipment being re-racked."}
                 </p>
                 <div style={{ display: "flex", gap: 9, flexWrap: "wrap" }}>
-                  <button className="btn green" disabled={setStatus.isPending || selected.status === "confirmed" || !selected.clip || videoError}
-                    onClick={() => setStatus.mutate({ eventId: selected.id, status: "confirmed" })}>
+                  {needsLiveLabMember &&
+                    <label>Verified member <select value={memberId ?? ""} onChange={e => setAssignment({ eventId: selected.id, memberId: Number(e.target.value) })}>
+                      <option value="">Choose after reviewing footage</option>
+                      {state.members.filter(m => m.scoringEnabled).map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+                    </select></label>}
+                  {confirmBlockedReason && selected.status !== "confirmed" && (
+                    <p role="status" style={{ fontSize: 12, color: "var(--muted)", width: "100%" }}>{confirmBlockedReason}</p>
+                  )}
+                  <button className="btn green" disabled={!!confirmBlockedReason || selected.status === "confirmed"}
+                    onClick={() => setStatus.mutate({ eventId: selected.id, status: "confirmed", memberId: memberId || undefined })}>
                     {selected.status === "confirmed" ? "Confirmed" : "Confirm scoring"}
                   </button>
                   <button className="btn ghost" disabled={setStatus.isPending || selected.status === "escalated"}
                     onClick={() => setStatus.mutate({ eventId: selected.id, status: "escalated" })}>
-                    {selected.status === "escalated" ? "Escalated" : "Escalate to floor staff"}
+                    {selected.status === "escalated" ? "Escalated" : "Mark for floor-staff review"}
                   </button>
                 </div>
               </div>

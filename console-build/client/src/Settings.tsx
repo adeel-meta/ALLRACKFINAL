@@ -1,11 +1,8 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { actionFields } from "@hatch/space-sdk/fields";
 import { api } from "./api";
-import type { Actions } from "../../server/src/actions";
 import { toast, type Settings as SettingsT, type State } from "./shared";
 
-const FIELDS = actionFields<typeof Actions>();
 
 const DEFAULTS: SettingsT = {
   graceSeconds: 300,
@@ -74,19 +71,19 @@ export function SettingsPage({ state }: { state: State }) {
           <div className="card-head"><div><h3>Grace Period &amp; Thresholds</h3><p className="sub">When a take becomes a violation</p></div></div>
           <div style={{ padding: "0 18px 14px" }}>
             <NumRow label="Re-rack grace period" sub="Past it, the taker scores −1; whoever re-racks scores +1 whenever it happens — returns have no time limit" unit="sec">
-              <input type="number" aria-label="Re-rack grace period in seconds" {...FIELDS.saveSettings.graceSeconds} {...num("graceSeconds")} />
+              <input type="number" aria-label="Re-rack grace period in seconds" {...num("graceSeconds")} />
             </NumRow>
             <NumRow label="Flicker hold time" sub="A new rack level must hold this long before it counts as an event" unit="sec">
-              <input type="number" aria-label="Flicker hold time in seconds" {...FIELDS.saveSettings.holdSeconds} {...num("holdSeconds")} />
+              <input type="number" aria-label="Flicker hold time in seconds" {...num("holdSeconds")} />
             </NumRow>
             <NumRow label="Rack capacity (full)" sub="Counts above this are clamped — the rack cannot hold more" unit="units">
-              <input type="number" aria-label="Rack capacity in units" {...FIELDS.saveSettings.rackFull} {...num("rackFull")} />
+              <input type="number" aria-label="Rack capacity in units" {...num("rackFull")} />
             </NumRow>
             <NumRow label="Detection confidence" sub="Minimum YOLO confidence for a dumbbell detection" unit="conf">
-              <input type="number" aria-label="Detection confidence" {...FIELDS.saveSettings.confidence} {...num("confidence")} />
+              <input type="number" aria-label="Detection confidence" {...num("confidence")} />
             </NumRow>
             <NumRow label="Borrow window" sub="Max time equipment may stay checked out before review (live backend rule)" unit="sec">
-              <input type="number" aria-label="Borrow window in seconds" {...FIELDS.saveSettings.borrowWindowSeconds} {...num("borrowWindowSeconds")} />
+              <input type="number" aria-label="Borrow window in seconds" {...num("borrowWindowSeconds")} />
             </NumRow>
           </div>
         </div>
@@ -97,7 +94,7 @@ export function SettingsPage({ state }: { state: State }) {
             <div className="set-row"><div><b>Rack occupancy model</b><span>cam04cctv-v1 · val mAP50 0.982 · dumbbells + barbells = one equipment pool</span></div><span className="chip green">Active</span></div>
             <div className="set-row"><div><b>Carrying model (in-hand)</b><span>Carried dumbbell (v3 signal in Python) or a barbell at the person — type and weight don&apos;t matter</span></div><span className="chip green">Active</span></div>
             <div className="set-row">
-              <div><b>Person attribution</b><span>ByteTrack session ID · mirror wall excluded from counting</span></div>
+              <div><b>Person attribution</b><span>ReID track and operator confirmation</span></div>
               <label className="switch"><input type="checkbox" aria-label="Person attribution" checked={attrib} onChange={(e) => setAttrib(e.target.checked)} /><span className="track" /></label>
             </div>
             <div className="set-row">
@@ -113,10 +110,10 @@ export function SettingsPage({ state }: { state: State }) {
           <div className="card-head"><div><h3>Scoring Mode &amp; Data</h3><p className="sub">Points, exports and retention</p></div></div>
           <div style={{ padding: "0 18px 14px" }}>
             <NumRow label="Return (re-rack)" sub="Points to whoever re-racks the equipment — taker or anyone else, no time limit" unit="pts">
-              <input type="number" aria-label="Points for an on-time return" {...FIELDS.saveSettings.ptsPlus} {...num("ptsPlus")} />
+              <input type="number" aria-label="Points for an on-time return" {...num("ptsPlus")} />
             </NumRow>
             <NumRow label="Missed re-rack" sub="Points applied when the grace period expires" unit="pts">
-              <input type="number" aria-label="Points for a missed re-rack" {...FIELDS.saveSettings.ptsMinus} {...num("ptsMinus")} />
+              <input type="number" aria-label="Points for a missed re-rack" {...num("ptsMinus")} />
             </NumRow>
             <div className="set-row">
               <div><b>Daily report export</b><span>Audit ledger CSV generated every night at close</span></div>

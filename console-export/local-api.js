@@ -1,4 +1,4 @@
-const backend = process.env.BACKEND_INTERNAL_URL ?? "http://127.0.0.1:8001";
+const backend = process.env.BACKEND_INTERNAL_URL?.trim() || "http://127.0.0.1:8001";
 const bridge = Bun.file(new URL("./native-ort-bridge.js", import.meta.url));
 
 export async function localApi(request, url) {

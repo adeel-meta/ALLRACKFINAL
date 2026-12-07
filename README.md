@@ -3,8 +3,9 @@
 **Client:** Blitz Mobile Apps — Leonardo Barreto & Daruco Pacouloute
 **Contract:** SOW v1.0, 2026-10-02
 **Scope:** ONE camera — **CAM 04 (dumbbell rack view)**, 192.168.2.247
-**Status (30 Nov 2026):** Retrain complete, demo delivered 27 Nov, scoring logic verified. **Per-slot occupancy IMPLEMENTED + VERIFIED on test.webm (30 Nov): 6 confirmed events where total counting gave 0.** Console Live Lab ported to per-slot (v19).
+**Status · 7 Dec 2026.** The local console runs the carrying-based Lab prototype. Production CAM 04 acceptance is open.
 
+**Correction · 7 Dec 2026.** The old eight-event claim was wrong (slots 17/19/21/23 at 28–29s, returns at 40/48/69s, 32 → 28 → 32). The six-event rail replay contains visually false returns. The grey-cap man picks up one pair of dumbbells around 26–28s and has both at 28.013s. He passes the pair to the seated man, who still holds or presses them at 40.007s, 48.001s and 69.007s. The footage shows one pair pickup and zero re-racks through that window. Exact physical slots are unknown. Adjudicated scores are {}.
 ## 1. What this is
 
 A computer-vision system that watches the dumbbell rack and scores gym members on re-racking:
@@ -19,13 +20,13 @@ A computer-vision system that watches the dumbbell rack and scores gym members o
 Detect → State → Transition / Restoration → Person Attribution → Event → Rule / Score
 ```
 
-**Event source is per-slot occupancy (30 Nov 2026).** Total-count rack level is kept only as a diagnostic — it is proven broken: on test.webm the total stayed pinned at 36/36 for the whole video (when a dumbbell is taken the model detects a different one in its place), so 0 events fired despite visible takes. Per-slot checks each of the 32 calibrated rail slots individually, so one slot going empty IS a take no matter what the model detects elsewhere. See `per-slot-occupancy-design.md` and `scripts/analyze_slots.py`.
+**The current Lab proposes events from carrying transitions near the rack.** The Python rail and 2-D results referenced below are historical prototypes. See the acceptance status in [the master review](verification/master-review/REPORT.md).
 
-1. **Detect** — `cam04cctv-v1` counts dumbbells + barbells on the rack (one unified level — type/weight ignored, user rule 30 Nov 2026); `dumbbell-v3` detects carried dumbbells; carried barbells come from `cam04cctv-v1` barbell boxes near a person and off the rack (no separate model); `yolov8n` + BoT-SORT/ReID tracks people.
-2. **State (per-slot)** — each of the 32 rail slots is OCCUPIED when a dumbbell centre (inside the main-rack polygon, NOT inside any person's box — a held dumbbell is not on the rack) projects into its calibrated [lo, hi) rail interval. A slot must stay empty/filled for **10 s** to flip (flicker filter, forgiving reset: 1 flicker back does not cancel the hold).
-3. **Transition / Restoration** — a slot going EMPTY (held 10 s) = TAKE; a slot refilling (held 10 s) = RETURN.
-4. **Person Attribution** — the track whose **carrying STARTED (TAKE) or STOPPED (RETURN) within ±5 s** of the slot starting to flip. Never the nearest bystander.
-5. **Event** — a slot flip confirms **only** with that carrying change. Without it, the flip is logged as `TAKE_UNCONFIRMED` / `RETURN_UNCONFIRMED` (slot noise) and is **not scored**. This rule was approved 27 Nov after a frame-by-frame footage review proved both old-logic events (23:12 RETURN, 25:36 TAKE) were detection noise.
+1. **Detect** — CAM 04 equipment detections and YOLOv8n person boxes feed the Lab's motion and appearance tracker. The separate Python 2-D path uses BoT-SORT + ReID.
+2. **State** — 32 calibrated physical boxes represent rack occupancy. Visible absence advances the 10s EMPTY buffer, unknown observations pause it, and occupancy resets it.
+3. **Transition / Restoration** — carrying START near the rack proposes a TAKE. Carrying STOP with visible rack placement proposes a RETURN.
+4. **Person Attribution** — carrying uses a detected dumbbell centre inside a person box. Overlapping owners require review.
+5. **Event** — slot evidence can label the event. Slot IDs can be unknown. The operator verifies the clip and member before points enter that member's standing.
 6. **Rule / Score** — `identity/scoring.py`: RETURN = **+1** to whoever re-racks it (the returner, not the taker; no time limit, even after MISSING); **MISSING = −1** to the taker when the 300 s grace expires (`GRACE_SECONDS = 300`).
 
 ## 3. The rack is a fixed ROI, never a YOLO class
@@ -78,7 +79,7 @@ Outputs: `per_frame.csv` (saved incrementally — a VM restart loses nothing alr
 
 ### 5.2 Operator Console (integrated app)
 
-`backend/` is a FastAPI backend (start with `bash start.sh`, uvicorn on `0.0.0.0:8000`) serving the Operator Console (Space `all-rack-operator-console-2`): real backend with a shared DB, persists on reload, 8 screens + Evaluation/Testing page. Settings rules feed Evaluation; confirmed events update the Dashboard/LED. **The local console's Evaluation page (`/api/evaluate`) runs per-slot since 1 Dec 2026:** it calibrates the rail slots from a full-rack frame (default t=10s, adjustable in the form) then runs `analyze_slots.py` — the same per-slot logic as §5.1. The timeline plots occupied slots, events carry slot numbers, and the job status reads the per-slot progress line. Verified end-to-end 1 Dec 2026 on a 75 s clip: 11 events, scores applied. Note: calibration trusts the detections at the calibration frame — on a re-encoded clip it found 33 slots instead of 32 (one extra detection), which shifts slot numbers; on the original CAM 04 footage it finds exactly 32. If a run reports an unexpected slot count, re-check the calibration frame.
+Run the local Operator Console with `bash start-console.sh` at `http://localhost:8000`. The launcher starts the native inference service on loopback port 8001. The Lab accepts local test footage. Events saved from the Lab enter SQLite and appear in the console as proposals for operator review. The historical FastAPI file evaluation endpoints and static frontend belong to the earlier implementation.
 
 ### 5.3 Demo videos (in `outputs/`)
 
@@ -94,11 +95,11 @@ Outputs: `per_frame.csv` (saved incrementally — a VM restart loses nothing alr
 | Mirror-fix verification, 25–26 min (29 Nov) | Persons mean 5.88 → 3.79, max 11 → 7; bench man still tracked; events unchanged (0 confirmed). |
 | Peak-hours test, 19:30–20:00, 3 Nov (29–30 Nov) | **0 confirmed events in the busiest 30 min.** Raw rack count swings 28–32 at peak (vs 31–32 quiet); carrying signal is flickery 1–5 sample bursts. Conclusion: more footage with the same pipeline is not the next step — per-slot occupancy is. |
 | test.webm (3:46, 1680×1050), total-count, grace 300s (30 Nov) | **0 events. Rack count pinned at 36/36 in all 214 frames** (32 dumbbells + 4 barbells). Persons 1–7, carrying in 86/214 frames — people ARE taking dumbbells, but the total never drops (the model swaps one detection for another). Total counting is broken on this footage. **Also found:** the video is 1680×1050, not 2560×1440 — rack/mirror polygons must be scaled to the video resolution (now automatic in both scripts), or the count collapses to 6. |
-| test.webm, **per-slot**, grace 300s (30 Nov) | **6 confirmed events — per-slot WORKS.** TAKE slots 17/19/21 at t=28–29 s (track 14); RETURN slots 17/19 at t=40 s (track 20), slot 21 at t=69 s (track 17). Slots 32 → 29 → 32. Scores: track 20 **+2**, track 17 **+1**, track 14 **0** (all returned in grace). 2 unconfirmed (slot 15) correctly rejected as noise. The fix that made it work: **carried dumbbells are excluded from slot occupancy** (a dumbbell inside a person's box is held, not on the rack) — without this, per-slot also stayed 32/32. |
+| test.webm, historical rail replay (30 Nov) | Stored 6 events and proposed +2/+1. The 7 Dec footage review disproved the reported returns. See the correction above. |
 
 ## 7. Honest gaps (known, not hidden)
 
-- **Per-slot occupancy is implemented + verified (30 Nov)** on test.webm — see §6. It is now the event source (Python `analyze_slots.py` + console Live Lab). The centre-rack barbell slots are NOT tracked (barbells are counted in the total only); a separate barbell slot set is a scope question.
+- **Test clip acceptance remains open.** Stored rail scores were withdrawn after frame review. Lab v1 misses the held pair at the pickup.
 - **Person count** is fixed by the mirror fix above, but a small residual inflation may remain (max 7 in one verified frame).
 - **Demo scoreboard names (Ahmed +1, Bilal −1) are placeholders**, not real people.
 - **Centre-rack barbells are not tracked** (0 dumbbells there); tracking them needs the `barbell` class and is a scope question for the client.
@@ -140,3 +141,16 @@ all-rack/
 - **An event confirms only with a carrying change within ±5 s.** Unconfirmed = noise, never scored.
 - **INCONCLUSIVE, never an auto demerit,** when attribution is unreliable.
 - **'1–2 slots empty = non-compliant' is REJECTED** (SOW §5.5 grace applies; Cam 3 draft needs client confirmation).
+
+## Local PostgreSQL migration staging
+
+The target is the dedicated local database `ALLRACK`. Supply `PGHOST`, `PGPORT` and `PGUSER` through your local PostgreSQL setup. Use `~/.pgpass` or peer authentication. The following commands stage data in a new `operator_console` schema and refuse to replace an existing schema.
+
+```bash
+python3 scripts/allrack-postgres.py stage --check
+python3 scripts/allrack-postgres.py stage
+(umask 077 && set -C && python3 scripts/allrack-postgres.py dump > allrack-console.dump)
+python3 scripts/allrack-postgres.py restore allrack-console.dump
+```
+
+Restore expects a fresh target schema. Event clips are stored in `console-export/data/clips/` and need a separate filesystem backup. The current console still reads SQLite. Application cutover requires a verified PostgreSQL adapter and an authenticated connection to `ALLRACK`.

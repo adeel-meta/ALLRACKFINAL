@@ -1,0 +1,7 @@
+same person recovered at sample fps 0.5 ID 1
+expired ID was not reused 0.5 2
+same person recovered at sample fps 1.0 ID 1
+expired ID was not reused 1.0 2
+same person recovered at sample fps 3.0 ID 1
+expired ID was not reused 3.0 2
+different appearance gets a new ID 1 2
