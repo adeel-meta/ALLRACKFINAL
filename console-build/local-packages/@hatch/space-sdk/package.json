@@ -1,0 +1,15 @@
+{
+  "name": "@hatch/space-sdk",
+  "version": "0.0.0-local",
+  "type": "module",
+  "exports": {
+    ".": "./index.ts",
+    "./client": "./client.ts",
+    "./fields": "./fields.ts",
+    "./build": "./build.mjs"
+  },
+  "dependencies": {
+    "bun-plugin-tailwind": "0.0.15",
+    "zod": "4.4.3"
+  }
+}

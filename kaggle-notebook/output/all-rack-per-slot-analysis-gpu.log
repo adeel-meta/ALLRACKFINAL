@@ -1,0 +1,83 @@
+[{"stream_name":"stderr","time":12.223440282,"data":"0.00s - Debugger warning: It seems that frozen modules are being used, which may\n"}
+,{"stream_name":"stderr","time":12.223479617,"data":"0.00s - make the debugger miss breakpoints. Please pass -Xfrozen_modules=off\n"}
+,{"stream_name":"stderr","time":12.223485558,"data":"0.00s - to python to disable frozen modules.\n"}
+,{"stream_name":"stderr","time":12.223489215,"data":"0.00s - Note: Debugging will proceed. Set PYDEVD_DISABLE_FILE_VALIDATION=1 to disable this validation.\n"}
+,{"stream_name":"stderr","time":12.927243174000001,"data":"0.00s - Debugger warning: It seems that frozen modules are being used, which may\n"}
+,{"stream_name":"stderr","time":12.927304606,"data":"0.00s - make the debugger miss breakpoints. Please pass -Xfrozen_modules=off\n"}
+,{"stream_name":"stderr","time":12.927314546,"data":"0.00s - to python to disable frozen modules.\n"}
+,{"stream_name":"stderr","time":12.927319094,"data":"0.00s - Note: Debugging will proceed. Set PYDEVD_DISABLE_FILE_VALIDATION=1 to disable this validation.\n"}
+,{"stream_name":"stdout","time":26.674701476,"data":"cuda available: True\n"}
+,{"stream_name":"stdout","time":26.674733209,"data":"GPU: Tesla T4\n"}
+,{"stream_name":"stdout","time":26.674737766,"data":"device count: 2\n"}
+,{"stream_name":"stdout","time":32.412530777,"data":"deps installed\n"}
+,{"stream_name":"stdout","time":33.301687084,"data":"Creating new Ultralytics Settings v0.0.8 file ✅ \n"}
+,{"stream_name":"stdout","time":33.301710702,"data":"View Ultralytics Settings with 'yolo settings' or at '/root/.config/Ultralytics/settings.json'\n"}
+,{"stream_name":"stdout","time":33.301716317,"data":"Update Settings with 'yolo settings key=value', i.e. 'yolo settings runs_dir=path/to/dir'. For help see https://docs.ultralytics.com/usage/settings\n"}
+,{"stream_name":"stdout","time":33.303247002,"data":"ultralytics 8.4.225 | cv2 4.14.0\n"}
+,{"stream_name":"stdout","time":33.324455482,"data":"== dataset input ==\n"}
+,{"stream_name":"stderr","time":33.325308385,"data":"ls: cannot access '/kaggle/input/allrack-cam04-test-webm': No such file or directory\n"}
+,{"stream_name":"stderr","time":33.325325181,"data":"\n"}
+,{"stream_name":"stderr","time":33.325329374,"data":"ls: cannot access '/kaggle/input/allrack-cam04-test-webm': No such file or directory\n"}
+,{"stream_name":"stderr","time":36.518231131,"data":"Traceback (most recent call last):\n"}
+,{"stream_name":"stderr","time":36.518876594,"data":"  File \"\u003cstring\u003e\", line 1, in \u003cmodule\u003e\n"}
+,{"stream_name":"stderr","time":36.51889254,"data":"    import sys;import papermill as pm;pm.execute_notebook(\"__notebook__.ipynb\",\"__notebook__.ipynb\",progress_bar=False,log_output=True,stdout_file=sys.stdout,stderr_file=sys.stderr,allow_errors=False,timeout=43200)\n"}
+,{"stream_name":"stderr","time":36.518898134,"data":"                                      ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n"}
+,{"stream_name":"stderr","time":36.518901913,"data":"  File \"/usr/local/lib/python3.13/dist-packages/papermill/execute.py\", line 131, in execute_notebook\n"}
+,{"stream_name":"stderr","time":36.518905556,"data":"    raise_for_execution_errors(nb, output_path)\n"}
+,{"stream_name":"stderr","time":36.518908841,"data":"    ~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^\n"}
+,{"stream_name":"stderr","time":36.518912071,"data":"  File \"/usr/local/lib/python3.13/dist-packages/papermill/execute.py\", line 251, in raise_for_execution_errors\n"}
+,{"stream_name":"stderr","time":36.518915712,"data":"    raise error\n"}
+,{"stream_name":"stderr","time":36.518919282,"data":"papermill.exceptions.PapermillExecutionError: \n"}
+,{"stream_name":"stderr","time":36.518933553,"data":"---------------------------------------------------------------------------\n"}
+,{"stream_name":"stderr","time":36.518938267,"data":"Exception encountered at \"In [3]\":\n"}
+,{"stream_name":"stderr","time":36.518941514,"data":"---------------------------------------------------------------------------\n"}
+,{"stream_name":"stderr","time":36.518962632,"data":"CalledProcessError                        Traceback (most recent call last)\n"}
+,{"stream_name":"stderr","time":36.518983236,"data":"/tmp/ipykernel_23/2687217985.py in \u003ccell line: 0\u003e()\n"}
+,{"stream_name":"stderr","time":36.518989996,"data":"----\u003e 1 get_ipython().run_cell_magic('bash', '', 'set -e\\nIN=/kaggle/input/allrack-cam04-test-webm\\nW=/kaggle/working\\necho \"== dataset input ==\"\\nls -la \"$IN\"\\nmkdir -p \"$W/scripts\" \"$W/identity\" \"$W/weights\"\\n\\nplace_dir () {  # $1 = weights | scripts | identity\\n  if [ -d \"$IN/$1\" ]; then\\n    echo \"$1: directory present, copying\"\\n    cp -r \"$IN/$1/.\" \"$W/$1/\"\\n  elif [ -f \"$IN/$1.zip\" ]; then\\n    echo \"$1: unzipping $1.zip\"\\n    python3 -c \"import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])\" \"$IN/$1.zip\" \"$W/$1\"\\n  else\\n    echo \"ERROR: $1 not found in dataset input\"; exit 1\\n  fi\\n}\\nplace_dir weights\\nplace_dir scripts\\nplace_dir identity\\n\\ncp \"$IN/test.webm\" \"$W/test.webm\"\\ncp \"$IN/slots-test-webm.json\" \"$W/slots-test-webm.json\"\\necho \"== working tree ==\"\\nfind \"$W\" -maxdepth 3 -type f | sort\\n')\n"}
+,{"stream_name":"stderr","time":36.519000475,"data":"\n"}
+,{"stream_name":"stderr","time":36.519005198,"data":"/usr/local/lib/python3.13/dist-packages/IPython/core/interactiveshell.py in run_cell_magic(self, magic_name, line, cell)\n"}
+,{"stream_name":"stderr","time":36.519009045,"data":"   2471             with self.builtin_trap:\n"}
+,{"stream_name":"stderr","time":36.519012673,"data":"   2472                 args = (magic_arg_s, cell)\n"}
+,{"stream_name":"stderr","time":36.519016357,"data":"-\u003e 2473                 result = fn(*args, **kwargs)\n"}
+,{"stream_name":"stderr","time":36.519020322,"data":"   2474             return result\n"}
+,{"stream_name":"stderr","time":36.519024506,"data":"   2475 \n"}
+,{"stream_name":"stderr","time":36.519028929,"data":"\n"}
+,{"stream_name":"stderr","time":36.519032733,"data":"/usr/local/lib/python3.13/dist-packages/IPython/core/magics/script.py in named_script_magic(line, cell)\n"}
+,{"stream_name":"stderr","time":36.519036991,"data":"    140             else:\n"}
+,{"stream_name":"stderr","time":36.519040810999996,"data":"    141                 line = script\n"}
+,{"stream_name":"stderr","time":36.519044748,"data":"--\u003e 142             return self.shebang(line, cell)\n"}
+,{"stream_name":"stderr","time":36.519048893,"data":"    143 \n"}
+,{"stream_name":"stderr","time":36.519052595,"data":"    144         # write a basic docstring:\n"}
+,{"stream_name":"stderr","time":36.519056491,"data":"\n"}
+,{"stream_name":"stderr","time":36.519060349,"data":"/usr/local/lib/python3.13/dist-packages/decorator/__init__.py in fun(*args, **kw)\n"}
+,{"stream_name":"stderr","time":36.519064385,"data":"    245             if not kwsyntax:\n"}
+,{"stream_name":"stderr","time":36.519068139,"data":"    246                 args, kw = fix(args, kw, sig)\n"}
+,{"stream_name":"stderr","time":36.519071989,"data":"--\u003e 247             return caller(func, *(extras + args), **kw)\n"}
+,{"stream_name":"stderr","time":36.519075945,"data":"    248 \n"}
+,{"stream_name":"stderr","time":36.51908004,"data":"    249     fun.__doc__ = func.__doc__\n"}
+,{"stream_name":"stderr","time":36.519088948,"data":"\n"}
+,{"stream_name":"stderr","time":36.51909324,"data":"/usr/local/lib/python3.13/dist-packages/IPython/core/magic.py in \u003clambda\u003e(f, *a, **k)\n"}
+,{"stream_name":"stderr","time":36.519098067,"data":"    185     # but it's overkill for just that one bit of state.\n"}
+,{"stream_name":"stderr","time":36.519102059,"data":"    186     def magic_deco(arg):\n"}
+,{"stream_name":"stderr","time":36.519106069,"data":"--\u003e 187         call = lambda f, *a, **k: f(*a, **k)\n"}
+,{"stream_name":"stderr","time":36.519110147,"data":"    188 \n"}
+,{"stream_name":"stderr","time":36.519114328,"data":"    189         if callable(arg):\n"}
+,{"stream_name":"stderr","time":36.519118047,"data":"\n"}
+,{"stream_name":"stderr","time":36.519121595,"data":"/usr/local/lib/python3.13/dist-packages/IPython/core/magics/script.py in shebang(self, line, cell)\n"}
+,{"stream_name":"stderr","time":36.519125809,"data":"    243             sys.stderr.flush()\n"}
+,{"stream_name":"stderr","time":36.519130057,"data":"    244         if args.raise_error and p.returncode!=0:\n"}
+,{"stream_name":"stderr","time":36.519133773,"data":"--\u003e 245             raise CalledProcessError(p.returncode, cell, output=out, stderr=err)\n"}
+,{"stream_name":"stderr","time":36.519138006,"data":"    246 \n"}
+,{"stream_name":"stderr","time":36.519142187,"data":"    247     def _run_script(self, p, cell, to_close):\n"}
+,{"stream_name":"stderr","time":36.519146628,"data":"\n"}
+,{"stream_name":"stderr","time":36.519151116,"data":"CalledProcessError: Command 'b'set -e\\nIN=/kaggle/input/allrack-cam04-test-webm\\nW=/kaggle/working\\necho \"== dataset input ==\"\\nls -la \"$IN\"\\nmkdir -p \"$W/scripts\" \"$W/identity\" \"$W/weights\"\\n\\nplace_dir () {  # $1 = weights | scripts | identity\\n  if [ -d \"$IN/$1\" ]; then\\n    echo \"$1: directory present, copying\"\\n    cp -r \"$IN/$1/.\" \"$W/$1/\"\\n  elif [ -f \"$IN/$1.zip\" ]; then\\n    echo \"$1: unzipping $1.zip\"\\n    python3 -c \"import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])\" \"$IN/$1.zip\" \"$W/$1\"\\n  else\\n    echo \"ERROR: $1 not found in dataset input\"; exit 1\\n  fi\\n}\\nplace_dir weights\\nplace_dir scripts\\nplace_dir identity\\n\\ncp \"$IN/test.webm\" \"$W/test.webm\"\\ncp \"$IN/slots-test-webm.json\" \"$W/slots-test-webm.json\"\\necho \"== working tree ==\"\\nfind \"$W\" -maxdepth 3 -type f | sort\\n'' returned non-zero exit status 2.\n"}
+,{"stream_name":"stderr","time":36.519161279,"data":"\n"}
+,{"stream_name":"stderr","time":38.892403629,"data":"/usr/local/lib/python3.13/dist-packages/mistune.py:435: SyntaxWarning: invalid escape sequence '\\|'\n"}
+,{"stream_name":"stderr","time":38.892433397,"data":"  cells[i][c] = re.sub('\\\\\\\\\\|', '|', cell)\n"}
+,{"stream_name":"stderr","time":39.092494643,"data":"/usr/local/lib/python3.13/dist-packages/nbconvert/filters/filter_links.py:36: SyntaxWarning: invalid escape sequence '\\_'\n"}
+,{"stream_name":"stderr","time":39.092535286,"data":"  text = re.sub(r'_', '\\_', text) # Escape underscores in display text\n"}
+,{"stream_name":"stderr","time":39.900841739,"data":"[NbConvertApp] Converting notebook __notebook__.ipynb to notebook\n"}
+,{"stream_name":"stderr","time":39.975741678,"data":"[NbConvertApp] Writing 18913 bytes to __notebook__.ipynb\n"}
+,{"stream_name":"stderr","time":42.525516748,"data":"[NbConvertApp] Converting notebook __notebook__.ipynb to html\n"}
+,{"stream_name":"stderr","time":43.048459155,"data":"[NbConvertApp] Writing 299138 bytes to __results__.html\n"}
+]

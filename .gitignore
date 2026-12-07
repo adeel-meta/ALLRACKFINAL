@@ -1,0 +1,45 @@
+# Dependencies & caches
+node_modules/
+console-build/.bun-cache/
+.venv/
+.venv-native/
+wheel-cache/
+__pycache__/
+*.py[cod]
+.Python
+
+# Local operator data (restore from backup / re-run Lab)
+console-export/data/console.db
+console-export/data/console.db-*
+console-export/data/clips/*
+!console-export/data/clips/.gitkeep
+
+# Secrets
+.env
+.env.*
+*.pem
+
+# Large training / dataset artifacts (code + shipped weights stay in repo)
+outputs/
+cctv-train/kaggle-output*/
+kaggle-dataset/
+kaggle-dataset-nov24/
+kaggle-dataset-bench/
+bench-ft/
+
+# Large test media (use test-clips/test.webm from project backup locally)
+test-clips/*.mkv
+test-clips/*.mp4
+test-clips/*.webm
+
+# Heavy optional weights
+weights/clip/
+
+# Bundled Windows runtime binary
+console-export/runtime/bun.exe
+
+# Editor / OS
+.DS_Store
+*.swp
+.idea/
+.vscode/

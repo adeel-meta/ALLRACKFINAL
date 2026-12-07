@@ -1,0 +1,54 @@
+two-row slots: split d=-25.0, rows {'A': 25, 'B': 7}
+loading person tracker (yolov8n + BoT-SORT/ReID)...
+loading cam04cctv-v1 (rack) + dumbbell-v3 (carrying)...
+clip: cam04-20261124-0902-1022.mkv fps=28.58 frames=137983 duration=80.5 min, 32 slots
+segment: 63.0-66.0 min (~0.95 fps, hold=10.0s = 10 samples, grace=300.0s, carry_hold=3.0s = 3 samples)
+Loading yolo26n-reid.onnx for ONNX Runtime inference...
+Using ONNX Runtime 1.32.0 with CPUExecutionProvider
+Loading /home/hatch/workspace/all-rack/weights/cam04cctv-v1.onnx for ONNX Runtime inference...
+Using ONNX Runtime 1.32.0 with CPUExecutionProvider
+Loading /home/hatch/workspace/all-rack/weights/dumbbell-v3.onnx for ONNX Runtime inference...
+Using ONNX Runtime 1.32.0 with CPUExecutionProvider
+  ... 50 sampled frames, t=63.9 min, slots 32/32
+  ... 100 sampled frames, t=64.7 min, slots 32/32
+  ... 150 sampled frames, t=65.6 min, slots 32/32
+processed 172 sampled frames
+detected 0 confirmed slot events (0 slot changes rejected as noise — no carrying change)
+{
+  "clip": "test-clips/cam04-20261124-0902-1022.mkv",
+  "segment_min": [
+    63.0,
+    66.0
+  ],
+  "src_fps": 28.583333333333332,
+  "sampled_frames": 172,
+  "sample_fps": 0.95,
+  "conf": 0.25,
+  "person_conf": 0.4,
+  "mirror_exclusion": true,
+  "imgsz": 960,
+  "model": "cam04cctv-v1 (rack) + dumbbell-v3 (carrying) + yolov8n BoT-SORT/ReID (person)",
+  "method": "per-slot occupancy (two-row (t, d): row by signed perpendicular distance from rail, 32 calibrated slots)",
+  "slots_file": "slots-cam04-20261124-tworow.json",
+  "flicker_filter": {
+    "hold_seconds": 10.0,
+    "hold_frames": 10,
+    "grace_seconds": 300.0,
+    "carry_confirmation": true,
+    "carry_window_seconds": 5.0,
+    "carry_hold_seconds": 3.0
+  },
+  "slot_occupancy": {
+    "min": 32,
+    "max": 32,
+    "start": 32,
+    "end": 32
+  },
+  "events_detected": 0,
+  "events": [],
+  "applied_scoring_events": [],
+  "inconclusive": [],
+  "pending_takes": [],
+  "scores": {}
+}
+wrote outputs/cam04-20261124-tworow-63-66m/per_frame.csv and events.json

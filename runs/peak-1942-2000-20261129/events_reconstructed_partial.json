@@ -1,0 +1,45 @@
+{
+  "sample_fps": 2.38,
+  "hold_frames": 24,
+  "carry_hold_frames": 7,
+  "rows": 1748,
+  "t_range": [
+    "0.0",
+    "733.4"
+  ],
+  "events_detected": 0,
+  "events": [],
+  "applied_scoring_events": [],
+  "inconclusive": [
+    {
+      "t": 10.5,
+      "type": "RETURN_UNCONFIRMED",
+      "from": 31,
+      "to": 32,
+      "reason": "no carrying change \u2014 rack-count noise"
+    },
+    {
+      "t": 497.9,
+      "type": "TAKE_UNCONFIRMED",
+      "from": 32,
+      "to": 31,
+      "reason": "no carrying change \u2014 rack-count noise"
+    },
+    {
+      "t": 512.6,
+      "type": "RETURN_UNCONFIRMED",
+      "from": 31,
+      "to": 32,
+      "reason": "no carrying change \u2014 rack-count noise"
+    },
+    {
+      "t": 584.8,
+      "type": "TAKE_UNCONFIRMED",
+      "from": 32,
+      "to": 31,
+      "reason": "no carrying change \u2014 rack-count noise"
+    }
+  ],
+  "pending_takes": [],
+  "scores": {}
+}

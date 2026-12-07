@@ -1,0 +1,58 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-allrack}
+      POSTGRES_USER: ${POSTGRES_USER:-allrack}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD for the local stack}
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    ports:
+      - "127.0.0.1:8001:8000"
+    volumes:
+      - ./backend/settings.json:/srv/all-rack/backend/settings.json
+      - ./backend/members.json:/srv/all-rack/backend/members.json
+      - ./outputs:/srv/all-rack/outputs
+      - ./test-clips:/srv/all-rack/test-clips:ro
+      - ./scripts:/srv/all-rack/scripts:ro
+      - ./weights:/srv/all-rack/weights:ro
+      - ./yolov8n.pt:/srv/all-rack/yolov8n.pt:ro
+
+  frontend:
+    build:
+      context: .
+      dockerfile: console-export/Dockerfile
+    environment:
+      CONSOLE_HOST: 0.0.0.0
+      BACKEND_INTERNAL_URL: http://backend:8000
+    ports:
+      - "127.0.0.1:3001:8130"
+    volumes:
+      - ./console-export/data:/app/console-export/data
+    depends_on:
+      - backend
+
+  caddy:
+    image: caddy:2
+    ports:
+      - "0.0.0.0:18082:18082"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      - backend
+      - frontend
+
+volumes:
+  postgres_data:

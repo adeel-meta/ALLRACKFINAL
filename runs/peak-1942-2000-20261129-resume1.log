@@ -1,0 +1,64 @@
+loading person tracker (yolov8n + BoT-SORT/ReID)...
+loading cam04cctv-v1 (rack) + dumbbell-v3 (carrying)...
+clip: 20b_CAM 04(192.168.2.247)_20261103_194259_210323.mkv fps=28.58 frames=137973 duration=80.5 min
+segment: 11.5–17.0 min (process_every=12, ~2.38 fps, hold=10.0s = 24 samples, rack_full=32, grace=120.0s, carry_hold=3.0s = 7 samples)
+Loading yolo26n-reid.onnx for ONNX Runtime inference...
+Using ONNX Runtime 1.32.0 with CPUExecutionProvider
+Loading /home/hatch/workspace/all-rack/weights/cam04cctv-v1.onnx for ONNX Runtime inference...
+Using ONNX Runtime 1.32.0 with CPUExecutionProvider
+Loading /home/hatch/workspace/all-rack/weights/dumbbell-v3.onnx for ONNX Runtime inference...
+Using ONNX Runtime 1.32.0 with CPUExecutionProvider
+  ... 50 sampled frames, t=11.8 min, rack=31
+  ... 100 sampled frames, t=12.2 min, rack=31
+  ... 150 sampled frames, t=12.5 min, rack=31
+  ... 200 sampled frames, t=12.9 min, rack=31
+  ... 250 sampled frames, t=13.2 min, rack=31
+  ... 300 sampled frames, t=13.6 min, rack=31
+  ... 350 sampled frames, t=13.9 min, rack=32
+  ... 400 sampled frames, t=14.3 min, rack=32
+  ... 450 sampled frames, t=14.6 min, rack=31
+  ... 500 sampled frames, t=15.0 min, rack=31
+  ... 550 sampled frames, t=15.3 min, rack=31
+  ... 600 sampled frames, t=15.7 min, rack=31
+  ... 650 sampled frames, t=16.0 min, rack=31
+  ... 700 sampled frames, t=16.4 min, rack=31
+  ... 750 sampled frames, t=16.7 min, rack=31
+processed 787 sampled frames
+detected 0 confirmed rack events (0 rack changes rejected as noise — no carrying change)
+{
+  "clip": "/home/hatch/workspace/shuraim-downloads/20b_CAM 04(192.168.2.247)_20261103_194259_210323.mkv",
+  "segment_min": [
+    11.5,
+    17.0
+  ],
+  "src_fps": 28.583333333333332,
+  "sampled_frames": 787,
+  "sample_fps": 2.38,
+  "conf": 0.25,
+  "person_conf": 0.4,
+  "mirror_exclusion": true,
+  "imgsz": 960,
+  "model": "cam04cctv-v1 (rack) + dumbbell-v3 (carrying) + yolov8n BoT-SORT/ReID (person)",
+  "flicker_filter": {
+    "hold_seconds": 10.0,
+    "hold_frames": 24,
+    "rack_full_clamp": 32,
+    "grace_seconds": 120.0,
+    "carry_confirmation": true,
+    "carry_window_seconds": 5.0,
+    "carry_hold_seconds": 3.0
+  },
+  "rack_count": {
+    "min": 28,
+    "max": 32,
+    "start": 31,
+    "end": 31
+  },
+  "events_detected": 0,
+  "events": [],
+  "applied_scoring_events": [],
+  "inconclusive": [],
+  "pending_takes": [],
+  "scores": {}
+}
+wrote runs/peak-1942-2000-20261129-resume1/per_frame.csv and events.json

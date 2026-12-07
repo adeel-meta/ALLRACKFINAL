@@ -1,0 +1,24 @@
+loading person tracker (yolov8n + BoT-SORT/ReID)...
+loading cam04cctv-v1 (rack) + dumbbell-v3 (carrying)...
+clip: 20_CAM 04(192.168.2.247)_20261103_182236_194259.mkv fps=28.58 frames=137936 duration=80.4 min
+segment: 68.0–80.0 min (process_every=12, ~2.38 fps, hold=10.0s = 24 samples, rack_full=32, grace=120.0s, carry_hold=3.0s = 7 samples)
+Loading yolo26n-reid.onnx for ONNX Runtime inference...
+Using ONNX Runtime 1.32.0 with CPUExecutionProvider
+Loading /home/hatch/workspace/all-rack/weights/cam04cctv-v1.onnx for ONNX Runtime inference...
+Using ONNX Runtime 1.32.0 with CPUExecutionProvider
+Loading /home/hatch/workspace/all-rack/weights/dumbbell-v3.onnx for ONNX Runtime inference...
+Using ONNX Runtime 1.32.0 with CPUExecutionProvider
+  ... 50 sampled frames, t=68.3 min, rack=32
+  ... 100 sampled frames, t=68.7 min, rack=32
+  ... 150 sampled frames, t=69.0 min, rack=32
+  ... 200 sampled frames, t=69.4 min, rack=32
+  ... 250 sampled frames, t=69.7 min, rack=32
+  ... 300 sampled frames, t=70.1 min, rack=31
+  ... 350 sampled frames, t=70.4 min, rack=32
+  ... 400 sampled frames, t=70.8 min, rack=31
+  ... 450 sampled frames, t=71.1 min, rack=31
+  ... 500 sampled frames, t=71.5 min, rack=32
+  ... 550 sampled frames, t=71.8 min, rack=32
+  ... 600 sampled frames, t=72.2 min, rack=32
+  ... 650 sampled frames, t=72.5 min, rack=32
+  ... 700 sampled frames, t=72.9 min, rack=32

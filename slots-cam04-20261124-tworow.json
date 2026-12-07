@@ -1,0 +1,288 @@
+{
+  "video": "test-clips/cam04-20261124-0902-1022.mkv",
+  "t_seconds": 60.0,
+  "frame_size": [
+    2560,
+    1440
+  ],
+  "rail_start": [
+    1740.0,
+    1420.0
+  ],
+  "rail_end": [
+    2040.0,
+    490.0
+  ],
+  "row_split_d": -25.0,
+  "n_slots": 32,
+  "n_row_a": 25,
+  "n_row_b": 7,
+  "slots": [
+    {
+      "slot": 0,
+      "label": "A0",
+      "row": "A",
+      "centre_t": 0.0057,
+      "lo": 0.0,
+      "hi": 0.0348
+    },
+    {
+      "slot": 1,
+      "label": "A1",
+      "row": "A",
+      "centre_t": 0.064,
+      "lo": 0.0348,
+      "hi": 0.0908
+    },
+    {
+      "slot": 2,
+      "label": "A2",
+      "row": "A",
+      "centre_t": 0.1176,
+      "lo": 0.0908,
+      "hi": 0.1464
+    },
+    {
+      "slot": 3,
+      "label": "A3",
+      "row": "A",
+      "centre_t": 0.1752,
+      "lo": 0.1464,
+      "hi": 0.1926
+    },
+    {
+      "slot": 4,
+      "label": "A4",
+      "row": "A",
+      "centre_t": 0.21,
+      "lo": 0.1926,
+      "hi": 0.235
+    },
+    {
+      "slot": 5,
+      "label": "A5",
+      "row": "A",
+      "centre_t": 0.2601,
+      "lo": 0.235,
+      "hi": 0.4506
+    },
+    {
+      "slot": 6,
+      "label": "A6",
+      "row": "A",
+      "centre_t": 0.6412,
+      "lo": 0.4506,
+      "hi": 0.6617
+    },
+    {
+      "slot": 7,
+      "label": "A7",
+      "row": "A",
+      "centre_t": 0.6822,
+      "lo": 0.6617,
+      "hi": 0.6955
+    },
+    {
+      "slot": 8,
+      "label": "A8",
+      "row": "A",
+      "centre_t": 0.7089,
+      "lo": 0.6955,
+      "hi": 0.7216
+    },
+    {
+      "slot": 9,
+      "label": "A9",
+      "row": "A",
+      "centre_t": 0.7343,
+      "lo": 0.7216,
+      "hi": 0.7495
+    },
+    {
+      "slot": 10,
+      "label": "A10",
+      "row": "A",
+      "centre_t": 0.7646,
+      "lo": 0.7495,
+      "hi": 0.7737
+    },
+    {
+      "slot": 11,
+      "label": "A11",
+      "row": "A",
+      "centre_t": 0.7827,
+      "lo": 0.7737,
+      "hi": 0.7924
+    },
+    {
+      "slot": 12,
+      "label": "A12",
+      "row": "A",
+      "centre_t": 0.802,
+      "lo": 0.7924,
+      "hi": 0.8114
+    },
+    {
+      "slot": 13,
+      "label": "A13",
+      "row": "A",
+      "centre_t": 0.8208,
+      "lo": 0.8114,
+      "hi": 0.8287
+    },
+    {
+      "slot": 14,
+      "label": "A14",
+      "row": "A",
+      "centre_t": 0.8365,
+      "lo": 0.8287,
+      "hi": 0.8466
+    },
+    {
+      "slot": 15,
+      "label": "A15",
+      "row": "A",
+      "centre_t": 0.8568,
+      "lo": 0.8466,
+      "hi": 0.8648
+    },
+    {
+      "slot": 16,
+      "label": "A16",
+      "row": "A",
+      "centre_t": 0.8729,
+      "lo": 0.8648,
+      "hi": 0.8821
+    },
+    {
+      "slot": 17,
+      "label": "A17",
+      "row": "A",
+      "centre_t": 0.8912,
+      "lo": 0.8821,
+      "hi": 0.8988
+    },
+    {
+      "slot": 18,
+      "label": "A18",
+      "row": "A",
+      "centre_t": 0.9064,
+      "lo": 0.8988,
+      "hi": 0.9167
+    },
+    {
+      "slot": 19,
+      "label": "A19",
+      "row": "A",
+      "centre_t": 0.927,
+      "lo": 0.9167,
+      "hi": 0.9289
+    },
+    {
+      "slot": 20,
+      "label": "A20",
+      "row": "A",
+      "centre_t": 0.9308,
+      "lo": 0.9289,
+      "hi": 0.9408
+    },
+    {
+      "slot": 21,
+      "label": "A21",
+      "row": "A",
+      "centre_t": 0.9508,
+      "lo": 0.9408,
+      "hi": 0.9591
+    },
+    {
+      "slot": 22,
+      "label": "A22",
+      "row": "A",
+      "centre_t": 0.9674,
+      "lo": 0.9591,
+      "hi": 0.9728
+    },
+    {
+      "slot": 23,
+      "label": "A23",
+      "row": "A",
+      "centre_t": 0.9781,
+      "lo": 0.9728,
+      "hi": 0.9834
+    },
+    {
+      "slot": 24,
+      "label": "A24",
+      "row": "A",
+      "centre_t": 0.9887,
+      "lo": 0.9834,
+      "hi": 1.0
+    },
+    {
+      "slot": 25,
+      "label": "B0",
+      "row": "B",
+      "centre_t": 0.7645,
+      "lo": 0.0,
+      "hi": 0.7741
+    },
+    {
+      "slot": 26,
+      "label": "B1",
+      "row": "B",
+      "centre_t": 0.7836,
+      "lo": 0.7741,
+      "hi": 0.7926
+    },
+    {
+      "slot": 27,
+      "label": "B2",
+      "row": "B",
+      "centre_t": 0.8015,
+      "lo": 0.7926,
+      "hi": 0.813
+    },
+    {
+      "slot": 28,
+      "label": "B3",
+      "row": "B",
+      "centre_t": 0.8245,
+      "lo": 0.813,
+      "hi": 0.8339
+    },
+    {
+      "slot": 29,
+      "label": "B4",
+      "row": "B",
+      "centre_t": 0.8433,
+      "lo": 0.8339,
+      "hi": 0.8502
+    },
+    {
+      "slot": 30,
+      "label": "B5",
+      "row": "B",
+      "centre_t": 0.8571,
+      "lo": 0.8502,
+      "hi": 0.8655
+    },
+    {
+      "slot": 31,
+      "label": "B6",
+      "row": "B",
+      "centre_t": 0.8738,
+      "lo": 0.8655,
+      "hi": 0.877
+    }
+  ],
+  "method": "two-row (t, d): row by signed perpendicular distance from rail (d < split -> row B), slots per row by midpoint boundaries on t",
+  "excluded": [
+    {
+      "slot": 32,
+      "label": "B7",
+      "row": "B",
+      "centre_t": 0.8801,
+      "reason": "dumbbell not reliably detectable by the pipeline YOLO wrapper (conf 0.26 at t=60, absent even at conf>=0.10 at t=615); keeping it manufactures a phantom TAKE at t=609.4 on a visibly full rack"
+    }
+  ]
+}

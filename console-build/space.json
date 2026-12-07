@@ -1,0 +1,8 @@
+{
+  "runtime": "typescript",
+  "platformVersion": 31,
+  "entry": "client/dist/index.html",
+  "name": "ALL Rack Operator Console",
+  "slug": "all-rack-operator-console-2",
+  "managedCronJobs": []
+}

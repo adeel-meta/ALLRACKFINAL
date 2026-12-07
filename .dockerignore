@@ -1,0 +1,8 @@
+**
+!backend/
+!backend/Dockerfile
+!backend/app.py
+!backend/native_infer.py
+!backend/requirements.txt
+!backend/static/
+!backend/static/**

@@ -1,0 +1,42 @@
+{
+  "clip": "/home/hatch/workspace/shuraim-downloads/18_CAM 04(192.168.2.247)_20261103_170212_182236.mkv",
+  "segment_min": [
+    20.0,
+    26.0
+  ],
+  "src_fps": 28.583333333333332,
+  "sampled_frames": 858,
+  "sample_fps": 2.38,
+  "conf": 0.25,
+  "imgsz": 960,
+  "model": "cam04cctv-v1 (rack) + dumbbell-v3 (carrying) + yolov8n BoT-SORT/ReID (person)",
+  "flicker_filter": {
+    "hold_seconds": 10.0,
+    "hold_frames": 24,
+    "rack_full_clamp": 32,
+    "grace_seconds": 120.0,
+    "carry_confirmation": true,
+    "carry_window_seconds": 5.0,
+    "carry_hold_seconds": 3.0
+  },
+  "rack_count": {
+    "min": 31,
+    "max": 32,
+    "start": 32,
+    "end": 31
+  },
+  "events_detected": 0,
+  "events": [],
+  "applied_scoring_events": [],
+  "inconclusive": [
+    {
+      "t": 1533.8,
+      "type": "TAKE_UNCONFIRMED",
+      "from": 32,
+      "to": 31,
+      "reason": "no carrying change \u2014 rack-count noise"
+    }
+  ],
+  "pending_takes": [],
+  "scores": {}
+}

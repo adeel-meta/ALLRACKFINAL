@@ -1,0 +1,11 @@
+INFO:     Started server process [11969]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
+INFO:     127.0.0.1:44562 - "GET /api/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44572 - "POST /actions HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:39894 - "GET /api/dashboard HTTP/1.1" 401 Unauthorized
+INFO:     127.0.0.1:39904 - "GET /api/events HTTP/1.1" 401 Unauthorized
+INFO:     127.0.0.1:39914 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:39928 - "POST /api/login HTTP/1.1" 401 Unauthorized
+INFO:     127.0.0.1:50870 - "GET /api/health HTTP/1.1" 200 OK

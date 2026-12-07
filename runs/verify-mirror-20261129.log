@@ -1,0 +1,66 @@
+loading person tracker (yolov8n + BoT-SORT/ReID)...
+loading cam04cctv-v1 (rack) + dumbbell-v3 (carrying)...
+clip: 18_CAM 04(192.168.2.247)_20261103_170212_182236.mkv fps=28.58 frames=138019 duration=80.5 min
+segment: 25.0–26.0 min (process_every=12, ~2.38 fps, hold=10.0s = 24 samples, rack_full=32, grace=120.0s, carry_hold=3.0s = 7 samples)
+Loading yolo26n-reid.onnx for ONNX Runtime inference...
+Using ONNX Runtime 1.32.0 with CPUExecutionProvider
+Loading /home/hatch/workspace/all-rack/weights/cam04cctv-v1.onnx for ONNX Runtime inference...
+Using ONNX Runtime 1.32.0 with CPUExecutionProvider
+Loading /home/hatch/workspace/all-rack/weights/dumbbell-v3.onnx for ONNX Runtime inference...
+Using ONNX Runtime 1.32.0 with CPUExecutionProvider
+  ... 50 sampled frames, t=25.3 min, rack=32
+  ... 100 sampled frames, t=25.7 min, rack=31
+processed 143 sampled frames
+detected 0 confirmed rack events (2 rack changes rejected as noise — no carrying change)
+{
+  "clip": "/home/hatch/workspace/shuraim-downloads/18_CAM 04(192.168.2.247)_20261103_170212_182236.mkv",
+  "segment_min": [
+    25.0,
+    26.0
+  ],
+  "src_fps": 28.583333333333332,
+  "sampled_frames": 143,
+  "sample_fps": 2.38,
+  "conf": 0.25,
+  "person_conf": 0.4,
+  "mirror_exclusion": true,
+  "imgsz": 960,
+  "model": "cam04cctv-v1 (rack) + dumbbell-v3 (carrying) + yolov8n BoT-SORT/ReID (person)",
+  "flicker_filter": {
+    "hold_seconds": 10.0,
+    "hold_frames": 24,
+    "rack_full_clamp": 32,
+    "grace_seconds": 120.0,
+    "carry_confirmation": true,
+    "carry_window_seconds": 5.0,
+    "carry_hold_seconds": 3.0
+  },
+  "rack_count": {
+    "min": 31,
+    "max": 32,
+    "start": 31,
+    "end": 32
+  },
+  "events_detected": 0,
+  "events": [],
+  "applied_scoring_events": [],
+  "inconclusive": [
+    {
+      "t": 1510.5,
+      "type": "RETURN_UNCONFIRMED",
+      "from": 31,
+      "to": 32,
+      "reason": "no carrying change \u2014 rack-count noise"
+    },
+    {
+      "t": 1554.6,
+      "type": "TAKE_UNCONFIRMED",
+      "from": 32,
+      "to": 31,
+      "reason": "no carrying change \u2014 rack-count noise"
+    }
+  ],
+  "pending_takes": [],
+  "scores": {}
+}
+wrote runs/verify-mirror-20261129/per_frame.csv and events.json

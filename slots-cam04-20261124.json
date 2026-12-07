@@ -1,0 +1,224 @@
+{
+  "video": "test-clips/cam04-20261124-0902-1022.mkv",
+  "t_seconds": 60.0,
+  "frame_size": [
+    2560,
+    1440
+  ],
+  "rail_start": [
+    1740.0,
+    1420.0
+  ],
+  "rail_end": [
+    2040.0,
+    490.0
+  ],
+  "n_slots": 34,
+  "slots": [
+    {
+      "slot": 0,
+      "centre_t": 0.0054,
+      "lo": 0.0,
+      "hi": 0.0347
+    },
+    {
+      "slot": 1,
+      "centre_t": 0.064,
+      "lo": 0.0347,
+      "hi": 0.0906
+    },
+    {
+      "slot": 2,
+      "centre_t": 0.1172,
+      "lo": 0.0906,
+      "hi": 0.1465
+    },
+    {
+      "slot": 3,
+      "centre_t": 0.1758,
+      "lo": 0.1465,
+      "hi": 0.1928
+    },
+    {
+      "slot": 4,
+      "centre_t": 0.2098,
+      "lo": 0.1928,
+      "hi": 0.2352
+    },
+    {
+      "slot": 5,
+      "centre_t": 0.2607,
+      "lo": 0.2352,
+      "hi": 0.4506
+    },
+    {
+      "slot": 6,
+      "centre_t": 0.6405,
+      "lo": 0.4506,
+      "hi": 0.6615
+    },
+    {
+      "slot": 7,
+      "centre_t": 0.6824,
+      "lo": 0.6615,
+      "hi": 0.6956
+    },
+    {
+      "slot": 8,
+      "centre_t": 0.7087,
+      "lo": 0.6956,
+      "hi": 0.7214
+    },
+    {
+      "slot": 9,
+      "centre_t": 0.734,
+      "lo": 0.7214,
+      "hi": 0.749
+    },
+    {
+      "slot": 10,
+      "centre_t": 0.7641,
+      "lo": 0.749,
+      "hi": 0.7642
+    },
+    {
+      "slot": 11,
+      "centre_t": 0.7644,
+      "lo": 0.7642,
+      "hi": 0.7733
+    },
+    {
+      "slot": 12,
+      "centre_t": 0.7823,
+      "lo": 0.7733,
+      "hi": 0.7829
+    },
+    {
+      "slot": 13,
+      "centre_t": 0.7835,
+      "lo": 0.7829,
+      "hi": 0.7925
+    },
+    {
+      "slot": 14,
+      "centre_t": 0.8015,
+      "lo": 0.7925,
+      "hi": 0.8016
+    },
+    {
+      "slot": 15,
+      "centre_t": 0.8016,
+      "lo": 0.8016,
+      "hi": 0.8108
+    },
+    {
+      "slot": 16,
+      "centre_t": 0.8201,
+      "lo": 0.8108,
+      "hi": 0.8223
+    },
+    {
+      "slot": 17,
+      "centre_t": 0.8246,
+      "lo": 0.8223,
+      "hi": 0.8307
+    },
+    {
+      "slot": 18,
+      "centre_t": 0.8368,
+      "lo": 0.8307,
+      "hi": 0.8404
+    },
+    {
+      "slot": 19,
+      "centre_t": 0.8439,
+      "lo": 0.8404,
+      "hi": 0.8503
+    },
+    {
+      "slot": 20,
+      "centre_t": 0.8568,
+      "lo": 0.8503,
+      "hi": 0.8595
+    },
+    {
+      "slot": 21,
+      "centre_t": 0.8622,
+      "lo": 0.8595,
+      "hi": 0.8676
+    },
+    {
+      "slot": 22,
+      "centre_t": 0.873,
+      "lo": 0.8676,
+      "hi": 0.8737
+    },
+    {
+      "slot": 23,
+      "centre_t": 0.8743,
+      "lo": 0.8737,
+      "hi": 0.8761
+    },
+    {
+      "slot": 24,
+      "centre_t": 0.8779,
+      "lo": 0.8761,
+      "hi": 0.8832
+    },
+    {
+      "slot": 25,
+      "centre_t": 0.8884,
+      "lo": 0.8832,
+      "hi": 0.8898
+    },
+    {
+      "slot": 26,
+      "centre_t": 0.8912,
+      "lo": 0.8898,
+      "hi": 0.8995
+    },
+    {
+      "slot": 27,
+      "centre_t": 0.9077,
+      "lo": 0.8995,
+      "hi": 0.9165
+    },
+    {
+      "slot": 28,
+      "centre_t": 0.9252,
+      "lo": 0.9165,
+      "hi": 0.9301
+    },
+    {
+      "slot": 29,
+      "centre_t": 0.935,
+      "lo": 0.9301,
+      "hi": 0.9429
+    },
+    {
+      "slot": 30,
+      "centre_t": 0.9507,
+      "lo": 0.9429,
+      "hi": 0.9609
+    },
+    {
+      "slot": 31,
+      "centre_t": 0.9711,
+      "lo": 0.9609,
+      "hi": 0.9764
+    },
+    {
+      "slot": 32,
+      "centre_t": 0.9817,
+      "lo": 0.9764,
+      "hi": 0.9873
+    },
+    {
+      "slot": 33,
+      "centre_t": 0.993,
+      "lo": 0.9873,
+      "hi": 1.0
+    }
+  ],
+  "note": "Recalibrated on the native 2560x1440 mkv (t=60s, full rack). NOT the test.webm slots: that file is 1680x1050 screen-recording coords and the mkv resolves the rack two rows as 34 centres vs 32 in test.webm. Slot widths in the far group are narrow (two-row pairs); validate stability before a full run."
+}

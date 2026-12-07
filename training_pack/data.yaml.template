@@ -1,0 +1,10 @@
+# Template data.yaml for a hand-built ALL Rack dataset.
+# (merge_datasets.py writes its own data.yaml automatically — use this only
+#  if you assemble the dataset manually.)
+
+path: /absolute/path/to/dataset   # dataset root
+train: images/train                # relative to path
+val: images/val                    # relative to path
+
+nc: 3
+names: ["person", "dumbbell", "weight_plate"]

@@ -1,0 +1,44 @@
+loading person tracker (yolov8n + BoT-SORT/ReID)...
+loading cam04cctv-v1 (rack) + dumbbell-v3 (carrying)...
+clip: 20b_CAM 04(192.168.2.247)_20261103_194259_210323.mkv fps=28.58 frames=137973 duration=80.5 min
+segment: 0.0–17.0 min (process_every=12, ~2.38 fps, hold=10.0s = 24 samples, rack_full=32, grace=120.0s, carry_hold=3.0s = 7 samples)
+Loading yolo26n-reid.onnx for ONNX Runtime inference...
+Using ONNX Runtime 1.32.0 with CPUExecutionProvider
+Loading /home/hatch/workspace/all-rack/weights/cam04cctv-v1.onnx for ONNX Runtime inference...
+Using ONNX Runtime 1.32.0 with CPUExecutionProvider
+Loading /home/hatch/workspace/all-rack/weights/dumbbell-v3.onnx for ONNX Runtime inference...
+Using ONNX Runtime 1.32.0 with CPUExecutionProvider
+  ... 50 sampled frames, t=0.3 min, rack=32
+  ... 100 sampled frames, t=0.7 min, rack=32
+  ... 150 sampled frames, t=1.0 min, rack=32
+  ... 200 sampled frames, t=1.4 min, rack=31
+  ... 250 sampled frames, t=1.7 min, rack=32
+  ... 300 sampled frames, t=2.1 min, rack=31
+  ... 350 sampled frames, t=2.4 min, rack=32
+  ... 400 sampled frames, t=2.8 min, rack=32
+  ... 450 sampled frames, t=3.1 min, rack=32
+  ... 500 sampled frames, t=3.5 min, rack=32
+  ... 550 sampled frames, t=3.8 min, rack=31
+  ... 600 sampled frames, t=4.2 min, rack=32
+  ... 650 sampled frames, t=4.5 min, rack=32
+  ... 700 sampled frames, t=4.9 min, rack=32
+  ... 750 sampled frames, t=5.2 min, rack=31
+  ... 800 sampled frames, t=5.6 min, rack=32
+  ... 850 sampled frames, t=5.9 min, rack=32
+  ... 900 sampled frames, t=6.3 min, rack=31
+  ... 950 sampled frames, t=6.6 min, rack=32
+  ... 1000 sampled frames, t=7.0 min, rack=31
+  ... 1050 sampled frames, t=7.3 min, rack=31
+  ... 1100 sampled frames, t=7.7 min, rack=30
+  ... 1150 sampled frames, t=8.0 min, rack=32
+  ... 1200 sampled frames, t=8.4 min, rack=32
+  ... 1250 sampled frames, t=8.7 min, rack=31
+  ... 1300 sampled frames, t=9.1 min, rack=32
+  ... 1350 sampled frames, t=9.4 min, rack=31
+  ... 1400 sampled frames, t=9.8 min, rack=31
+  ... 1450 sampled frames, t=10.1 min, rack=31
+  ... 1500 sampled frames, t=10.5 min, rack=31
+  ... 1550 sampled frames, t=10.8 min, rack=31
+  ... 1600 sampled frames, t=11.2 min, rack=31
+  ... 1650 sampled frames, t=11.5 min, rack=31
+  ... 1700 sampled frames, t=11.9 min, rack=32
