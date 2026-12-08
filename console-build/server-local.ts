@@ -2,7 +2,7 @@
 // Run from console-build:  bun server-local.ts
 // UI: ../console-export/dist   DB: DATABASE_URL (Postgres operator_console schema)
 
-import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, unlinkSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, renameSync, unlinkSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import { openConsoleDatabase } from "./server/src/postgres";
 import { eq } from "drizzle-orm";
@@ -12,6 +12,7 @@ import { clipsDir } from "./server/src/dbMaintenance";
 import { isOperator, operatorSession } from "./server/src/operatorSession";
 import { localMedia, MAX_SOURCE_BYTES } from "./server/src/localMedia";
 import { portraitDimensions } from "./server/src/memberPhotoValidation";
+import { findMemberPortrait, memberPortraitUpdates, portraitColumn } from "./server/src/memberPortraits";
 import { localApi } from "../console-export/local-api.js";
 
 const PORT = Number(process.env.CONSOLE_PORT ?? 8130);
@@ -101,34 +102,26 @@ function clipEventId(pathname: string, suffix: string): string | null {
   return m?.[1] ?? null;
 }
 
-const PORTRAIT_FILE = /^(front|right|left)-[a-f0-9-]{36}\.jpg$/;
-
-function latestPortraitOnDisk(memberId: number, pose: "front" | "right" | "left") {
-  const directory = resolve(MEMBER_PHOTOS_DIR, String(memberId));
-  if (!existsSync(directory)) return null;
-  const matches = readdirSync(directory).filter((name) => name.startsWith(`${pose}-`) && name.endsWith(".jpg"));
-  matches.sort();
-  const latest = matches.at(-1);
-  return latest && PORTRAIT_FILE.test(latest) ? latest : null;
+async function resolvePortraitFilename(member: typeof schema.members.$inferSelect, pose: "front" | "right" | "left") {
+  const filename = findMemberPortrait(MEMBER_PHOTOS_DIR, member, pose);
+  if (filename && (member[portraitColumn(pose)] !== filename || !member.faceEnrolled)) {
+    await db.update(schema.members).set({
+      [portraitColumn(pose)]: filename, faceEnrolled: true,
+    }).where(eq(schema.members.id, member.id));
+  }
+  return filename;
 }
 
-async function resolvePortraitFilename(member: typeof schema.members.$inferSelect, pose: "front" | "right" | "left") {
-  const stored = pose === "front" ? member.photoFront : pose === "right" ? member.photoRight : member.photoLeft;
-  if (PORTRAIT_FILE.test(stored)) return stored;
-  const discovered = latestPortraitOnDisk(member.id, pose);
-  if (!discovered) return null;
-  const patch = pose === "front"
-    ? { photoFront: discovered }
-    : pose === "right"
-      ? { photoRight: discovered }
-      : { photoLeft: discovered };
-  await db.update(schema.members).set({ ...patch, faceEnrolled: true }).where(eq(schema.members.id, member.id));
-  return discovered;
+async function syncMemberPortraits(member: typeof schema.members.$inferSelect) {
+  const updates = memberPortraitUpdates(MEMBER_PHOTOS_DIR, member);
+  if (Object.keys(updates).length) {
+    await db.update(schema.members).set(updates).where(eq(schema.members.id, member.id));
+  }
 }
 
 async function syncAllMemberPortraitsFromDisk() {
   for (const member of await db.select().from(schema.members)) {
-    for (const pose of ["front", "right", "left"] as const) await resolvePortraitFilename(member, pose);
+    await syncMemberPortraits(member);
   }
 }
 

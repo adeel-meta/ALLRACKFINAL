@@ -76,22 +76,24 @@ export function memberHasPortraits(
   member: Pick<Member, "faceEnrolled" | "photoFront" | "photoRight" | "photoLeft"> | null | undefined,
 ) {
   if (!member) return false;
-  return Boolean(member.faceEnrolled || member.photoFront || member.photoRight || member.photoLeft);
+  return Boolean(member.photoFront || member.photoRight || member.photoLeft);
 }
 
 export function memberPhotoUrl(
   member: Pick<Member, "id" | "faceEnrolled" | "photoFront" | "photoRight" | "photoLeft"> | null | undefined,
-  pose: PortraitPose = "front",
+  pose?: PortraitPose,
 ) {
   if (!member || !memberHasPortraits(member)) return undefined;
-  const stored = pose === "front" ? member.photoFront : pose === "right" ? member.photoRight : member.photoLeft;
-  const version = stored ? encodeURIComponent(stored) : pose;
-  return `/member-photos/${member.id}/${pose}?v=${version}`;
+  // Avatars use any available pose; explicit profile poses stay empty if absent.
+  const selected = pose ?? (member.photoFront ? "front" : member.photoRight ? "right" : "left");
+  const stored = selected === "front" ? member.photoFront : selected === "right" ? member.photoRight : member.photoLeft;
+  if (!stored) return undefined;
+  return `/member-photos/${member.id}/${selected}?v=${encodeURIComponent(stored)}`;
 }
 
 export function Avatar({ name, color, size = 34, src }: { name: string; color: string; size?: number; src?: string }) {
-  const [failed, setFailed] = useState(false);
-  const showPhoto = Boolean(src) && !failed;
+  const [failedSrc, setFailedSrc] = useState<string | undefined>();
+  const showPhoto = Boolean(src) && src !== failedSrc;
   return (
     <span
       className="avatar"
@@ -99,8 +101,8 @@ export function Avatar({ name, color, size = 34, src }: { name: string; color: s
       aria-hidden="true"
     >
       {!showPhoto && initials(name)}
-      {src && !failed && (
-        <img src={src} alt="" onError={() => setFailed(true)}
+      {showPhoto && (
+        <img src={src} alt="" onError={() => setFailedSrc(src)}
           style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover", borderRadius: "inherit" }} />
       )}
     </span>
