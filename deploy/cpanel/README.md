@@ -35,12 +35,12 @@ SSH into the server as your cPanel user.
 ```bash
 git clone https://github.com/adeel-meta/ALLRACKFINAL.git ~/all-rack
 cd ~/all-rack
-bash deploy/cpanel/bootstrap-server.sh all admin@yourdomain.com
+bash deploy/cpanel/bootstrap-server.sh all admin@yourdomain.com 'YOUR_OPERATOR_PASSWORD'
 ```
 
-That creates `.env` with random passwords, starts Postgres, runs `stage` if
-`console-export/data/console.db` exists, then builds and starts the stack.
-Save the printed operator password.
+That creates `.env` with the operator password you supplied and a random
+Postgres password, runs the optional migration, then starts the stack.
+Later deployments keep the existing `.env` and operator password.
 
 Manual `.env` instead:
 
@@ -102,7 +102,7 @@ Reset operator login after deploy (cPanel **Terminal** on the server):
 
 ```bash
 cd ~/all-rack
-bash deploy/cpanel/bootstrap-server.sh set-operator adeel@allrack.io 'AllRack2025!'
+bash deploy/cpanel/bootstrap-server.sh set-operator YOUR_EMAIL 'YOUR_OPERATOR_PASSWORD'
 ```
 
 (`set-operator.sh` is the same command as a shortcut.) Then sign in at your console URL with that email and password.
@@ -146,7 +146,7 @@ docker compose --profile postgres up -d --build
 
 | Symptom | Check |
 |---------|--------|
-| **Operator credentials did not match** | Server password is whatever is in **server** `.env`, not your laptop. Run `bash deploy/cpanel/set-operator.sh YOUR_EMAIL 'YOUR_PASSWORD'` on the server, then sign in with that exact pair. `init` / `all` generate a **random** password — save the printed value or reset with `set-operator`. |
+| **Operator credentials did not match** | Server password is whatever is in **server** `.env`, not your laptop. Run `bash deploy/cpanel/set-operator.sh YOUR_EMAIL 'YOUR_PASSWORD'` on the server, then sign in with that exact pair. `init` / `all` require your chosen operator password on first setup; later deployments preserve it. |
 | Console won’t start | `docker compose logs frontend` — almost always `DATABASE_URL` or Postgres down |
 | 502 from subdomain | Apache proxy target must be `127.0.0.1:18082`; `docker compose ps` |
 | Video analysis fails | `docker compose logs backend`; need RAM; first run downloads Torch CPU wheels inside image |

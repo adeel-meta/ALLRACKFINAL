@@ -7,14 +7,14 @@ cd "$ROOT"
 
 usage() {
   echo "Usage: bash deploy/cpanel/bootstrap-server.sh [command] [options]" >&2
-  echo "  init EMAIL          Create .env with random passwords (skip if .env exists)" >&2
-  echo "  set-operator [EMAIL] [PASSWORD]" >&2
-  echo "                      Update operator login in .env and restart frontend (random password if omitted)" >&2
+  echo "  init EMAIL PASSWORD Create .env with the chosen operator password" >&2
+  echo "  set-operator EMAIL PASSWORD" >&2
+  echo "                      Update operator login in .env, restart frontend, and verify sign-in" >&2
   echo "  migrate             Run SQLite → Postgres stage (needs console-export/data/console.db)" >&2
   echo "  up                  docker compose --profile postgres up -d --build" >&2
-  echo "  all EMAIL           init + postgres + optional migrate + up" >&2
-  echo "Example: bash deploy/cpanel/bootstrap-server.sh all adeel@allrack.io" >&2
-  echo "Example: bash deploy/cpanel/bootstrap-server.sh set-operator adeel@allrack.io 'AllRack2025!'" >&2
+  echo "  all EMAIL PASSWORD  First deploy; later runs preserve the existing .env" >&2
+  echo "Example: bash deploy/cpanel/bootstrap-server.sh all admin@yourdomain.com YOUR_PASSWORD" >&2
+  echo "Example: bash deploy/cpanel/bootstrap-server.sh set-operator admin@yourdomain.com YOUR_PASSWORD" >&2
 }
 
 need_docker() {
@@ -22,48 +22,61 @@ need_docker() {
 }
 
 write_env() {
-  local email="$1"
+  local email="$1" ops_pass="$2"
   if [[ -f .env ]]; then
-    echo ".env already exists — edit it manually or remove it before init." >&2
-    exit 1
+    echo ".env already exists — operator credentials are preserved." >&2
+    return 1
+  fi
+  if [[ -z "$email" || -z "$ops_pass" ]]; then
+    echo "Operator email and password are required; no random operator password will be generated." >&2
+    return 2
   fi
   if ! command -v openssl >/dev/null; then
-    echo "openssl is required to generate passwords." >&2
-    exit 1
+    echo "openssl is required to generate the database password." >&2
+    return 1
   fi
-  local pg_pass ops_pass
+  local pg_pass
   pg_pass="$(openssl rand -hex 16)"
-  ops_pass="$(openssl rand -hex 12)"
   umask 077
-  cat > .env <<EOF
-POSTGRES_DB=allrack
-POSTGRES_USER=allrack
-POSTGRES_PASSWORD=${pg_pass}
-DATABASE_URL=postgresql://allrack:${pg_pass}@postgres:5432/allrack
-ALLRACK_OPERATOR_EMAIL=${email}
-ALLRACK_OPERATOR_PASSWORD="${ops_pass}"
-EOF
+  POSTGRES_PASS="$pg_pass" OPERATOR_EMAIL="$email" OPERATOR_PASS="$ops_pass" python3 - <<'PYENV'
+import os
+from pathlib import Path
+
+
+def quote_env(value: str) -> str:
+    if "\n" in value or "\r" in value:
+        raise ValueError("Operator credentials must be a single line.")
+    return "'" + value.replace("'", "\\'") + "'"
+
+
+pg_pass = os.environ["POSTGRES_PASS"]
+email = os.environ["OPERATOR_EMAIL"]
+password = os.environ["OPERATOR_PASS"]
+Path(".env").write_text(
+    "POSTGRES_DB=allrack\n"
+    "POSTGRES_USER=allrack\n"
+    f"POSTGRES_PASSWORD={pg_pass}\n"
+    f"DATABASE_URL=postgresql://allrack:{pg_pass}@postgres:5432/allrack\n"
+    f"ALLRACK_OPERATOR_EMAIL={quote_env(email)}\n"
+    f"ALLRACK_OPERATOR_PASSWORD={quote_env(password)}\n"
+)
+PYENV
   chmod 600 .env
   echo "Created .env (chmod 600)."
-  echo "Operator sign-in:"
-  echo "  email:    ${email}"
-  echo "  password: ${ops_pass}"
+  echo "Operator sign-in email: $email"
+  echo "Operator password: the value you supplied"
 }
 
 set_operator() {
-  local email="${1:-adeel@allrack.io}"
-  local pass="${2:-}" generated_password=false
-  if [[ ! -f .env ]]; then
-    echo "Missing .env — run: bash deploy/cpanel/bootstrap-server.sh init YOUR_EMAIL" >&2
-    exit 1
+  local email="${1:-}"
+  local pass="${2:-}"
+  if [[ -z "$email" || -z "$pass" ]]; then
+    echo "Operator email and password are required; no random password will be generated." >&2
+    return 2
   fi
-  if [[ -z "$pass" ]]; then
-    if ! command -v openssl >/dev/null; then
-      echo "openssl is required to generate a password, or pass PASSWORD as the second argument." >&2
-      exit 1
-    fi
-    pass="$(openssl rand -hex 12)"
-    generated_password=true
+  if [[ ! -f .env ]]; then
+    echo "Missing .env — run: bash deploy/cpanel/bootstrap-server.sh init YOUR_EMAIL YOUR_PASSWORD" >&2
+    exit 1
   fi
   OPERATOR_EMAIL="$email" OPERATOR_PASS="$pass" python3 - <<'PY'
 import os
@@ -129,16 +142,12 @@ PY
   fi
   echo "Operator sign-in:"
   echo "  email:    $email"
-  if [[ "$generated_password" == true ]]; then
-    echo "  generated password: $pass"
-  else
-    echo "  password: the value you supplied"
-  fi
+  echo "  password: the value you supplied"
 }
 
 load_env() {
   if [[ ! -f .env ]]; then
-    echo "Missing .env — run: bash deploy/cpanel/bootstrap-server.sh init YOUR_EMAIL" >&2
+    echo "Missing .env — run: bash deploy/cpanel/bootstrap-server.sh init YOUR_EMAIL YOUR_PASSWORD" >&2
     exit 1
   fi
   local histexpand_was_on=false
@@ -227,8 +236,8 @@ shift || true
 case "$CMD" in
   init)
     EMAIL="${1:-}"
-    [[ -n "$EMAIL" ]] || { usage; exit 2; }
-    write_env "$EMAIL"
+    [[ -n "$EMAIL" && -n "${2:-}" ]] || { usage; exit 2; }
+    write_env "$EMAIL" "$2"
     ;;
   set-operator)
     set_operator "${1:-}" "${2:-}"
@@ -243,7 +252,12 @@ case "$CMD" in
   all)
     EMAIL="${1:-}"
     [[ -n "$EMAIL" ]] || { usage; exit 2; }
-    write_env "$EMAIL" 2>/dev/null || true
+    if [[ -f .env ]]; then
+      echo "Existing .env preserved; operator credentials unchanged."
+    else
+      [[ -n "${2:-}" ]] || { usage; exit 2; }
+      write_env "$EMAIL" "$2"
+    fi
     start_postgres
     if [[ -f console-export/data/console.db ]]; then
       run_migrate || true
