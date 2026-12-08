@@ -102,6 +102,15 @@ curl -sS -o /dev/null -w "%{http_code}\n" http://127.0.0.1:18082/
 
 Sign in at `https://your-subdomain` with `ALLRACK_OPERATOR_EMAIL` / `ALLRACK_OPERATOR_PASSWORD`.
 
+Reset operator login after deploy (cPanel **Terminal** on the server):
+
+```bash
+cd ~/all-rack
+bash deploy/cpanel/bootstrap-server.sh set-operator adeel@allrack.io 'AllRack2025!'
+```
+
+(`set-operator.sh` is the same command as a shortcut.) Then sign in at your console URL with that email and password.
+
 Persisted data:
 
 - Postgres volume `postgres_data` (compose)

@@ -8,10 +8,13 @@ cd "$ROOT"
 usage() {
   echo "Usage: bash deploy/cpanel/bootstrap-server.sh [command] [options]" >&2
   echo "  init EMAIL          Create .env with random passwords (skip if .env exists)" >&2
+  echo "  set-operator [EMAIL] [PASSWORD]" >&2
+  echo "                      Update operator login in .env and restart frontend (random password if omitted)" >&2
   echo "  migrate             Run SQLite → Postgres stage (needs console-export/data/console.db)" >&2
   echo "  up                  docker compose --profile postgres up -d --build" >&2
   echo "  all EMAIL           init + postgres + optional migrate + up" >&2
-  echo "Example: bash deploy/cpanel/bootstrap-server.sh all admin@yourdomain.com" >&2
+  echo "Example: bash deploy/cpanel/bootstrap-server.sh all adeel@allrack.io" >&2
+  echo "Example: bash deploy/cpanel/bootstrap-server.sh set-operator adeel@allrack.io 'AllRack2025!'" >&2
 }
 
 need_docker() {
@@ -45,6 +48,64 @@ EOF
   echo "Operator sign-in:"
   echo "  email:    ${email}"
   echo "  password: ${ops_pass}"
+}
+
+set_operator() {
+  local email="${1:-adeel@allrack.io}"
+  local pass="${2:-}"
+  if [[ ! -f .env ]]; then
+    echo "Missing .env — run: bash deploy/cpanel/bootstrap-server.sh init YOUR_EMAIL" >&2
+    exit 1
+  fi
+  if [[ -z "$pass" ]]; then
+    if ! command -v openssl >/dev/null; then
+      echo "openssl is required to generate a password, or pass PASSWORD as the second argument." >&2
+      exit 1
+    fi
+    pass="$(openssl rand -hex 12)"
+  fi
+  OPERATOR_EMAIL="$email" OPERATOR_PASS="$pass" python3 - <<'PY'
+import os
+from pathlib import Path
+
+email = os.environ["OPERATOR_EMAIL"]
+password = os.environ["OPERATOR_PASS"]
+path = Path(".env")
+lines = path.read_text().splitlines()
+keys = {
+    "ALLRACK_OPERATOR_EMAIL": email,
+    "ALLRACK_OPERATOR_PASSWORD": password,
+}
+seen = set()
+out = []
+for line in lines:
+    matched = False
+    for key, value in keys.items():
+        if line.startswith(f"{key}="):
+            out.append(f"{key}={value}")
+            seen.add(key)
+            matched = True
+            break
+    if not matched:
+        out.append(line)
+for key, value in keys.items():
+    if key not in seen:
+        out.append(f"{key}={value}")
+path.write_text("\n".join(out) + "\n")
+PY
+  chmod 600 .env
+  if docker compose version >/dev/null 2>&1; then
+    set -a
+    # shellcheck disable=SC1091
+    source .env
+    set +a
+    docker compose up -d --no-deps frontend 2>/dev/null || docker compose up -d frontend
+  else
+    echo "Updated .env (Docker not available — restart frontend manually)." >&2
+  fi
+  echo "Operator sign-in:"
+  echo "  email:    $email"
+  echo "  password: $pass"
 }
 
 load_env() {
@@ -130,6 +191,9 @@ case "$CMD" in
     EMAIL="${1:-}"
     [[ -n "$EMAIL" ]] || { usage; exit 2; }
     write_env "$EMAIL"
+    ;;
+  set-operator)
+    set_operator "${1:-}" "${2:-}"
     ;;
   migrate)
     start_postgres
