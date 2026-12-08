@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+# First-time or re-deploy on a VPS after: git clone .../ALLRACKFINAL.git ~/all-rack
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd -P)"
+cd "$ROOT"
+
+usage() {
+  echo "Usage: bash deploy/cpanel/bootstrap-server.sh [command] [options]" >&2
+  echo "  init EMAIL          Create .env with random passwords (skip if .env exists)" >&2
+  echo "  migrate             Run SQLite → Postgres stage (needs console-export/data/console.db)" >&2
+  echo "  up                  docker compose --profile postgres up -d --build" >&2
+  echo "  all EMAIL           init + postgres + optional migrate + up" >&2
+  echo "Example: bash deploy/cpanel/bootstrap-server.sh all admin@yourdomain.com" >&2
+}
+
+need_docker() {
+  docker compose version >/dev/null
+}
+
+write_env() {
+  local email="$1"
+  if [[ -f .env ]]; then
+    echo ".env already exists — edit it manually or remove it before init." >&2
+    exit 1
+  fi
+  if ! command -v openssl >/dev/null; then
+    echo "openssl is required to generate passwords." >&2
+    exit 1
+  fi
+  local pg_pass ops_pass
+  pg_pass="$(openssl rand -hex 16)"
+  ops_pass="$(openssl rand -hex 12)"
+  umask 077
+  cat > .env <<EOF
+POSTGRES_DB=allrack
+POSTGRES_USER=allrack
+POSTGRES_PASSWORD=${pg_pass}
+DATABASE_URL=postgresql://allrack:${pg_pass}@postgres:5432/allrack
+ALLRACK_OPERATOR_EMAIL=${email}
+ALLRACK_OPERATOR_PASSWORD=${ops_pass}
+EOF
+  chmod 600 .env
+  echo "Created .env (chmod 600)."
+  echo "Operator sign-in:"
+  echo "  email:    ${email}"
+  echo "  password: ${ops_pass}"
+}
+
+load_env() {
+  if [[ ! -f .env ]]; then
+    echo "Missing .env — run: bash deploy/cpanel/bootstrap-server.sh init YOUR_EMAIL" >&2
+    exit 1
+  fi
+  set -a
+  # shellcheck disable=SC1091
+  source .env
+  set +a
+  if [[ -z "${POSTGRES_PASSWORD:-}" || "${POSTGRES_PASSWORD}" == change-me* ]]; then
+    echo "Set POSTGRES_PASSWORD in .env (or run init)." >&2
+    exit 1
+  fi
+  if [[ -z "${DATABASE_URL:-}" ]]; then
+    echo "Set DATABASE_URL in .env" >&2
+    exit 1
+  fi
+}
+
+start_postgres() {
+  need_docker
+  docker compose --profile postgres up -d postgres
+  echo "Waiting for Postgres…"
+  for _ in $(seq 1 60); do
+    if docker compose ps postgres 2>/dev/null | grep -q healthy; then
+      echo "Postgres is healthy."
+      return 0
+    fi
+    sleep 2
+  done
+  echo "Postgres did not become healthy — check: docker compose logs postgres" >&2
+  exit 1
+}
+
+run_migrate() {
+  local seed="$ROOT/console-export/data/console.db"
+  if [[ ! -f "$seed" ]]; then
+    echo "No $seed — skip migrate or copy console.db from your PC, then re-run migrate." >&2
+    return 1
+  fi
+  load_env
+  local host_url="postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@127.0.0.1:5433/${POSTGRES_DB}"
+  if [[ ! -d .venv-migrate ]]; then
+    python3 -m venv .venv-migrate
+    .venv-migrate/bin/pip install -q psycopg2-binary
+  fi
+  DATABASE_URL="$host_url" .venv-migrate/bin/python scripts/allrack-postgres.py stage
+}
+
+stack_up() {
+  load_env
+  need_docker
+  docker compose --profile postgres up -d --build
+  if command -v curl >/dev/null; then
+  sleep 3
+    curl -sS -o /dev/null -w "Caddy entrypoint HTTP %{http_code}\n" http://127.0.0.1:18082/ || true
+  fi
+  docker compose ps
+}
+
+CMD="${1:-}"
+shift || true
+
+case "$CMD" in
+  init)
+    EMAIL="${1:-}"
+    [[ -n "$EMAIL" ]] || { usage; exit 2; }
+    write_env "$EMAIL"
+    ;;
+  migrate)
+    start_postgres
+    run_migrate
+    ;;
+  up)
+    stack_up
+    ;;
+  all)
+    EMAIL="${1:-}"
+    [[ -n "$EMAIL" ]] || { usage; exit 2; }
+    write_env "$EMAIL" 2>/dev/null || true
+    start_postgres
+    if [[ -f console-export/data/console.db ]]; then
+      run_migrate || true
+    else
+      echo "Note: no console-export/data/console.db — empty Postgres until you migrate."
+    fi
+    stack_up
+    ;;
+  -h|--help|help|"")
+    usage
+    exit 0
+    ;;
+  *)
+    echo "Unknown command: $CMD" >&2
+    usage
+    exit 2
+    ;;
+esac

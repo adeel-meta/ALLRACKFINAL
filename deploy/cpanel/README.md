@@ -30,7 +30,19 @@ SSH into the server as your cPanel user.
 - **Docker** and **Docker Compose** v2 (`docker compose version`). Many cPanel VPS images include Docker; if not, ask the host or install via their docs.
 - **FFmpeg** is inside the backend image; no separate cPanel install required for Docker deploy.
 
-## 3. Extract and configure
+## 3. Git clone on the server (first time)
+
+```bash
+git clone https://github.com/adeel-meta/ALLRACKFINAL.git ~/all-rack
+cd ~/all-rack
+bash deploy/cpanel/bootstrap-server.sh all admin@yourdomain.com
+```
+
+That creates `.env` with random passwords, starts Postgres, runs `stage` if
+`console-export/data/console.db` exists, then builds and starts the stack.
+Save the printed operator password.
+
+Manual `.env` instead:
 
 ```bash
 mkdir -p ~/all-rack && cd ~/all-rack
