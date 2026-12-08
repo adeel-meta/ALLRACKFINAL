@@ -1,0 +1,138 @@
+# Deploy ALL Rack on cPanel
+
+This stack is **not suitable for typical shared cPanel** (no SSH, no Docker, MySQL-only, no long-running Bun/Python). Use a **VPS or dedicated server with cPanel + SSH**, at least **4 GB RAM** and **20 GB disk** for models and job output.
+
+Recommended path: **Docker Compose on the server**, then put **Apache/nginx** (cPanel) in front on `127.0.0.1:18082`.
+
+## What you are deploying
+
+| Piece | Role |
+|-------|------|
+| `frontend` (Bun) | Operator console UI + PostgreSQL-backed API |
+| `backend` (Python/FastAPI) | Video inference (FFmpeg, ONNX, Ultralytics) |
+| `postgres` | `allrack` database, schema `operator_console` |
+| `caddy` | Single local entrypoint on port **18082** (`/api/*` → backend, else → frontend) |
+
+## 1. Build the upload package (on your PC)
+
+```bash
+cd /path/to/all-rack
+bash console-build/deploy-client.sh
+bash deploy/cpanel/package-for-upload.sh
+```
+
+Upload the generated `all-rack-cpanel-*.tar.gz` via **cPanel → File Manager** or `scp`.
+
+## 2. Server prerequisites
+
+SSH into the server as your cPanel user.
+
+- **Docker** and **Docker Compose** v2 (`docker compose version`). Many cPanel VPS images include Docker; if not, ask the host or install via their docs.
+- **FFmpeg** is inside the backend image; no separate cPanel install required for Docker deploy.
+
+## 3. Extract and configure
+
+```bash
+mkdir -p ~/all-rack && cd ~/all-rack
+tar -xzf ~/all-rack-cpanel-*.tar.gz --strip-components=0
+cp deploy/cpanel/env.production.example .env
+chmod 600 .env
+nano .env   # set POSTGRES_PASSWORD, DATABASE_URL, operator email/password
+```
+
+For Docker, set:
+
+```dotenv
+DATABASE_URL=postgresql://allrack:YOUR_POSTGRES_PASSWORD@postgres:5432/allrack
+```
+
+Load env for compose:
+
+```bash
+set -a && source .env && set +a
+```
+
+## 4. PostgreSQL data
+
+**Option A — Compose Postgres (simplest on VPS)**
+
+```bash
+docker compose --profile postgres up -d postgres
+# wait until: docker compose ps shows postgres healthy
+
+# One-time schema + data (needs console-export/data/console.db on the server,
+# or copy console.db from your PC before packaging):
+python3 -m venv .venv-migrate
+.venv-migrate/bin/pip install -q psycopg2-binary
+export DATABASE_URL=postgresql://allrack:YOUR_POSTGRES_PASSWORD@127.0.0.1:5433/allrack
+.venv-migrate/bin/python scripts/allrack-postgres.py stage
+```
+
+Compose maps Postgres to **127.0.0.1:5433** on the host (`docker-compose.yml`). Use that port in `DATABASE_URL` for `stage` on the host; use `postgres:5432` inside containers.
+
+If you have no SQLite seed, copy `console-export/data/console.db` from your dev machine (or restore `allrack-console.dump` created locally with `python3 scripts/allrack-postgres.py dump`) before `stage`.
+
+**Option B — cPanel PostgreSQL**
+
+1. cPanel → **PostgreSQL Databases** → create DB + user, grant all privileges.
+2. Set `DATABASE_URL` to the host/port/username cPanel shows (often `127.0.0.1`).
+3. Run migration from a machine that can reach the DB, or SSH with Python 3 + `psycopg2-binary` and run `python3 scripts/allrack-postgres.py stage` with `DATABASE_URL` exported.
+
+## 5. Start the application
+
+```bash
+cd ~/all-rack
+set -a && source .env && set +a
+docker compose --profile postgres up -d --build
+docker compose ps
+curl -sS -o /dev/null -w "%{http_code}\n" http://127.0.0.1:18082/
+```
+
+Sign in at `https://your-subdomain` with `ALLRACK_OPERATOR_EMAIL` / `ALLRACK_OPERATOR_PASSWORD`.
+
+Persisted data:
+
+- Postgres volume `postgres_data` (compose)
+- `console-export/data/` (clips, member photos) — back up with the DB
+
+## 6. Public URL (cPanel)
+
+Do **not** bind the app to `0.0.0.0` on public ports unless you intend to expose it directly. Default compose maps **127.0.0.1:18082** only.
+
+1. Create subdomain `console.yourdomain.com` in cPanel.
+2. Configure reverse proxy to `http://127.0.0.1:18082/` using your host’s **Application Manager** or WHM **Apache Include** — see `apache-reverse-proxy.conf.example`.
+3. Enable **AutoSSL** for HTTPS.
+
+Set in `.env` if cookie/proxy checks fail behind HTTPS:
+
+```dotenv
+CONSOLE_LOCAL_PROXY=1
+```
+
+Rebuild/restart frontend after changing env:
+
+```bash
+docker compose up -d --build frontend
+```
+
+## 7. Updates
+
+```bash
+cd ~/all-rack
+# upload new tarball, extract over tree (keep .env and console-export/data)
+set -a && source .env && set +a
+docker compose --profile postgres up -d --build
+```
+
+## Troubleshooting
+
+| Symptom | Check |
+|---------|--------|
+| Console won’t start | `docker compose logs frontend` — almost always `DATABASE_URL` or Postgres down |
+| 502 from subdomain | Apache proxy target must be `127.0.0.1:18082`; `docker compose ps` |
+| Video analysis fails | `docker compose logs backend`; need RAM; first run downloads Torch CPU wheels inside image |
+| Upload too large | Use `package-for-upload.sh`; upload via `scp`/SFTP instead of File Manager |
+
+## Non-Docker fallback (advanced)
+
+Requires manual install of **Bun**, **Python 3.12+** venv with `backend/requirements-native.txt`, **PostgreSQL**, and **FFmpeg** on the VPS. Run `bash start-console.sh` under a process supervisor (systemd, `screen`). This mirrors local dev; Docker is strongly preferred on cPanel.

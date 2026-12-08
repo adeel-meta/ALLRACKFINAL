@@ -4,9 +4,22 @@
 // Evaluation runs can push scored events into the shared events ledger, and
 // event/member changes show up on the Dashboard and LED leaderboard.
 
-import { integer, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { integer, doublePrecision as real, pgSchema, text, customType } from "drizzle-orm/pg-core";
 
-export const settings = sqliteTable("settings", {
+const consoleSchema = pgSchema("operator_console");
+// Keep the SQLite representation so existing snapshots migrate without rounding.
+const epochMillis = customType<{ data: Date; driverData: string }>({
+  dataType: () => "bigint",
+  toDriver: (value) => String(value.getTime()),
+  fromDriver: (value) => new Date(Number(value)),
+});
+const storedBoolean = customType<{ data: boolean; driverData: number }>({
+  dataType: () => "integer",
+  toDriver: (value) => value ? 1 : 0,
+  fromDriver: (value) => Number(value) === 1,
+});
+
+export const settings = consoleSchema.table("settings", {
   id: integer("id").primaryKey(),
   graceSeconds: integer("grace_seconds").notNull(),
   holdSeconds: integer("hold_seconds").notNull(),
@@ -17,14 +30,15 @@ export const settings = sqliteTable("settings", {
   borrowWindowSeconds: integer("borrow_window_seconds").notNull(),
   digestTime: text("digest_time").notNull(),
   digestEmail: text("digest_email").notNull(),
+  ledShowMisses: storedBoolean("led_show_misses").notNull().default(false),
   scoringMode: text("scoring_mode").notNull(),
-  updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+  updatedAt: epochMillis("updated_at")
     .notNull()
     .$defaultFn(() => new Date()),
 });
 
-export const members = sqliteTable("members", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
+export const members = consoleSchema.table("members", {
+  id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
   name: text("name").notNull(),
   tier: text("tier").notNull(),
   color: text("color").notNull(),
@@ -37,24 +51,27 @@ export const members = sqliteTable("members", {
   email: text("email").notNull().default(""),
   memberSince: text("member_since").notNull().default(""),
   zone: text("zone").notNull().default("Dumbbell Rack Area"),
-  faceEnrolled: integer("face_enrolled", { mode: "boolean" })
+  faceEnrolled: storedBoolean("face_enrolled")
     .notNull()
     .default(true),
-  trackAcross: integer("track_across", { mode: "boolean" })
+  photoFront: text("photo_front").notNull().default(""),
+  photoRight: text("photo_right").notNull().default(""),
+  photoLeft: text("photo_left").notNull().default(""),
+  trackAcross: storedBoolean("track_across")
     .notNull()
     .default(true),
-  scoringEnabled: integer("scoring_enabled", { mode: "boolean" })
+  scoringEnabled: storedBoolean("scoring_enabled")
     .notNull()
     .default(true),
-  showOnLed: integer("show_on_led", { mode: "boolean" })
+  showOnLed: storedBoolean("show_on_led")
     .notNull()
     .default(true),
-  createdAt: integer("created_at", { mode: "timestamp_ms" })
+  createdAt: epochMillis("created_at")
     .notNull()
     .$defaultFn(() => new Date()),
 });
 
-export const events = sqliteTable("events", {
+export const events = consoleSchema.table("events", {
   id: text("id").primaryKey(),
   timeLabel: text("time_label").notNull(),
   verifiedMemberId: integer("verified_member_id"),
@@ -73,19 +90,19 @@ export const events = sqliteTable("events", {
   clipStart: real("clip_start"),
   clipEnd: real("clip_end"),
   source: text("source").notNull().default("pipeline"),
-  createdAt: integer("created_at", { mode: "timestamp_ms" })
+  createdAt: epochMillis("created_at")
     .notNull()
     .$defaultFn(() => new Date()),
 });
 
-export const liveEventBatches = sqliteTable("live_event_batches", {
+export const liveEventBatches = consoleSchema.table("live_event_batches", {
   requestId: text("request_id").primaryKey(),
   payload: text("payload").notNull(),
   idsJson: text("ids_json").notNull(),
 });
 
-export const dailyLogs = sqliteTable("daily_logs", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
+export const dailyLogs = consoleSchema.table("daily_logs", {
+  id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
   dateLabel: text("date_label").notNull(),
   events: integer("events").notNull(),
   plus: integer("plus").notNull(),
@@ -94,8 +111,8 @@ export const dailyLogs = sqliteTable("daily_logs", {
   status: text("status").notNull(),
 });
 
-export const evalRuns = sqliteTable("eval_runs", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
+export const evalRuns = consoleSchema.table("eval_runs", {
+  id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
   /** Client idempotency key so a finished inference is not logged twice on retry. */
   runKey: text("run_key").unique(),
   sourceName: text("source_name").notNull(),
@@ -115,8 +132,8 @@ export const evalRuns = sqliteTable("eval_runs", {
   pending: integer("pending").notNull(),
   netPoints: integer("net_points").notNull(),
   eventsJson: text("events_json").notNull(),
-  pushed: integer("pushed", { mode: "boolean" }).notNull().default(false),
-  createdAt: integer("created_at", { mode: "timestamp_ms" })
+  pushed: storedBoolean("pushed").notNull().default(false),
+  createdAt: epochMillis("created_at")
     .notNull()
     .$defaultFn(() => new Date()),
 });

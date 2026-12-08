@@ -203,7 +203,7 @@ export async function localMedia(req: Request, url: URL, enabled: boolean): Prom
   if (req.method !== "POST" || (mode !== "marked" && mode !== "clip" && mode !== "equipment")) return error("Unsupported media request.", 405);
   if (source.busy) return error("This video already has an active media job.", 409);
   source.busy++;
-  const output = `${crypto.randomUUID()}.${mode === "equipment" ? "mp4" : "webm"}`;
+  const output = `${crypto.randomUUID()}.${mode === "clip" ? "webm" : "mp4"}`;
   const path = join(source.dir, output);
   let handedOff = false;
   try {
@@ -212,8 +212,9 @@ export async function localMedia(req: Request, url: URL, enabled: boolean): Prom
       const overlay = await req.arrayBuffer();
       if (overlay.byteLength > MAX_MARKS_BYTES) return error("Overlay is too large.", 413);
       await writeFile(join(source.dir, "marks.ass"), new Uint8Array(overlay));
-      await encode(source, ["-i", "source", "-vf",
-        "fps=25,ass=marks.ass,scale=w='min(1280,iw)':h=-2"], output, req.signal);
+      await encode(source, ["-i", "source", "-vf", mode === "marked"
+        ? "fps=30,ass=marks.ass"
+        : "fps=25,ass=marks.ass,scale=w='min(1280,iw)':h=-2"], output, req.signal);
     } else {
       // Accept old single-interval clients and new holding/outcome excerpts.
       let windows: Array<{ start: number; end: number }>;
@@ -251,7 +252,7 @@ export async function localMedia(req: Request, url: URL, enabled: boolean): Prom
       },
     });
     handedOff = true;
-    return new Response(body, {headers: { "Content-Type": mode === "equipment" ? "video/mp4" : "video/webm", "Content-Length": String(size), "Cache-Control": "no-store" }});
+    return new Response(body, {headers: { "Content-Type": mode === "clip" ? "video/webm" : "video/mp4", "Content-Length": String(size), "Cache-Control": "no-store" }});
   } catch (cause) {
     return error(cause instanceof Error ? cause.message : "Could not encode this video.", 422);
   } finally {

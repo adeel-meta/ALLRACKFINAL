@@ -11,11 +11,12 @@ type ActionsModule,
 type Ctx,
 } from "@hatch/space-sdk";
 import { and, asc, count, desc, eq, sql } from "drizzle-orm";
-import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
+import type { BunSQLDatabase } from "drizzle-orm/bun-sql";
 import * as schema from "./schema";
 import { runEngine, type Sample } from "./engine";
 import { VERIFIED_SEGMENT } from "./data/verifiedSegment";
 import { LONG_SEGMENT } from "./data/longSegment";
+import { removeMemberPhotos } from "./dbMaintenance";
 
 const settingsShape = z.object({
   graceSeconds: z.number(),
@@ -28,6 +29,7 @@ const settingsShape = z.object({
   digestTime: z.string(),
   digestEmail: z.string(),
   scoringMode: z.string(),
+  ledShowMisses: z.boolean().default(false),
 });
 
 const memberShape = z.object({
@@ -45,6 +47,9 @@ const memberShape = z.object({
   memberSince: z.string(),
   zone: z.string(),
   faceEnrolled: z.boolean(),
+  photoFront: z.string(),
+  photoRight: z.string(),
+  photoLeft: z.string(),
   trackAcross: z.boolean(),
   scoringEnabled: z.boolean(),
   showOnLed: z.boolean(),
@@ -201,7 +206,7 @@ const stateResponse = z.object({
 const okResponse = z.object({ ok: z.literal(true) });
 
 async function loadState(ctx: Ctx, compact: boolean): Promise<z.infer<typeof stateResponse>> {
-  const db = ctx.db<BunSQLiteDatabase<typeof schema>>();
+  const db = ctx.db<BunSQLDatabase<typeof schema>>();
   const eventsQuery = db.select().from(schema.events).orderBy(desc(schema.events.createdAt), desc(schema.events.id)).$dynamic();
   if (compact) eventsQuery.limit(24);
   const [sRows, mRows, eRows, rollupRows, rRows, zoneRows] = await Promise.all([
@@ -217,10 +222,10 @@ async function loadState(ctx: Ctx, compact: boolean): Promise<z.infer<typeof sta
     db.select({
       name: schema.events.zone,
       total: count(),
-      plus: sql<number>`count(case when ${schema.events.pts} > 0 and ${schema.events.status} = 'confirmed' then 1 end)`,
-      minus: sql<number>`count(case when ${schema.events.pts} < 0 and ${schema.events.status} = 'confirmed' then 1 end)`,
-      pending: sql<number>`count(case when ${schema.events.status} = 'pending' then 1 end)`,
-      escalated: sql<number>`count(case when ${schema.events.status} = 'escalated' then 1 end)`,
+      plus: sql<number>`count(case when ${schema.events.pts} > 0 and ${schema.events.status} = 'confirmed' then 1 end)`.mapWith(Number),
+      minus: sql<number>`count(case when ${schema.events.pts} < 0 and ${schema.events.status} = 'confirmed' then 1 end)`.mapWith(Number),
+      pending: sql<number>`count(case when ${schema.events.status} = 'pending' then 1 end)`.mapWith(Number),
+      escalated: sql<number>`count(case when ${schema.events.status} = 'escalated' then 1 end)`.mapWith(Number),
     }).from(schema.events).groupBy(schema.events.zone),
   ]);
   const s = sRows[0];
@@ -238,6 +243,7 @@ async function loadState(ctx: Ctx, compact: boolean): Promise<z.infer<typeof sta
           digestTime: s.digestTime,
           digestEmail: s.digestEmail,
           scoringMode: s.scoringMode,
+          ledShowMisses: s.ledShowMisses,
         }
       : null,
     members: mRows.map((m) => ({
@@ -255,6 +261,9 @@ async function loadState(ctx: Ctx, compact: boolean): Promise<z.infer<typeof sta
       memberSince: m.memberSince,
       zone: m.zone,
       faceEnrolled: m.faceEnrolled,
+      photoFront: m.photoFront,
+      photoRight: m.photoRight,
+      photoLeft: m.photoLeft,
       trackAcross: m.trackAcross,
       scoringEnabled: m.scoringEnabled,
       showOnLed: m.showOnLed,
@@ -317,15 +326,15 @@ export const Actions = {
     }),
     response: z.object({ events: z.array(eventShape), matched: z.number() }),
     async handler(ctx, args) {
-      const db = ctx.db<BunSQLiteDatabase<typeof schema>>();
+      const db = ctx.db<BunSQLDatabase<typeof schema>>();
       const e = schema.events;
       const where = and(
         args.type ? eq(e.type, args.type) : undefined,
         args.status ? eq(e.status, args.status) : undefined,
-        args.search ? sql`instr(lower(${e.memberName} || ' ' || ${e.equip} || ' ' || ${e.zone} || ' ' || ${e.id}), ${args.search.toLowerCase()}) > 0` : undefined,
+        args.search ? sql`strpos(lower(${e.memberName} || ' ' || ${e.equip} || ' ' || ${e.zone} || ' ' || ${e.id}), ${args.search.toLowerCase()}) > 0` : undefined,
       );
-      const matched = db.select({ value: count() }).from(e).where(where).get()?.value ?? 0;
-      const rows = db.select().from(e).where(where).orderBy(desc(e.createdAt), desc(e.id)).limit(args.limit).offset(args.offset).all();
+      const matched = (await db.select({ value: count() }).from(e).where(where))[0]?.value ?? 0;
+      const rows = await db.select().from(e).where(where).orderBy(desc(e.createdAt), desc(e.id)).limit(args.limit).offset(args.offset);
       return { events: rows.map(eventView), matched };
     },
   }),
@@ -338,10 +347,10 @@ export const Actions = {
       windows: z.array(z.object({ start: z.number(), end: z.number() })).min(1).max(2),
     }),
     async handler(ctx, args) {
-      const db = ctx.db<BunSQLiteDatabase<typeof schema>>();
-      const event = db.select().from(schema.events).where(eq(schema.events.id, args.eventId)).get();
+      const db = ctx.db<BunSQLDatabase<typeof schema>>();
+      const [event] = await db.select().from(schema.events).where(eq(schema.events.id, args.eventId)).limit(1);
       if (!event) throw new Error("Event was not found.");
-      const batches = db.select().from(schema.liveEventBatches).all();
+      const batches = await db.select().from(schema.liveEventBatches);
       for (const batch of batches) {
         const ids = JSON.parse(batch.idsJson) as string[];
         const index = ids.indexOf(args.eventId);
@@ -372,21 +381,9 @@ export const Actions = {
     request: z.object({}),
     response: z.object({ seeded: z.boolean() }),
     async handler(ctx) {
-      const db = ctx.db<BunSQLiteDatabase<typeof schema>>();
+      const db = ctx.db<BunSQLDatabase<typeof schema>>();
       const existing = await db.select().from(schema.settings);
       if (existing.length > 0) {
-        // One-time rules migration (user rule, 2026-11-30): consoles
-        // seeded under the old 120s grace move to the agreed 300s
-        // grace. Only the untouched 120 default is migrated — a
-        // value the operator deliberately changed is left alone.
-        const s = existing[0];
-        if (s && s.graceSeconds === 120) {
-          await db
-            .update(schema.settings)
-            .set({ graceSeconds: 300, updatedAt: new Date() })
-            .where(eq(schema.settings.id, s.id));
-          ctx.invalidateQueries();
-        }
         return { seeded: false };
       }
       const now = Date.now();
@@ -407,7 +404,7 @@ export const Actions = {
         digestEmail: "ops@apexfitness.com",
         scoringMode: "Incentive-Only",
         updatedAt: new Date(now),
-      });
+      }).onConflictDoNothing({ target: schema.settings.id });
       ctx.invalidateQueries();
       return { seeded: true };
     },
@@ -418,18 +415,18 @@ export const Actions = {
     request: settingsShape.extend({
       graceSeconds: z.number().int().min(10).max(900),
       holdSeconds: z.number().int().min(0).max(60),
-      rackFull: z.number().int().min(4).max(120),
-      confidence: z.number().min(0.05).max(0.95),
-      ptsPlus: z.number().int().min(0).max(10),
-      ptsMinus: z.number().int().min(-10).max(0),
-      borrowWindowSeconds: z.number().int().min(30).max(1800),
+      rackFull: z.number().int().min(1).max(200),
+      confidence: z.number().min(0.01).max(1),
+      ptsPlus: z.literal(1),
+      ptsMinus: z.literal(-1),
+      borrowWindowSeconds: z.number().int().min(10).max(86400),
       digestTime: z.string().trim().max(5),
       digestEmail: z.string().trim().max(120),
       scoringMode: z.string().trim().max(40),
     }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
-      const db = ctx.db<BunSQLiteDatabase<typeof schema>>();
+      const db = ctx.db<BunSQLDatabase<typeof schema>>();
       await db
         .insert(schema.settings)
         .values({ id: 1, ...args, updatedAt: new Date() })
@@ -462,17 +459,35 @@ export const Actions = {
     }),
     response: z.object({ id: z.number(), name: z.string() }),
     async handler(ctx, args) {
-      const db = ctx.db<BunSQLiteDatabase<typeof schema>>();
+      const db = ctx.db<BunSQLDatabase<typeof schema>>();
       const countRows = await db.select({ id: schema.members.id }).from(schema.members);
       const color = MEMBER_COLORS[countRows.length % MEMBER_COLORS.length] ?? "#68779a";
       const inserted = await db
         .insert(schema.members)
-        .values({ ...args, color, pts: 0, returns: 0, missed: 0, recoveries: 0, rate: 0 })
+        .values({ ...args, faceEnrolled: false, color, pts: 0, returns: 0, missed: 0, recoveries: 0, rate: 0 })
         .returning({ id: schema.members.id });
       const row = inserted[0];
       if (!row) throw new Error("addMember: insert returned no rows");
       ctx.invalidateQueries();
       return { id: row.id, name: args.name };
+    },
+  }),
+
+  deleteMember: defineAction({
+    description: "Removes a member from scoring and deletes their stored portraits. Past events keep the member name but no longer link to this profile.",
+    request: z.object({ id: z.number().int().positive() }),
+    response: z.object({ ok: z.literal(true), id: z.number() }),
+    async handler(ctx, { id }) {
+      const db = ctx.db<BunSQLDatabase<typeof schema>>();
+      const [member] = await db.select().from(schema.members).where(eq(schema.members.id, id)).limit(1);
+      if (!member) throw new Error("Member not found.");
+      await db.update(schema.events)
+        .set({ verifiedMemberId: null })
+        .where(eq(schema.events.verifiedMemberId, id));
+      await db.delete(schema.members).where(eq(schema.members.id, id));
+      removeMemberPhotos(ctx.spaceDir, id);
+      ctx.invalidateQueries();
+      return { ok: true as const, id };
     },
   }),
 
@@ -485,9 +500,9 @@ export const Actions = {
     }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
-      const db = ctx.db<BunSQLiteDatabase<typeof schema>>();
-      db.transaction(tx => {
-        const event = tx.select().from(schema.events).where(eq(schema.events.id, args.eventId)).get();
+      const db = ctx.db<BunSQLDatabase<typeof schema>>();
+      await db.transaction(async tx => {
+        const [event] = await tx.select().from(schema.events).where(eq(schema.events.id, args.eventId)).limit(1).for("update");
         if (!event) throw new Error("Event was not found.");
         if (event.status === args.status) return;
         const confirm = args.status === "confirmed";
@@ -498,7 +513,7 @@ export const Actions = {
           throw new Error("Review the saved video before confirming.");
         }
         const memberId = confirm ? args.memberId ?? event.verifiedMemberId : event.verifiedMemberId;
-        const settingsRow = tx.select().from(schema.settings).where(eq(schema.settings.id, 1)).get();
+        const [settingsRow] = await tx.select().from(schema.settings).where(eq(schema.settings.id, 1)).limit(1);
         const ptsPlus = settingsRow?.ptsPlus ?? 1;
         const needsVerifiedMember = confirm && event.source.startsWith("Live Lab") && (
           event.pts !== 0 || event.type === "return" || event.type === "missing"
@@ -511,22 +526,23 @@ export const Actions = {
           ledgerPts = ptsPlus;
         }
         if (memberId && (confirm || event.status === "confirmed")) {
-          const member = tx.select().from(schema.members).where(eq(schema.members.id, memberId)).get();
+          const [member] = await tx.select().from(schema.members).where(eq(schema.members.id, memberId)).limit(1).for("update");
           if (!member || (confirm && !member.scoringEnabled)) throw new Error("This member is unavailable for scoring.");
           const direction = confirm ? 1 : -1;
           const returns = member.returns + (ledgerPts > 0 ? direction : 0);
           const missed = member.missed + (ledgerPts < 0 ? direction : 0);
-          tx.update(schema.members).set({ pts: member.pts + direction * ledgerPts, returns, missed,
+          await tx.update(schema.members).set({ pts: member.pts + direction * ledgerPts, returns, missed,
             rate: returns + missed ? Math.round(100 * returns / (returns + missed)) : 0
-          }).where(eq(schema.members.id, memberId)).run();
+          }).where(eq(schema.members.id, memberId));
         }
-        const changed = tx.update(schema.events).set({
+        const [changed] = await tx.update(schema.events).set({
           status: args.status,
           verifiedMemberId: memberId,
           ...(confirm && ledgerPts !== event.pts ? { pts: ledgerPts } : {}),
-        }).where(and(eq(schema.events.id, args.eventId), eq(schema.events.status, event.status))).run();
-        if (!changed.changes) throw new Error("This event was updated elsewhere. Refresh the Event Log.");
-      }, { behavior: "immediate" });
+        }).where(and(eq(schema.events.id, args.eventId), eq(schema.events.status, event.status)))
+          .returning({ id: schema.events.id });
+        if (!changed) throw new Error("This event was updated elsewhere. Refresh the Event Log.");
+      });
       ctx.invalidateQueries();
       return { ok: true as const };
     },
@@ -566,11 +582,11 @@ export const Actions = {
         .min(2)
         .max(20000),
       rawCounts: z.array(z.number().int().min(0).max(500)).max(20000).optional(),
-      rackFull: z.number().int().min(4).max(120),
+      rackFull: z.number().int().min(1).max(200),
       holdSeconds: z.number().min(0).max(60),
       graceSeconds: z.number().int().min(10).max(900),
-      ptsPlus: z.number().int().min(0).max(10),
-      ptsMinus: z.number().int().min(-10).max(0),
+      ptsPlus: z.literal(1),
+      ptsMinus: z.literal(-1),
     }),
     response: z.object({
       runId: z.number(),
@@ -588,7 +604,7 @@ export const Actions = {
       netPoints: z.number(),
     }),
     async handler(ctx, args) {
-      const db = ctx.db<BunSQLiteDatabase<typeof schema>>();
+      const db = ctx.db<BunSQLDatabase<typeof schema>>();
       const result = runEngine(args.samples, {
         rackFull: args.rackFull,
         holdSeconds: args.holdSeconds,
@@ -663,57 +679,61 @@ export const Actions = {
     request: z.object({ runId: z.number().int().positive() }),
     response: z.object({ created: z.number() }),
     async handler(ctx, args) {
-      const db = ctx.db<BunSQLiteDatabase<typeof schema>>();
-      const runs = await db
-        .select()
-        .from(schema.evalRuns)
-        .where(eq(schema.evalRuns.id, args.runId));
-      const run = runs[0];
-      if (!run) throw new Error("Evaluation run not found");
-      if (run.pushed) return { created: 0 };
-      const evts = JSON.parse(run.eventsJson) as Array<z.infer<typeof evalEventShape>>;
-      const scored = evts.filter((e) => e.scored);
-      const existing = await db
-        .select({ id: schema.events.id })
-        .from(schema.events)
-        .orderBy(asc(schema.events.id));
-      let maxNum = 2481;
-      for (const r of existing) {
-        const n = Number(r.id.replace("EV-", ""));
-        if (Number.isFinite(n) && n > maxNum) maxNum = n;
-      }
-      const now = Date.now();
-      let created = 0;
-      for (const e of scored) {
-        maxNum += 1;
-        const mm = Math.floor(e.t / 60);
-        const ss = Math.floor(e.t % 60);
-        await db.insert(schema.events).values({
-          id: `EV-${maxNum}`,
-          timeLabel: `${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}`,
-          memberName: "Unattributed (eval)",
-          zone: "Dumbbell Rack Area",
-          equip: "Dumbbell · CAM 04",
-          type: e.kind === "return" ? "return" : "missing",
-          status: "pending",
-          pts: e.points,
-          conf: 0.25,
-          dur:
-            e.durationSec != null
-              ? `${Math.floor(e.durationSec / 60)} min ${String(e.durationSec % 60).padStart(2, "0")} s`
-              : "grace expired",
-          img: "rack-closeup",
-          source: `evaluation run #${run.id}`,
-          createdAt: new Date(now + created * 1000),
-        });
-        created += 1;
-      }
-      await db
-        .update(schema.evalRuns)
-        .set({ pushed: true })
-        .where(eq(schema.evalRuns.id, args.runId));
+      const db = ctx.db<BunSQLDatabase<typeof schema>>();
+      const result = await db.transaction(async tx => {
+        await tx.execute(sql`select pg_advisory_xact_lock(842019)`);
+        const runs = await tx
+          .select()
+          .from(schema.evalRuns)
+          .where(eq(schema.evalRuns.id, args.runId));
+        const run = runs[0];
+        if (!run) throw new Error("Evaluation run not found");
+        if (run.pushed) return { created: 0 };
+        const evts = JSON.parse(run.eventsJson) as Array<z.infer<typeof evalEventShape>>;
+        const scored = evts.filter((e) => e.scored);
+        const existing = await tx
+          .select({ id: schema.events.id })
+          .from(schema.events)
+          .orderBy(asc(schema.events.id));
+        let maxNum = 2481;
+        for (const r of existing) {
+          const n = Number(r.id.replace("EV-", ""));
+          if (Number.isFinite(n) && n > maxNum) maxNum = n;
+        }
+        const now = Date.now();
+        let created = 0;
+        for (const e of scored) {
+          maxNum += 1;
+          const mm = Math.floor(e.t / 60);
+          const ss = Math.floor(e.t % 60);
+          await tx.insert(schema.events).values({
+            id: `EV-${maxNum}`,
+            timeLabel: `${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}`,
+            memberName: "Unattributed (eval)",
+            zone: "Dumbbell Rack Area",
+            equip: "Dumbbell · CAM 04",
+            type: e.kind === "return" ? "return" : "missing",
+            status: "pending",
+            pts: e.points,
+            conf: 0.25,
+            dur:
+              e.durationSec != null
+                ? `${Math.floor(e.durationSec / 60)} min ${String(e.durationSec % 60).padStart(2, "0")} s`
+                : "grace expired",
+            img: "rack-closeup",
+            source: `evaluation run #${run.id}`,
+            createdAt: new Date(now + created * 1000),
+          });
+          created += 1;
+        }
+        await tx
+          .update(schema.evalRuns)
+          .set({ pushed: true })
+          .where(eq(schema.evalRuns.id, args.runId));
+        return { created };
+      });
       ctx.invalidateQueries();
-      return { created };
+      return result;
     },
   }),
 
@@ -723,7 +743,7 @@ export const Actions = {
       runKey: z.string().uuid(),
       sourceName: z.string().trim().min(1).max(200),
       videoName: z.string().trim().max(200).default(""),
-      rackFull: z.number().int().min(4).max(120),
+      rackFull: z.number().int().min(1).max(200),
       holdSeconds: z.number().min(0).max(60),
       graceSeconds: z.number().int().min(10).max(900),
       sampleCount: z.number().int().min(0).max(20000),
@@ -749,9 +769,9 @@ export const Actions = {
     }),
     response: z.object({ runId: z.number() }),
     async handler(ctx, args) {
-      const db = ctx.db<BunSQLiteDatabase<typeof schema>>();
-      const existing = db.select({ id: schema.evalRuns.id }).from(schema.evalRuns)
-        .where(eq(schema.evalRuns.runKey, args.runKey)).get();
+      const db = ctx.db<BunSQLDatabase<typeof schema>>();
+      const [existing] = await db.select({ id: schema.evalRuns.id }).from(schema.evalRuns)
+        .where(eq(schema.evalRuns.runKey, args.runKey)).limit(1);
       if (existing) return { runId: existing.id };
       const suppressed = Math.max(0, args.rawTransitions - args.heldTransitions);
       const mapped = args.events.map((e) => ({
@@ -798,8 +818,8 @@ export const Actions = {
         ctx.invalidateQueries();
         return { runId: row.id };
       } catch (error) {
-        const again = db.select({ id: schema.evalRuns.id }).from(schema.evalRuns)
-          .where(eq(schema.evalRuns.runKey, args.runKey)).get();
+        const [again] = await db.select({ id: schema.evalRuns.id }).from(schema.evalRuns)
+          .where(eq(schema.evalRuns.runKey, args.runKey)).limit(1);
         if (again) return { runId: again.id };
         throw error;
       }
@@ -828,24 +848,25 @@ export const Actions = {
     }),
     response: z.object({ created: z.number(), ids: z.array(z.string()) }),
     async handler(ctx, args) {
-      const db = ctx.db<BunSQLiteDatabase<typeof schema>>();
+      const db = ctx.db<BunSQLDatabase<typeof schema>>();
       const payload = JSON.stringify({ videoName: args.videoName, events: args.events });
-      const ids = db.transaction((tx) => {
-        const byId = tx.select().from(schema.liveEventBatches)
-          .where(eq(schema.liveEventBatches.requestId, args.requestId)).get();
+      const ids = await db.transaction(async (tx) => {
+        await tx.execute(sql`select pg_advisory_xact_lock(842019)`);
+        const [byId] = await tx.select().from(schema.liveEventBatches)
+          .where(eq(schema.liveEventBatches.requestId, args.requestId)).limit(1);
         if (byId) {
           if (byId.payload !== payload) throw new Error("This save request belongs to different events.");
           return JSON.parse(byId.idsJson) as string[];
         }
-        const byPayload = tx.select().from(schema.liveEventBatches)
-          .where(eq(schema.liveEventBatches.payload, payload)).get();
+        const [byPayload] = await tx.select().from(schema.liveEventBatches)
+          .where(eq(schema.liveEventBatches.payload, payload)).limit(1);
         if (byPayload) {
-          tx.insert(schema.liveEventBatches).values({
+          await tx.insert(schema.liveEventBatches).values({
             requestId: args.requestId, payload, idsJson: byPayload.idsJson,
-          }).run();
+          });
           return JSON.parse(byPayload.idsJson) as string[];
         }
-        const existing = tx.select({ id: schema.events.id }).from(schema.events).all();
+        const existing = await tx.select({ id: schema.events.id }).from(schema.events);
         let maxNum = 2481;
         for (const row of existing) {
           const number = Number(row.id.replace("EV-", ""));
@@ -855,7 +876,7 @@ export const Actions = {
         for (const event of args.events) {
           const id = `EV-${++maxNum}`;
           const clock = (time: number) => `${String(Math.floor(time / 60)).padStart(2, "0")}:${String(Math.floor(time % 60)).padStart(2, "0")}`;
-          tx.insert(schema.events).values({
+          await tx.insert(schema.events).values({
             id,
             timeLabel: clock(event.t),
             memberName: event.trackId === null ? "Unattributed (live lab)"
@@ -875,14 +896,14 @@ export const Actions = {
             clipEnd: event.clipEnd ?? null,
             source: `Live Lab output, pending frame verification · ${args.videoName}${event.carryTime != null ? ` · carrying ${event.kind === "RETURN" ? "STOP" : "START"} at ${clock(event.carryTime)}` : ""}${event.windows ? " · Source excerpts " + event.windows.map(w => clock(w.start) + "–" + clock(w.end)).join(", ") : ""}${event.kind === "RETURN" && event.points === 0 ? " · Matching pickup unresolved" : ""}`,
             createdAt: new Date(Date.now() + savedIds.length),
-          }).run();
+          });
           savedIds.push(id);
         }
-        tx.insert(schema.liveEventBatches).values({
+        await tx.insert(schema.liveEventBatches).values({
           requestId: args.requestId, payload, idsJson: JSON.stringify(savedIds),
-        }).run();
+        });
         return savedIds;
-      }, { behavior: "immediate" });
+      });
       ctx.invalidateQueries();
       return { created: ids.length, ids };
     },

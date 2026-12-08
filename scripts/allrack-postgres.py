@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """Stage a console snapshot and back up or restore its PostgreSQL schema."""
 import argparse
+from datetime import datetime, timezone
+import json
 import math
 import os
 from pathlib import Path
 import sqlite3
 import subprocess
+from urllib.parse import urlsplit, unquote
 
 
 ROOT = Path(__file__).resolve().parents[1]
-TARGET = "ALLRACK"
+TARGET = "allrack"
 SCHEMA = "operator_console"
 TABLES = ("settings", "members", "events", "daily_logs", "eval_runs", "live_event_batches")
 IDENTITIES = {"members", "daily_logs", "eval_runs"}
@@ -77,13 +80,20 @@ def snapshot(path):
             if table == "events" and '"verified_member_id"' not in names:
                 definitions.append("verified_member_id integer")
             statements.append(f"CREATE TABLE {identifier(table)} ({', '.join(definitions)});")
-            rows = db.execute(f"SELECT {', '.join(names)} FROM {identifier(table)}").fetchall()
+            rows = db.execute(f"SELECT {', '.join(names)} FROM {identifier(table)} ORDER BY {names[0]}").fetchall()
             counts[table] = len(rows)
             for first in range(0, len(rows), 250):
                 joined = ",\n".join("(" + ", ".join(map(literal, row)) + ")" for row in rows[first:first + 250])
                 statements.append(f"INSERT INTO {identifier(table)} ({', '.join(names)}) VALUES\n{joined};")
-            if table in IDENTITIES and rows:
-                statements.append(f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), (SELECT max(id) FROM {table}));")
+            if table in IDENTITIES:
+                sequence = db.execute("SELECT seq FROM sqlite_sequence WHERE name=?", (table,)).fetchone() if db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE name='sqlite_sequence'").fetchone() else None
+                high = max([int(sequence[0]) if sequence else 0] + [row[0] for row in rows])
+                if high:
+                    statements.append(f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), {high});")
+        if db.execute("SELECT 1 FROM pragma_table_info('eval_runs') WHERE name='run_key'").fetchone():
+            statements.append("CREATE UNIQUE INDEX eval_runs_run_key ON eval_runs(run_key) WHERE run_key IS NOT NULL;")
+        statements.extend(verification_statements(db))
         for name, columns in (
             ("events_recent", "created_at DESC, id DESC"),
             ("events_status_recent", "status, created_at DESC, id DESC"),
@@ -93,17 +103,82 @@ def snapshot(path):
         return "\n".join(statements) + "\n", counts
 
 
-def check_target():
-    host = os.getenv("PGHOST", "127.0.0.1")
-    if "," in host or (host not in {"localhost", "127.0.0.1", "::1"} and not host.startswith("/")):
-        raise RuntimeError("Use a local PostgreSQL host or Unix socket for ALLRACK.")
-    if os.getenv("PGHOSTADDR") or os.getenv("PGSERVICE"):
-        raise RuntimeError("Use PGHOST, PGPORT and PGUSER directly for this operation.")
-    os.environ["PGHOST"] = host
-    result = subprocess.run(["psql", "-X", "-w", "--dbname", TARGET, "-Atc", "SELECT current_database()"],
-                            check=True, capture_output=True, text=True)
-    if result.stdout.strip() != TARGET:
-        raise RuntimeError("Expected the dedicated ALLRACK database.")
+def connection_env():
+    env = os.environ.copy()
+    url = env.get("DATABASE_URL")
+    if not url:
+        config = ROOT / "console-build/.env"
+        if config.exists():
+            url = next((line.split("=", 1)[1].strip().strip('\"\'')
+                        for line in config.read_text().splitlines()
+                        if line.startswith("DATABASE_URL=")), None)
+    if url:
+        parsed = urlsplit(url)
+        if parsed.scheme not in {"postgres", "postgresql"} or parsed.query or parsed.fragment:
+            raise RuntimeError("Use a PostgreSQL connection URL without extra query parameters.")
+        if parsed.hostname not in {"localhost", "127.0.0.1", "::1"}:
+            raise RuntimeError("Migration requires a local PostgreSQL host.")
+        env.update(PGHOST=parsed.hostname, PGPORT=str(parsed.port or 5432),
+                   PGUSER=unquote(parsed.username or ""), PGDATABASE=unquote(parsed.path.lstrip("/")))
+        if parsed.password is not None:
+            env["PGPASSWORD"] = unquote(parsed.password)
+    else:
+        env.setdefault("PGHOST", "127.0.0.1")
+        env.setdefault("PGPORT", "5433")
+        env.setdefault("PGDATABASE", TARGET)
+    if env["PGHOST"] not in {"localhost", "127.0.0.1", "::1"} and not env["PGHOST"].startswith("/"):
+        raise RuntimeError("Use a local PostgreSQL host or Unix socket.")
+    if env.get("PGDATABASE") not in {"allrack", "ALLRACK", "allrack_test"}:
+        raise RuntimeError("Expected the dedicated allrack database (or allrack_test).")
+    for key in ("PGHOSTADDR", "PGSERVICE", "PGOPTIONS"):
+        if env.get(key):
+            raise RuntimeError(f"Remove {key} for this operation.")
+    return env
+
+
+def psql(sql, env):
+    result = subprocess.run(["psql", "-X", "-w", "-At", "-v", "ON_ERROR_STOP=1",
+                             "--single-transaction", "-f", "-"], input=sql, env=env,
+                            capture_output=True, text=True)
+    if result.returncode:
+        # psql includes failed SQL in some errors; do not print member data.
+        raise RuntimeError("PostgreSQL operation failed and was rolled back. Check connectivity, permissions and schema compatibility.")
+    return result.stdout.strip()
+
+
+def verification_statements(db):
+    statements = []
+    for table in TABLES:
+        columns = db.execute(f"PRAGMA table_info({identifier(table)})").fetchall()
+        if not columns:
+            continue
+        names = [identifier(c[1]) for c in columns]
+        primary = next(identifier(c[1]) for c in columns if c[5])
+        rows = db.execute(f"SELECT {', '.join(names)} FROM {identifier(table)} ORDER BY {primary}").fetchall()
+        expected = json.dumps([dict(zip([c[1] for c in columns], row)) for row in rows], allow_nan=False)
+        body = (f"BEGIN IF COALESCE((SELECT jsonb_agg(to_jsonb(t) ORDER BY {primary}) "
+                f"FROM (SELECT {', '.join(names)} FROM {SCHEMA}.{identifier(table)}) t), '[]'::jsonb) "
+                f"<> {literal(expected)}::jsonb THEN RAISE EXCEPTION 'Migration mismatch: {table}'; END IF; END")
+        statements.append(f"DO {literal(body)};")
+    return statements
+
+
+def verify(path, env):
+    with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True) as db:
+        db.execute("BEGIN")
+        psql("\n".join(verification_statements(db)), env)
+
+
+def backup(path):
+    target = path.with_name(path.name + "-backup-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ"))
+    fd = os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    os.close(fd)
+    with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True) as source:
+        with sqlite3.connect(target) as destination:
+            source.backup(destination)
+            if destination.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                raise RuntimeError("SQLite backup integrity check failed.")
+    return target
 
 
 def main():
@@ -112,6 +187,8 @@ def main():
     stage = sub.add_parser("stage", help="Copy a read-only SQLite snapshot into a new PostgreSQL schema")
     stage.add_argument("--sqlite", type=Path, default=ROOT / "console-export/data/console.db")
     stage.add_argument("--check", action="store_true", help="Validate the source and report counts only")
+    verification = sub.add_parser("verify", help="Compare every source field and row against PostgreSQL")
+    verification.add_argument("--sqlite", type=Path, default=ROOT / "console-export/data/console.db")
     sub.add_parser("dump", help="Write a PostgreSQL custom-format archive to stdout")
     restore = sub.add_parser("restore", help="Restore into a fresh schema in the dedicated ALLRACK database")
     restore.add_argument("archive", type=Path)
@@ -119,23 +196,32 @@ def main():
     if args.command == "stage":
         sql, counts = snapshot(args.sqlite)
         if not args.check:
-            check_target()
-            subprocess.run(["psql", "-X", "-w", "--dbname", TARGET, "-v", "ON_ERROR_STOP=1",
-                            "--single-transaction", "-f", "-"], input=sql, text=True, check=True,
-                           stdout=subprocess.DEVNULL)
+            env = connection_env()
+            if psql(f"SELECT count(*) FROM pg_namespace WHERE nspname={literal(SCHEMA)};", env) == "1":
+                verify(args.sqlite, env)
+                print("Existing schema matches every source row; no data changed.")
+            else:
+                saved = backup(args.sqlite)
+                sql, counts = snapshot(saved)
+                psql(sql, env)
+                print(f"SQLite backup: {saved}")
+                print("Migration committed after full row/field verification.")
         print(", ".join(f"{table}={number}" for table, number in counts.items()))
         return
-    check_target()
-    if args.command == "dump":
-        subprocess.run(["pg_dump", "-w", "--dbname", TARGET, "--schema", SCHEMA,
-                        "--format=custom", "--no-owner", "--no-acl"], check=True)
+    env = connection_env()
+    if args.command == "verify":
+        verify(args.sqlite, env)
+        print("Verified every source field and row in all six tables.")
+    elif args.command == "dump":
+        subprocess.run(["pg_dump", "-w", "--schema", SCHEMA,
+                        "--format=custom", "--no-owner", "--no-acl"], env=env, check=True)
     else:
-        subprocess.run(["pg_restore", "-w", "--dbname", TARGET, "--schema", SCHEMA,
-                        "--single-transaction", "--no-owner", "--no-acl", str(args.archive.resolve())], check=True)
+        subprocess.run(["pg_restore", "-w", "--dbname", env["PGDATABASE"], "--schema", SCHEMA,
+                        "--single-transaction", "--no-owner", "--no-acl", str(args.archive.resolve())], env=env, check=True)
 
 
 if __name__ == "__main__":
     try:
         main()
-    except subprocess.CalledProcessError as error:
-        raise SystemExit(error.stderr or f"PostgreSQL command exited with {error.returncode}.") from None
+    except (RuntimeError, subprocess.CalledProcessError) as error:
+        raise SystemExit(str(error)) from None

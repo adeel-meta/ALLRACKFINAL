@@ -9,6 +9,9 @@ export const MAX_ANALYSIS_SOURCE_BYTES = 1024 ** 3;
 export interface AnalysisConfig {
   sampleFps: number;
   graceSeconds?: number;
+  holdSeconds?: number;
+  rackFull?: number;
+  confidence?: number;
   skipUnchanged?: boolean;
   personDetail?: boolean;
   equipmentOnly?: boolean;

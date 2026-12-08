@@ -1,0 +1,31 @@
+{
+  "database": "allrack",
+  "schema": "operator_console",
+  "postgres_port": 5433,
+  "console_url": "http://localhost:8000",
+  "source": "console-export/data/console.db",
+  "source_sha256": "f9842eaadfb8d976050b4b39668e1daf93171db0f68fde2f1d75a82e9ca702cd",
+  "backup": "console-export/data/console.db-backup-20261208T125803307633Z",
+  "rows": {
+    "settings": 1,
+    "members": 11,
+    "events": 29,
+    "daily_logs": 0,
+    "eval_runs": 23,
+    "live_event_batches": 13
+  },
+  "verification": {
+    "all_source_fields_match_after_startup": true,
+    "python_rule_tests": 8,
+    "postgres_action_tests": 5,
+    "migration_regression_tests": 3,
+    "typecheck": "passed",
+    "deployed_ui_http": 200,
+    "authenticated_get_state_http": 200,
+    "custom_python_configuration_http": 201
+  },
+  "limitations": [
+    "Full video inference was not rerun for this storage/settings change.",
+    "Unimplemented automation controls are disabled and labelled unavailable."
+  ]
+}

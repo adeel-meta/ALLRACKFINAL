@@ -3,7 +3,7 @@
 // to `./actions` and returns the typed response.
 //
 // `import type { Actions }` is type-only by design: the client bundle never
-// pulls in any server runtime (bun:sqlite, file APIs, etc.). With
+// pulls in any server runtime (Postgres, file APIs, etc.). With
 // `verbatimModuleSyntax: true`, dropping `type` is a compile error.
 
 import type { Actions } from "../../server/src/actions";

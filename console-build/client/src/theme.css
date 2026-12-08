@@ -443,6 +443,23 @@ button.lrow:hover { background: var(--gray-soft); }
   font-size: 12.5px; color: var(--muted);
 }
 
+/* ---------- guided member portraits ---------- */
+.portrait-start { width: 100%; background: var(--card); font: inherit; }
+.portrait-start > img { width: 92px; height: 92px; object-fit: cover; border-radius: 50%; display: block; margin: 0 auto 10px; }
+.portrait-preview { display: flex; gap: 10px; margin: 12px 0; }
+.portrait-preview img { width: 68px; height: 68px; object-fit: cover; border-radius: 12px; border: 2px solid var(--green); }
+.portrait-modal { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; padding: 18px;
+  background: rgba(7, 13, 28, .75); }
+.portrait-panel { width: min(760px, 100%); max-height: calc(100vh - 36px); overflow: auto; }
+.portrait-body { padding: 16px 18px 18px; display: grid; gap: 12px; }
+.portrait-body > p { margin: 0; line-height: 1.5; }
+.portrait-steps, .portrait-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.portrait-actions { justify-content: flex-end; }
+.portrait-camera { position: relative; overflow: hidden; border-radius: 12px; background: #050810; min-height: 180px; }
+.portrait-camera video { width: 100%; max-height: 50vh; display: block; object-fit: contain; transform: scaleX(-1); }
+.portrait-guide { position: absolute; left: 33%; top: 11%; width: 34%; height: 77%; border: 3px dashed rgba(255,255,255,.8);
+  border-radius: 50%; pointer-events: none; box-shadow: 0 0 0 999px rgba(0,0,0,.12); }
+
 /* ---------- events ---------- */
 .filterbar { display: flex; gap: 9px; flex-wrap: wrap; padding: 14px 18px 12px; }
 .search { position: relative; flex: 1; min-width: 170px; }

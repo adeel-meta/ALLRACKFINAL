@@ -1,0 +1,8 @@
+{
+  "sha256": {
+    "identity/retained_botsort.py": "0e7414f868e514fd7b0b80476230219aeaf573a6978643256b867505091f5871",
+    "backend/pipeline/all_rack_pipeline.py": "010ccf1ed2b21a358d0587fa5ebfde86d3f2593018709ee6b2b2fa16534b138e",
+    "verification/identity-events-20261208/baseline_retained_botsort.py": "950f1790f6ae4cb0c4906210e31393d503578705e4a06d05f0382b0474f601bc"
+  },
+  "scope": "local diagnostic only; no DB writes or event adjudication"
+}

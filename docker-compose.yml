@@ -38,6 +38,7 @@ services:
       dockerfile: console-export/Dockerfile
     environment:
       CONSOLE_HOST: 0.0.0.0
+      DATABASE_URL: ${DATABASE_URL:-}
       BACKEND_INTERNAL_URL: http://backend:8000
       CONSOLE_LOCAL_PROXY: "1"
       ALLRACK_OPERATOR_EMAIL: ${ALLRACK_OPERATOR_EMAIL:-}

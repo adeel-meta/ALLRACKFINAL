@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { api } from "./api";
 import { assetUrl } from "./assetUrl";
 import rackCloseup from "./assets/rack-closeup.jpg";
@@ -68,14 +69,40 @@ export function downloadFile(name: string, text: string, type = "text/csv") {
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
-export function Avatar({ name, color, size = 34 }: { name: string; color: string; size?: number }) {
+export type PortraitPose = "front" | "right" | "left";
+export const MEMBER_PORTRAIT_POSES: readonly PortraitPose[] = ["front", "right", "left"];
+
+export function memberHasPortraits(
+  member: Pick<Member, "faceEnrolled" | "photoFront" | "photoRight" | "photoLeft"> | null | undefined,
+) {
+  if (!member) return false;
+  return Boolean(member.faceEnrolled || member.photoFront || member.photoRight || member.photoLeft);
+}
+
+export function memberPhotoUrl(
+  member: Pick<Member, "id" | "faceEnrolled" | "photoFront" | "photoRight" | "photoLeft"> | null | undefined,
+  pose: PortraitPose = "front",
+) {
+  if (!member || !memberHasPortraits(member)) return undefined;
+  const stored = pose === "front" ? member.photoFront : pose === "right" ? member.photoRight : member.photoLeft;
+  const version = stored ? encodeURIComponent(stored) : pose;
+  return `/member-photos/${member.id}/${pose}?v=${version}`;
+}
+
+export function Avatar({ name, color, size = 34, src }: { name: string; color: string; size?: number; src?: string }) {
+  const [failed, setFailed] = useState(false);
+  const showPhoto = Boolean(src) && !failed;
   return (
     <span
       className="avatar"
-      style={{ background: color, width: size, height: size, fontSize: size * 0.35 }}
+      style={{ background: color, width: size, height: size, fontSize: size * 0.35, position: "relative", overflow: "hidden" }}
       aria-hidden="true"
     >
-      {initials(name)}
+      {!showPhoto && initials(name)}
+      {src && !failed && (
+        <img src={src} alt="" onError={() => setFailed(true)}
+          style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover", borderRadius: "inherit" }} />
+      )}
     </span>
   );
 }

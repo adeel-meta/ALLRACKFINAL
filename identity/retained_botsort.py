@@ -5,6 +5,7 @@ import math
 import numpy as np
 from ultralytics.trackers.basetrack import TrackState
 from ultralytics.trackers.bot_sort import BOTSORT
+from ultralytics.trackers.utils import matching
 
 RETENTION_SECONDS = 60.0
 REID_THRESHOLD = 0.55
@@ -22,57 +23,94 @@ class RetainedBoTSORT(BOTSORT):
         self.identity_gallery = {}
         self.gallery_last_seen = {}
         self.retention_frames = args.track_buffer
-        self.appearance_conflicts = []
         self.association_candidates = []
+        self.last_seen_seconds = {}
+        self.last_boxes = {}
+        self.current_seconds = None
 
     def get_dists(self, tracks, detections):
         self.association_candidates.extend(tracks)
         distances = super().get_dists(tracks, detections)
+        # Compare every detection with every retained identity, including tracks
+        # still marked Tracked on their first missed/large-motion frame. The
+        # stock spatial gate is too restrictive for sampled (1 fps) footage.
+        similarities = np.full((len(tracks), len(detections)), -np.inf)
         for row, track in enumerate(tracks):
-            if track.state != TrackState.Lost:
-                continue
             gallery = self.identity_gallery.get(track.track_id, [])
-            scores = []
-            for detection in detections:
+            for column, detection in enumerate(detections):
                 feature = getattr(detection, "curr_feat", None)
-                if feature is None or not gallery:
-                    scores.append(-1.0)
-                    continue
-                norm = np.linalg.norm(feature)
-                scores.append(max(float(np.dot(feature / norm, emb)) for _, emb in gallery) if norm else -1.0)
-            for column, similarity in enumerate(scores):
-                distances[row, column] = 1.0
+                norm = np.linalg.norm(feature) if feature is not None else 0
+                if norm and gallery:
+                    similarities[row, column] = max(float(np.dot(feature / norm, emb)) for _, emb in gallery)
+        # Geometry resolves look-alike candidates but is not a hard proximity
+        # gate. Hungarian assignment below BoT-SORT's get_dists evaluates the
+        # entire matrix, so an already assigned person cannot steal another ID.
+        costs = np.full_like(similarities, 1.0)
+        for row, track in enumerate(tracks):
+            reference = self.last_boxes.get(track.track_id, track.xyxy)
+            scale = max(1.0, float(np.linalg.norm(reference[2:] - reference[:2])))
+            for column, similarity in enumerate(similarities[row]):
                 if similarity < REID_THRESHOLD:
-                    a, b = track.xyxy, detections[column].xyxy
-                    intersection = np.prod(np.maximum(0, np.minimum(a[2:], b[2:])-np.maximum(a[:2], b[:2])))
-                    union = np.prod(a[2:]-a[:2])+np.prod(b[2:]-b[:2])-intersection
-                    if similarity >= 0 and union > 0 and intersection/union > .85:
-                        self.appearance_conflicts.append(detections[column])
                     continue
-                # Prefer recovering the lost ID unless another lost track is almost as close.
-                if any(other != column and score > similarity - .04 for other, score in enumerate(scores)):
+                box = detections[column].xyxy
+                displacement = np.linalg.norm((box[:2]+box[2:]-reference[:2]-reference[2:])/2) / scale
+                costs[row,column] = .75*(1-similarity) + .25*min(1., displacement)
+        for row, track in enumerate(tracks):
+            for column, similarity in enumerate(similarities[row]):
+                if track.state == TrackState.Lost:
+                    distances[row,column] = 1.0
+                if similarity < REID_THRESHOLD:
+                    if np.isfinite(similarity):
+                        distances[row,column] = 1.0
                     continue
-                competing = []
-                for other in tracks:
-                    if other is track or other.state != TrackState.Lost:
-                        continue
-                    feature = getattr(detections[column], "curr_feat", None)
-                    norm = np.linalg.norm(feature) if feature is not None else 0
-                    competing.extend(float(np.dot(feature / norm, emb))
-                        for _, emb in self.identity_gallery.get(other.track_id, []) if norm)
-                if competing and max(competing) > similarity - .04:
-                    continue
-                distances[row, column] = 1.0 - similarity
+                cost = costs[row,column]
+                competitors = np.delete(costs[:,column],row)
+                # A returning detection must have a uniquely better identity.
+                # One-to-one assignment still resolves competing detections;
+                # indistinguishable identities remain unresolved, never forced.
+                ambiguous = len(competitors) and competitors.min() <= cost + .04
+                if not ambiguous:
+                    distances[row,column] = min(distances[row,column], cost)
         return distances
 
-    def update(self, *args, **kwargs):
-        self.appearance_conflicts = []
-        self.association_candidates = []
+    def _first_association(self, strack_pool, detections, activated, refind):
+        # Keep a currently visible identity before considering dormant IDs.
+        # Otherwise an old seated track can steal a walking person's detection
+        # solely because their new box overlaps the seated track's old position.
+        remaining_tracks = list(range(len(strack_pool)))
+        remaining_detections = list(range(len(detections)))
+        for state in (TrackState.Tracked, TrackState.Lost):
+            indices = [i for i in remaining_tracks if strack_pool[i].state == state]
+            pool = [strack_pool[i] for i in indices]
+            observed = [detections[i] for i in remaining_detections]
+            distances = self.get_dists(pool, observed)
+            pairs, _, _ = matching.linear_assignment(distances, thresh=self.args.match_thresh)
+            self._apply_matches(pairs, pool, observed, activated, refind)
+            matched_tracks = {indices[int(row)] for row, _ in pairs}
+            matched_detections = {remaining_detections[int(col)] for _, col in pairs}
+            remaining_tracks = [i for i in remaining_tracks if i not in matched_tracks]
+            remaining_detections = [i for i in remaining_detections if i not in matched_detections]
+        return remaining_tracks, remaining_detections
+
+    def update(self, *args, timestamp=None, **kwargs):
+        if timestamp is not None:
+            timestamp = float(timestamp)
+            if not math.isfinite(timestamp) or (self.current_seconds is not None and timestamp < self.current_seconds):
+                raise ValueError("Tracker timestamps must be finite and monotonic")
+        self.current_seconds = timestamp
+        self.association_candidates = list(self.tracked_stracks) + list(self.lost_stracks)
         # Expire before association. Some Ultralytics releases leave a removed
         # track in the lost pool for one extra update and can reactivate it by IoU.
+        if timestamp is not None:
+            for track in self.tracked_stracks:
+                if timestamp - self.last_seen_seconds.get(track.track_id, timestamp) > RETENTION_SECONDS:
+                    track.mark_removed()
+                    self.removed_stracks.append(track)
+            self.tracked_stracks = [track for track in self.tracked_stracks if track.state != TrackState.Removed]
         retained = []
         for track in self.lost_stracks:
-            if track.state == TrackState.Removed or self.frame_id + 1 - track.end_frame > self.retention_frames:
+            if track.state == TrackState.Removed or self.frame_id + 1 - track.end_frame > self.retention_frames or (
+                    timestamp is not None and timestamp - self.last_seen_seconds.get(track.track_id, timestamp) > RETENTION_SECONDS):
                 track.mark_removed()
                 if track not in self.removed_stracks:
                     self.removed_stracks.append(track)
@@ -83,11 +121,14 @@ class RetainedBoTSORT(BOTSORT):
         for track in self.tracked_stracks:
             if track.end_frame != self.frame_id:
                 continue
+            if timestamp is not None:
+                self.last_seen_seconds[track.track_id] = timestamp
             feature = getattr(track, "curr_feat", None)
             norm = np.linalg.norm(feature) if feature is not None else 0
             if not norm:
                 continue
             box = track.xyxy
+            self.last_boxes[track.track_id] = box.copy()
             area = max(0, box[2]-box[0]) * max(0, box[3]-box[1])
             gallery = self.identity_gallery.setdefault(track.track_id, [])
             gallery.append((area, feature.copy()/norm))
@@ -98,21 +139,35 @@ class RetainedBoTSORT(BOTSORT):
             if self.frame_id - last > self.retention_frames:
                 self.gallery_last_seen.pop(track_id, None)
                 self.identity_gallery.pop(track_id, None)
+                self.last_seen_seconds.pop(track_id, None)
+                self.last_boxes.pop(track_id, None)
         return output
 
+    def _init_new_tracks(self, unmatched, detections, activated, refind):
+        super()._init_new_tracks(unmatched, detections, activated, refind)
+        # Include newly-created (not-yet-confirmed) people before the IoU-only
+        # active/lost cleanup, or a different person in the same spot disappears.
+        self.association_candidates.extend(activated)
+
     def _format_output(self):
-        # BoT-SORT's final IoU-only duplicate removal can otherwise discard
-        # the new person in favour of an older, appearance-rejected lost track.
+        # Ultralytics deduplicates active/lost pools by IoU alone. Two different
+        # people crossing must not destroy either retained identity. Preserve
+        # confirmed candidates until expiry; association remains one-to-one.
         active = {track.track_id for track in self.tracked_stracks}
-        for candidate in self.appearance_conflicts + self.association_candidates:
-            feature = getattr(candidate, "curr_feat", None)
-            conflicts_match = feature is not None and any(
-                getattr(other, "curr_feat", None) is not None and
-                float(np.dot(feature, other.curr_feat)) >= REID_THRESHOLD
-                for other in self.appearance_conflicts)
-            if conflicts_match and candidate.track_id > 0 and candidate.track_id not in active and candidate.state == TrackState.Tracked and candidate.frame_id == self.frame_id:
+        lost = {track.track_id for track in self.lost_stracks}
+        for candidate in self.association_candidates:
+            if candidate.track_id in active:
+                continue
+            if candidate.state == TrackState.Tracked and candidate.end_frame == self.frame_id:
                 self.tracked_stracks.append(candidate)
                 active.add(candidate.track_id)
+            elif candidate.is_activated and candidate.state == TrackState.Lost and candidate.track_id not in lost and \
+                    self.frame_id - candidate.end_frame <= self.retention_frames and (
+                        self.current_seconds is None or self.current_seconds -
+                        self.last_seen_seconds.get(candidate.track_id, self.current_seconds) <= RETENTION_SECONDS):
+                self.lost_stracks.append(candidate)
+                lost.add(candidate.track_id)
+        self.lost_stracks = [track for track in self.lost_stracks if track.track_id not in active]
         return super()._format_output()
 
 

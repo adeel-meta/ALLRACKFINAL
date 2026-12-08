@@ -1,17 +1,17 @@
 // Standalone local server for the ALL Rack Operator Console.
 // Run from console-build:  bun server-local.ts
-// UI: ../console-export/dist   DB: ../console-export/data/console.db
+// UI: ../console-export/dist   DB: DATABASE_URL (Postgres operator_console schema)
 
-import { existsSync, mkdirSync, renameSync, unlinkSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, unlinkSync } from "node:fs";
 import { resolve, sep } from "node:path";
-import { Database } from "bun:sqlite";
-import { drizzle } from "drizzle-orm/bun-sqlite";
+import { openConsoleDatabase } from "./server/src/postgres";
 import { eq } from "drizzle-orm";
 import { Actions } from "./server/src/actions";
 import * as schema from "./server/src/schema";
 import { clipsDir } from "./server/src/dbMaintenance";
 import { isOperator, operatorSession } from "./server/src/operatorSession";
 import { localMedia, MAX_SOURCE_BYTES } from "./server/src/localMedia";
+import { portraitDimensions } from "./server/src/memberPhotoValidation";
 import { localApi } from "../console-export/local-api.js";
 
 const PORT = Number(process.env.CONSOLE_PORT ?? 8130);
@@ -21,131 +21,16 @@ const DIST_DIR = resolve(EXPORT_DIR, "dist");
 const DATA_DIR = process.env.CONSOLE_DATA_DIR
   ? resolve(ROOT, process.env.CONSOLE_DATA_DIR)
   : resolve(EXPORT_DIR, "data");
-const DB_PATH = resolve(DATA_DIR, "console.db");
 const CLIPS_DIR = clipsDir(DATA_DIR);
+const MEMBER_PHOTOS_DIR = resolve(DATA_DIR, "member-photos");
 const MAX_CLIP_BYTES = 80 * 1024 * 1024;
+const MAX_MEMBER_PHOTOS_BYTES = 6 * 1024 * 1024;
 
 mkdirSync(DATA_DIR, { recursive: true });
 mkdirSync(CLIPS_DIR, { recursive: true });
-const sqlite = new Database(DB_PATH);
-sqlite.exec(`
-CREATE TABLE IF NOT EXISTS settings (
-  id INTEGER PRIMARY KEY,
-  grace_seconds INTEGER NOT NULL,
-  hold_seconds INTEGER NOT NULL,
-  rack_full INTEGER NOT NULL,
-  confidence REAL NOT NULL,
-  pts_plus INTEGER NOT NULL,
-  pts_minus INTEGER NOT NULL,
-  borrow_window_seconds INTEGER NOT NULL,
-  digest_time TEXT NOT NULL,
-  digest_email TEXT NOT NULL,
-  scoring_mode TEXT NOT NULL,
-  updated_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS members (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  name TEXT NOT NULL,
-  tier TEXT NOT NULL,
-  color TEXT NOT NULL,
-  pts INTEGER NOT NULL DEFAULT 0,
-  returns INTEGER NOT NULL DEFAULT 0,
-  missed INTEGER NOT NULL DEFAULT 0,
-  recoveries INTEGER NOT NULL DEFAULT 0,
-  rate REAL NOT NULL DEFAULT 0,
-  phone TEXT NOT NULL DEFAULT '',
-  email TEXT NOT NULL DEFAULT '',
-  member_since TEXT NOT NULL DEFAULT '',
-  zone TEXT NOT NULL DEFAULT 'Dumbbell Rack Area',
-  face_enrolled INTEGER NOT NULL DEFAULT 1,
-  track_across INTEGER NOT NULL DEFAULT 1,
-  scoring_enabled INTEGER NOT NULL DEFAULT 1,
-  show_on_led INTEGER NOT NULL DEFAULT 1,
-  created_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS events (
-  id TEXT PRIMARY KEY,
-  time_label TEXT NOT NULL,
-  member_name TEXT NOT NULL,
-  zone TEXT NOT NULL,
-  equip TEXT NOT NULL,
-  type TEXT NOT NULL,
-  status TEXT NOT NULL,
-  pts INTEGER NOT NULL,
-  conf REAL NOT NULL,
-  dur TEXT NOT NULL,
-  img TEXT NOT NULL DEFAULT 'rack-closeup',
-  clip TEXT NOT NULL DEFAULT '',
-  clip_start REAL,
-  clip_end REAL,
-  source TEXT NOT NULL DEFAULT 'pipeline',
-  created_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS daily_logs (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  date_label TEXT NOT NULL,
-  events INTEGER NOT NULL,
-  plus INTEGER NOT NULL,
-  minus INTEGER NOT NULL,
-  rate REAL NOT NULL,
-  status TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS eval_runs (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  source_name TEXT NOT NULL,
-  video_name TEXT NOT NULL DEFAULT '',
-  rack_full INTEGER NOT NULL,
-  hold_seconds INTEGER NOT NULL,
-  grace_seconds INTEGER NOT NULL,
-  sample_count INTEGER NOT NULL,
-  duration_sec REAL NOT NULL,
-  raw_transitions INTEGER NOT NULL,
-  held_transitions INTEGER NOT NULL,
-  suppressed INTEGER NOT NULL,
-  clamped INTEGER NOT NULL,
-  scored_plus INTEGER NOT NULL,
-  scored_minus INTEGER NOT NULL,
-  inconclusive INTEGER NOT NULL,
-  pending INTEGER NOT NULL,
-  net_points INTEGER NOT NULL,
-  events_json TEXT NOT NULL,
-  pushed INTEGER NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS live_event_batches (
-  request_id TEXT PRIMARY KEY,
-  payload TEXT NOT NULL,
-  ids_json TEXT NOT NULL
-);
-`);
-
-function migrateEventsClipColumns() {
-  const cols = sqlite.prepare("PRAGMA table_info(events)").all() as { name: string }[];
-  const names = new Set(cols.map((c) => c.name));
-  if (!names.has("verified_member_id")) sqlite.exec(`ALTER TABLE events ADD COLUMN verified_member_id INTEGER`);
-  if (!names.has("clip")) sqlite.exec(`ALTER TABLE events ADD COLUMN clip TEXT NOT NULL DEFAULT ''`);
-  if (!names.has("clip_start")) sqlite.exec(`ALTER TABLE events ADD COLUMN clip_start REAL`);
-  if (!names.has("clip_end")) sqlite.exec(`ALTER TABLE events ADD COLUMN clip_end REAL`);
-}
-migrateEventsClipColumns();
-
-function migrateEvalRunKeys() {
-  const cols = sqlite.prepare("PRAGMA table_info(eval_runs)").all() as { name: string }[];
-  const names = new Set(cols.map((c) => c.name));
-  if (!names.has("run_key")) sqlite.exec(`ALTER TABLE eval_runs ADD COLUMN run_key TEXT`);
-  sqlite.exec(`CREATE UNIQUE INDEX IF NOT EXISTS eval_runs_run_key ON eval_runs(run_key) WHERE run_key IS NOT NULL`);
-}
-migrateEvalRunKeys();
-
-sqlite.exec(`
-  CREATE INDEX IF NOT EXISTS events_recent ON events (created_at DESC, id DESC);
-  CREATE INDEX IF NOT EXISTS live_event_batches_payload ON live_event_batches (payload);
-  CREATE INDEX IF NOT EXISTS events_status_recent ON events (status, created_at DESC, id DESC);
-  CREATE INDEX IF NOT EXISTS events_type_recent ON events (type, created_at DESC, id DESC);
-  UPDATE settings SET grace_seconds = 300 WHERE grace_seconds = 120;
-`);
-
-const db = drizzle(sqlite);
+mkdirSync(MEMBER_PHOTOS_DIR, { recursive: true, mode: 0o700 });
+chmodSync(MEMBER_PHOTOS_DIR, 0o700);
+const db = await openConsoleDatabase();
 
 const ctx = {
   slug: "all-rack-operator-console-2",
@@ -216,11 +101,122 @@ function clipEventId(pathname: string, suffix: string): string | null {
   return m?.[1] ?? null;
 }
 
+const PORTRAIT_FILE = /^(front|right|left)-[a-f0-9-]{36}\.jpg$/;
+
+function latestPortraitOnDisk(memberId: number, pose: "front" | "right" | "left") {
+  const directory = resolve(MEMBER_PHOTOS_DIR, String(memberId));
+  if (!existsSync(directory)) return null;
+  const matches = readdirSync(directory).filter((name) => name.startsWith(`${pose}-`) && name.endsWith(".jpg"));
+  matches.sort();
+  const latest = matches.at(-1);
+  return latest && PORTRAIT_FILE.test(latest) ? latest : null;
+}
+
+async function resolvePortraitFilename(member: typeof schema.members.$inferSelect, pose: "front" | "right" | "left") {
+  const stored = pose === "front" ? member.photoFront : pose === "right" ? member.photoRight : member.photoLeft;
+  if (PORTRAIT_FILE.test(stored)) return stored;
+  const discovered = latestPortraitOnDisk(member.id, pose);
+  if (!discovered) return null;
+  const patch = pose === "front"
+    ? { photoFront: discovered }
+    : pose === "right"
+      ? { photoRight: discovered }
+      : { photoLeft: discovered };
+  await db.update(schema.members).set({ ...patch, faceEnrolled: true }).where(eq(schema.members.id, member.id));
+  return discovered;
+}
+
+async function syncAllMemberPortraitsFromDisk() {
+  for (const member of await db.select().from(schema.members)) {
+    for (const pose of ["front", "right", "left"] as const) await resolvePortraitFilename(member, pose);
+  }
+}
+
+async function handleMemberPhotos(req: Request, url: URL): Promise<Response> {
+  if (url.pathname === "/member-photos/health") {
+    return req.method === "GET" ? Response.json({ ok: true, version: 1 }, { headers: { "Cache-Control": "no-store" } })
+      : new Response(null, { status: 405 });
+  }
+  const match = /^\/member-photos\/(\d+)(?:\/(front|right|left))?$/.exec(url.pathname);
+  if (!match) return new Response("Not found", { status: 404 });
+  const id = Number(match[1]);
+  const pose = match[2] as "front" | "right" | "left" | undefined;
+  const [member] = await db.select().from(schema.members).where(eq(schema.members.id, id)).limit(1);
+  if (!member) return new Response("Member not found", { status: 404 });
+  if ((req.method === "GET" || req.method === "HEAD") && pose) {
+    const filename = await resolvePortraitFilename(member, pose);
+    if (!filename) return new Response("Portrait unavailable", { status: 404 });
+    const file = Bun.file(resolve(MEMBER_PHOTOS_DIR, String(id), filename));
+    if (!(await file.exists())) return new Response("Portrait unavailable", { status: 404 });
+    const headers = { "Content-Type": "image/jpeg", "Content-Length": String(file.size), "Cache-Control": "private, no-store" };
+    return req.method === "HEAD" ? new Response(null, { headers }) : new Response(file, { headers });
+  }
+  if (req.method !== "POST" || pose) return new Response(null, { status: 405 });
+  if (!sameOrigin(req, url)) return new Response("Forbidden", { status: 403 });
+  const declared = req.headers.get("content-length");
+  const length = declared === null ? 0 : Number(declared);
+  if (!Number.isInteger(length) || length > MAX_MEMBER_PHOTOS_BYTES) {
+    return Response.json({ error: "Three JPEG portraits must total less than 6 MB." }, { status: 413 });
+  }
+  const contentType = req.headers.get("content-type");
+  if (!contentType?.startsWith("multipart/form-data;")) return Response.json({ error: "Send three portrait files." }, { status: 415 });
+  let data: FormData;
+  try {
+    const reader = req.body?.getReader();
+    if (!reader) throw new Error("No portrait body");
+    const chunks: Uint8Array[] = [];
+    let received = 0;
+    while (true) {
+      const next = await reader.read();
+      if (next.done) break;
+      received += next.value.byteLength;
+      if (received > MAX_MEMBER_PHOTOS_BYTES) {
+        await reader.cancel();
+        return Response.json({ error: "Three JPEG portraits must total less than 6 MB." }, { status: 413 });
+      }
+      chunks.push(next.value);
+    }
+    data = await new Response(new Blob(chunks), { headers: { "Content-Type": contentType } }).formData();
+  }
+  catch { return Response.json({ error: "Could not read the portrait upload." }, { status: 400 }); }
+  const poses = ["front", "right", "left"] as const;
+  const images: Uint8Array[] = [];
+  for (const key of poses) {
+    const file = data.get(key);
+    if (!(file instanceof File) || file.size < 100 || file.size > 2 * 1024 * 1024) {
+      return Response.json({ error: `A valid ${key} JPEG portrait is required.` }, { status: 400 });
+    }
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (!portraitDimensions(bytes)) return Response.json({ error: `The ${key} portrait is not a valid high-resolution JPEG.` }, { status: 400 });
+    images.push(bytes);
+  }
+  const directory = resolve(MEMBER_PHOTOS_DIR, String(id));
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  chmodSync(directory, 0o700);
+  const filenames = poses.map(p => `${p}-${crypto.randomUUID()}.jpg`);
+  const written: string[] = [];
+  try {
+    for (let i = 0; i < poses.length; i++) {
+      const path = resolve(directory, filenames[i]!);
+      if (await Bun.write(path, images[i]!) !== images[i]!.byteLength) throw new Error("Incomplete portrait write.");
+      written.push(path);
+      chmodSync(path, 0o600);
+    }
+    await db.update(schema.members).set({
+      photoFront: filenames[0]!, photoRight: filenames[1]!, photoLeft: filenames[2]!, faceEnrolled: true,
+    }).where(eq(schema.members.id, id));
+    return Response.json({ ok: true, memberId: id, poses });
+  } catch {
+    for (const path of written) try { unlinkSync(path); } catch { /* only newly created files */ }
+    return Response.json({ error: "Could not save the portraits. Retry without adding another member." }, { status: 500 });
+  }
+}
+
 async function handleClipPost(req: Request, url: URL): Promise<Response> {
   const id = clipEventId(url.pathname, "");
   if (!id) return Response.json({ error: "invalid clip path" }, { status: 400 });
   if (!sameOrigin(req, url)) return new Response("Forbidden", { status: 403 });
-  const event = db.select({ id: schema.events.id }).from(schema.events).where(eq(schema.events.id, id)).get();
+  const [event] = await db.select({ id: schema.events.id }).from(schema.events).where(eq(schema.events.id, id)).limit(1);
   if (!event) return Response.json({ error: "event not found" }, { status: 404 });
   const len = Number(req.headers.get("content-length") ?? "0");
   if (len > MAX_CLIP_BYTES) return Response.json({ error: "clip too large" }, { status: 413 });
@@ -242,7 +238,7 @@ async function handleClipPost(req: Request, url: URL): Promise<Response> {
     if (written !== buf.byteLength) throw new Error("Incomplete video write");
     // Readers see the complete file before the database advertises its availability.
     renameSync(temporary, resolve(CLIPS_DIR, fname));
-    db.update(schema.events).set({ clip: fname }).where(eq(schema.events.id, id)).run();
+    await db.update(schema.events).set({ clip: fname }).where(eq(schema.events.id, id));
     return Response.json({ ok: true, clip: fname, bytes: written });
   } catch {
     return Response.json({ error: "Could not store the event video. Retry the upload." }, { status: 500 });
@@ -255,7 +251,7 @@ async function handleClipGet(req: Request, url: URL): Promise<Response | null> {
   const id = clipEventId(url.pathname, "\\.(?:mp4|webm)");
   if (!id) return null;
   const name = url.pathname.slice("/clips/".length);
-  const event = db.select({ clip: schema.events.clip }).from(schema.events).where(eq(schema.events.id, id)).get();
+  const [event] = await db.select({ clip: schema.events.clip }).from(schema.events).where(eq(schema.events.id, id)).limit(1);
   if (event?.clip !== name) return new Response("Event video is not available", { status: 404 });
   return serveRangedFile(req, Bun.file(resolve(CLIPS_DIR, name)), name.endsWith(".mp4") ? "video/mp4" : "video/webm");
 }
@@ -297,6 +293,8 @@ function serveStatic(pathname: string): Bun.BunFile | null {
   return Bun.file(resolved);
 }
 
+await syncAllMemberPortraitsFromDisk();
+
 let server: ReturnType<typeof Bun.serve>;
 try {
   server = Bun.serve({
@@ -314,8 +312,9 @@ try {
       if (url.pathname === "/operator/session") {
         return operatorSession(req, url, fromLocal || trustedLocalProxy);
       }
-      const protectedRoute = url.pathname === "/actions" || ["/clips/", "/media/", "/api/"].some(prefix => url.pathname.startsWith(prefix));
+      const protectedRoute = url.pathname === "/actions" || ["/clips/", "/media/", "/api/", "/member-photos/"].some(prefix => url.pathname.startsWith(prefix));
       if (protectedRoute && !isOperator(req)) return Response.json({ error: "Sign in to the operator console." }, { status: 401 });
+      if (url.pathname.startsWith("/member-photos/")) return handleMemberPhotos(req, url);
       if (url.pathname.startsWith("/media/")) {
         const loopback = hosts.includes(process.env.CONSOLE_HOST ?? "127.0.0.1")
           && fromLocal;
@@ -374,4 +373,4 @@ try {
 
 console.log(`ALL Rack Operator Console running at http://localhost:${server.port}`);
 console.log(`UI: ${DIST_DIR}`);
-console.log(`Console data: ${DB_PATH}`);
+console.log("Console database: Postgres · operator_console");

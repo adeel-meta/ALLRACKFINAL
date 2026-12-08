@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { Avatar, IMGS, toast, type State } from "./shared";
+import { Avatar, IMGS, memberPhotoUrl, toast, type State } from "./shared";
 
 export function Roi() {
   const [wage, setWage] = useState(18);
@@ -150,6 +150,7 @@ export function Led({ state }: { state: State }) {
               <div className="stats">
                 <div><b>{first.recoveries}</b><span>Recoveries</span></div>
                 <div><b>{first.rate.toFixed(1)}%</b><span>Compliance</span></div>
+                {state.settings?.ledShowMisses && <div><b>{first.missed}</b><span>Missed re-racks</span></div>}
               </div>
             </div>
             <div className="led-podium">
@@ -157,7 +158,7 @@ export function Led({ state }: { state: State }) {
                 <div className="led-card" key={m.id}>
                   <span className="rank2">#0{i + 2}</span>
                   <h3>{m.name}</h3>
-                  <p className="led-meta">{m.tier} · {m.recoveries} recoveries · {m.rate.toFixed(1)}%</p>
+                  <p className="led-meta">{m.tier} · {m.recoveries} recoveries · {m.rate.toFixed(1)}%{state.settings?.ledShowMisses && ` · ${m.missed} misses`}</p>
                   <div className="pts-big led-pts">{m.pts}<small> PTS</small></div>
                 </div>
               ))}
@@ -166,8 +167,9 @@ export function Led({ state }: { state: State }) {
               {members.slice(3, 10).map((m, i) => (
                 <div className="lr" key={m.id}>
                   <span className="rk">#{String(i + 4).padStart(2, "0")}</span>
-                  <Avatar name={m.name} color={m.color} size={28} />
-                  <b className="led-list-name">{m.name}</b>
+                  <Avatar name={m.name} color={m.color} size={28}
+                    src={memberPhotoUrl(m)} />
+                  <b className="led-list-name">{m.name}{state.settings?.ledShowMisses && <small> · {m.missed} misses</small>}</b>
                   <span className={`chip ${m.pts >= 60 ? "green" : "gray"}`}>{m.pts} PTS</span>
                 </div>
               ))}

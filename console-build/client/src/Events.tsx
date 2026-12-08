@@ -5,7 +5,10 @@ import { encodeMedia, releaseSource, stageSource, uploadEventClip } from "./live
 import {
 Avatar,
 fmtClock,
-memberColor,
+  memberColor,
+  memberHasPortraits,
+  memberPhotoUrl,
+  MEMBER_PORTRAIT_POSES,
 statusChip,
 toast,
 typeChip,
@@ -75,6 +78,8 @@ export function Events({ state }: { state: State }) {
 
   const selected: ConsoleEvent | undefined =
     filtered.find((e) => e.id === selId) ?? filtered[0];
+  const unmatchedReturn = selected?.type === "return" && selected.pts === 0
+    && selected.source.includes("Matching pickup unresolved");
 
   const restoreClip = useMutation({
     mutationFn: async ({ eventId, file }: { eventId: string; file: File }) => {
@@ -100,6 +105,7 @@ export function Events({ state }: { state: State }) {
   });
 
   const memberId = assignment?.eventId === selected?.id ? assignment?.memberId : selected?.verifiedMemberId;
+  const profileMember = memberId ? state.members.find((m) => m.id === memberId) : undefined;
   const selIndex = selected ? filtered.findIndex((e) => e.id === selected.id) : -1;
   const ptsPlus = state.settings?.ptsPlus ?? 1;
   const needsLiveLabMember = !!selected
@@ -173,7 +179,8 @@ export function Events({ state }: { state: State }) {
               <button key={e.id} className={`lrow events-row ${selected?.id === e.id ? "sel" : ""}`}
                 onClick={() => { setManualSelection(true); setSelId(e.id); }} aria-label={`Inspect event ${e.id}`}>
                 <span className="mono">{e.timeLabel}</span>
-                <span className="who"><Avatar name={e.memberName} color={memberColor(state, e.memberName)} size={28} /><span>{e.memberName}</span></span>
+                <span className="who"><Avatar name={e.memberName} color={memberColor(state, e.memberName)} size={28}
+                  src={memberPhotoUrl(state.members.find((m) => m.id === e.verifiedMemberId))} /><span>{e.memberName}</span></span>
                 <span>{typeChip(e)}</span>
                 <span>{statusChip(e.status)}</span>
                 <span className={`pts col-num ${e.pts >= 0 ? "pos" : "neg"}`}>{e.pts >= 0 ? "+" : ""}{e.pts}</span>
@@ -200,7 +207,7 @@ export function Events({ state }: { state: State }) {
               <div className="card-head">
                 <div>
                   <h3>{selected.id} · {typeLabel(selected.type)}</h3>
-                  <p className="sub">{selected.zone} · {selected.timeLabel} · source: {selected.source}</p>
+                  <p className="sub">{selected.zone} · {selected.timeLabel}{unmatchedReturn ? " · Pickup not detected" : ` · source: ${selected.source}`}</p>
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
                   <span className="micro" style={{ letterSpacing: 0 }}>
@@ -218,10 +225,11 @@ export function Events({ state }: { state: State }) {
                       <video key={`${selected.id}:${selected.clip}:${clipRevision}`} src={`./clips/${encodeURIComponent(selected.clip)}?v=${clipRevision}`}
                         controls playsInline preload="auto" onError={() => setVideoError(true)} />
                       <p className="evidence-cap">
-                        Recorded event video
+                        {unmatchedReturn ? "Video at the reported placement time. No matching pickup was detected." : "Original source footage for this event"}
                         {!selected.source?.includes("Source excerpts ") && selected.clipStart != null && selected.clipEnd != null
                           ? ` · ${fmtClock(selected.clipStart)}–${fmtClock(selected.clipEnd)}`
                           : ""}
+                        {!unmatchedReturn && selected.source.startsWith("Live Lab") ? " · Review the frames: the clip alone does not verify the predicted event." : ""}
                       </p>
                     </>
                   ) : (
@@ -242,10 +250,13 @@ export function Events({ state }: { state: State }) {
                   )}
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                  <Avatar name={selected.memberName} color={memberColor(state, selected.memberName)} size={38} />
+                  <Avatar name={profileMember?.name ?? selected.memberName} color={profileMember?.color ?? memberColor(state, selected.memberName)} size={56}
+                    src={memberPhotoUrl(profileMember)} />
                   <div>
-                    <b style={{ fontSize: 14.5 }}>{selected.memberName}</b>
-                    <p style={{ fontSize: 12, color: "var(--muted)" }}>{selected.verifiedMemberId ? `Operator-verified member · ${state.members.find(m => m.id === selected.verifiedMemberId)?.name ?? selected.verifiedMemberId}` : "Operator verification pending"}</p>
+                    <b style={{ fontSize: 14.5 }}>{profileMember?.name ?? selected.memberName}</b>
+                    <p style={{ fontSize: 12, color: "var(--muted)" }}>{profileMember
+                      ? `Verified member · #${profileMember.id}`
+                      : "Choose the member you verified in the footage."}</p>
                   </div>
                   <span className={`pts ${displayPts >= 0 ? "pos" : "neg"}`} style={{ marginLeft: "auto", fontSize: 16 }}>
                     {displayPts >= 0 ? "+" : ""}{displayPts} PTS
@@ -256,9 +267,11 @@ export function Events({ state }: { state: State }) {
                 </div>
                 <div className="kv">
                   <div><span>Equipment</span><b>{selected.equip}</b></div>
-                  <div><span>Detection confidence</span><b>{selected.conf > 0 ? Math.round(selected.conf * 100) + "%" : "Unavailable"}</b></div>
-                  <div><span>Out-of-rack duration</span><b>{selected.dur}</b></div>
-                  <div><span>Grace rule</span><b>{state.settings?.graceSeconds ?? 300} sec · Settings</b></div>
+                  {!unmatchedReturn && <>
+                    <div><span>Detection confidence</span><b>{selected.conf > 0 ? Math.round(selected.conf * 100) + "%" : "Unavailable"}</b></div>
+                    <div><span>Out-of-rack duration</span><b>{selected.dur}</b></div>
+                    <div><span>Grace rule</span><b>{state.settings?.graceSeconds ?? 300} sec · Settings</b></div>
+                  </>}
                 </div>
                 <p style={{ fontSize: 12.5, color: "var(--muted)", lineHeight: 1.6 }}>
                   {selected.type === "take"
@@ -267,15 +280,30 @@ export function Events({ state }: { state: State }) {
                     ? "The grace period expired with the equipment still off the rack. Confirm to let the −1 stand, or escalate so floor staff can locate and restore it."
                     : selected.type === "restored"
                       ? "Equipment was put back after staff intervention. Confirming closes the loop on the original take."
+                      : unmatchedReturn ? "No pickup was detected for this return. Review the video and verify who re-racked the dumbbell before confirming +1."
                       : selected.pts === 0 ? "Placement needs review. The matching pickup is unresolved — choose the verified member and confirm to award +1 when the re-rack is valid."
                       : "Lab output, pending frame verification. Confirm +1 only after the video shows the equipment being re-racked."}
                 </p>
-                <div style={{ display: "flex", gap: 9, flexWrap: "wrap" }}>
-                  {needsLiveLabMember &&
-                    <label>Verified member <select value={memberId ?? ""} onChange={e => setAssignment({ eventId: selected.id, memberId: Number(e.target.value) })}>
-                      <option value="">Choose after reviewing footage</option>
-                      {state.members.filter(m => m.scoringEnabled).map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
-                    </select></label>}
+                {profileMember && memberHasPortraits(profileMember) && (
+                  <div className="portrait-preview" aria-label="Saved member portraits">
+                    {MEMBER_PORTRAIT_POSES.map((pose) => {
+                      const url = memberPhotoUrl(profileMember, pose);
+                      return url ? <img key={pose} src={url} alt={`${profileMember.name} ${pose} portrait`} /> : null;
+                    })}
+                  </div>
+                )}
+                <div style={{ display: "flex", gap: 9, flexWrap: "wrap", alignItems: "center" }}>
+                  {needsLiveLabMember && (
+                    <label style={{ display: "flex", flexDirection: "column", gap: 6, minWidth: 220 }}>
+                      Verified member
+                      <select value={memberId ?? ""} onChange={(e) => setAssignment({ eventId: selected.id, memberId: Number(e.target.value) })}>
+                        <option value="">Choose after reviewing footage</option>
+                        {state.members.filter((m) => m.scoringEnabled).map((m) => (
+                          <option key={m.id} value={m.id}>{m.name}</option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
                   {confirmBlockedReason && selected.status !== "confirmed" && (
                     <p role="status" style={{ fontSize: 12, color: "var(--muted)", width: "100%" }}>{confirmBlockedReason}</p>
                   )}

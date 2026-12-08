@@ -13,6 +13,11 @@ console-export/data/console.db
 console-export/data/console.db-*
 console-export/data/clips/*
 !console-export/data/clips/.gitkeep
+console-export/data/member-photos/*
+!console-export/data/member-photos/.gitkeep
+
+# Local held-model archives (use weights/ in repo instead)
+cam04cctv-v2-held/
 
 # Secrets
 .env

@@ -675,7 +675,6 @@ var string = (params) => {
 var integer = /^-?\d+$/;
 var number = /^-?\d+(?:\.\d+)?$/;
 var boolean = /^(?:true|false)$/i;
-var _null = /^null$/i;
 var lowercase = /^[^A-Z]*$/;
 var uppercase = /^[^a-z]*$/;
 
@@ -1577,23 +1576,6 @@ var $ZodBoolean = /* @__PURE__ */ $constructor("$ZodBoolean", (inst, def) => {
     return payload;
   };
 });
-var $ZodNull = /* @__PURE__ */ $constructor("$ZodNull", (inst, def) => {
-  $ZodType.init(inst, def);
-  inst._zod.pattern = _null;
-  inst._zod.values = new Set([null]);
-  inst._zod.parse = (payload, _ctx) => {
-    const input = payload.value;
-    if (input === null)
-      return payload;
-    payload.issues.push({
-      expected: "null",
-      code: "invalid_type",
-      input,
-      inst
-    });
-    return payload;
-  };
-});
 var $ZodUnknown = /* @__PURE__ */ $constructor("$ZodUnknown", (inst, def) => {
   $ZodType.init(inst, def);
   inst._zod.parse = (payload) => payload;
@@ -2083,132 +2065,6 @@ function handleIntersectionResults(result, left, right) {
   result.value = merged.data;
   return result;
 }
-var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
-  $ZodType.init(inst, def);
-  inst._zod.parse = (payload, ctx) => {
-    const input = payload.value;
-    if (!isPlainObject(input)) {
-      payload.issues.push({
-        expected: "record",
-        code: "invalid_type",
-        input,
-        inst
-      });
-      return payload;
-    }
-    const proms = [];
-    const values = def.keyType._zod.values;
-    if (values) {
-      payload.value = {};
-      const recordKeys = new Set;
-      for (const key of values) {
-        if (typeof key === "string" || typeof key === "number" || typeof key === "symbol") {
-          recordKeys.add(typeof key === "number" ? key.toString() : key);
-          const keyResult = def.keyType._zod.run({ value: key, issues: [] }, ctx);
-          if (keyResult instanceof Promise) {
-            throw new Error("Async schemas not supported in object keys currently");
-          }
-          if (keyResult.issues.length) {
-            payload.issues.push({
-              code: "invalid_key",
-              origin: "record",
-              issues: keyResult.issues.map((iss) => finalizeIssue(iss, ctx, config())),
-              input: key,
-              path: [key],
-              inst
-            });
-            continue;
-          }
-          const outKey = keyResult.value;
-          const result = def.valueType._zod.run({ value: input[key], issues: [] }, ctx);
-          if (result instanceof Promise) {
-            proms.push(result.then((result) => {
-              if (result.issues.length) {
-                payload.issues.push(...prefixIssues(key, result.issues));
-              }
-              payload.value[outKey] = result.value;
-            }));
-          } else {
-            if (result.issues.length) {
-              payload.issues.push(...prefixIssues(key, result.issues));
-            }
-            payload.value[outKey] = result.value;
-          }
-        }
-      }
-      let unrecognized;
-      for (const key in input) {
-        if (!recordKeys.has(key)) {
-          unrecognized = unrecognized ?? [];
-          unrecognized.push(key);
-        }
-      }
-      if (unrecognized && unrecognized.length > 0) {
-        payload.issues.push({
-          code: "unrecognized_keys",
-          input,
-          inst,
-          keys: unrecognized
-        });
-      }
-    } else {
-      payload.value = {};
-      for (const key of Reflect.ownKeys(input)) {
-        if (key === "__proto__")
-          continue;
-        if (!Object.prototype.propertyIsEnumerable.call(input, key))
-          continue;
-        let keyResult = def.keyType._zod.run({ value: key, issues: [] }, ctx);
-        if (keyResult instanceof Promise) {
-          throw new Error("Async schemas not supported in object keys currently");
-        }
-        const checkNumericKey = typeof key === "string" && number.test(key) && keyResult.issues.length;
-        if (checkNumericKey) {
-          const retryResult = def.keyType._zod.run({ value: Number(key), issues: [] }, ctx);
-          if (retryResult instanceof Promise) {
-            throw new Error("Async schemas not supported in object keys currently");
-          }
-          if (retryResult.issues.length === 0) {
-            keyResult = retryResult;
-          }
-        }
-        if (keyResult.issues.length) {
-          if (def.mode === "loose") {
-            payload.value[key] = input[key];
-          } else {
-            payload.issues.push({
-              code: "invalid_key",
-              origin: "record",
-              issues: keyResult.issues.map((iss) => finalizeIssue(iss, ctx, config())),
-              input: key,
-              path: [key],
-              inst
-            });
-          }
-          continue;
-        }
-        const result = def.valueType._zod.run({ value: input[key], issues: [] }, ctx);
-        if (result instanceof Promise) {
-          proms.push(result.then((result) => {
-            if (result.issues.length) {
-              payload.issues.push(...prefixIssues(key, result.issues));
-            }
-            payload.value[keyResult.value] = result.value;
-          }));
-        } else {
-          if (result.issues.length) {
-            payload.issues.push(...prefixIssues(key, result.issues));
-          }
-          payload.value[keyResult.value] = result.value;
-        }
-      }
-    }
-    if (proms.length) {
-      return Promise.all(proms).then(() => payload);
-    }
-    return payload;
-  };
-});
 var $ZodEnum = /* @__PURE__ */ $constructor("$ZodEnum", (inst, def) => {
   $ZodType.init(inst, def);
   const values = getEnumValues(def.entries);
@@ -2486,23 +2342,6 @@ function handleReadonlyResult(payload) {
   payload.value = Object.freeze(payload.value);
   return payload;
 }
-var $ZodLazy = /* @__PURE__ */ $constructor("$ZodLazy", (inst, def) => {
-  $ZodType.init(inst, def);
-  defineLazy(inst._zod, "innerType", () => {
-    const d = def;
-    if (!d._cachedInner)
-      d._cachedInner = def.getter();
-    return d._cachedInner;
-  });
-  defineLazy(inst._zod, "pattern", () => inst._zod.innerType?._zod?.pattern);
-  defineLazy(inst._zod, "propValues", () => inst._zod.innerType?._zod?.propValues);
-  defineLazy(inst._zod, "optin", () => inst._zod.innerType?._zod?.optin ?? undefined);
-  defineLazy(inst._zod, "optout", () => inst._zod.innerType?._zod?.optout ?? undefined);
-  inst._zod.parse = (payload, ctx) => {
-    const inner = inst._zod.innerType;
-    return inner._zod.run(payload, ctx);
-  };
-});
 var $ZodCustom = /* @__PURE__ */ $constructor("$ZodCustom", (inst, def) => {
   $ZodCheck.init(inst, def);
   $ZodType.init(inst, def);
@@ -2846,12 +2685,6 @@ function _int(Class, params) {
 function _boolean(Class, params) {
   return new Class({
     type: "boolean",
-    ...normalizeParams(params)
-  });
-}
-function _null2(Class, params) {
-  return new Class({
-    type: "null",
     ...normalizeParams(params)
   });
 }
@@ -3466,15 +3299,6 @@ var numberProcessor = (schema, ctx, _json, _params) => {
 var booleanProcessor = (_schema, _ctx, json, _params) => {
   json.type = "boolean";
 };
-var nullProcessor = (_schema, ctx, json, _params) => {
-  if (ctx.target === "openapi-3.0") {
-    json.type = "string";
-    json.nullable = true;
-    json.enum = [null];
-  } else {
-    json.type = "null";
-  }
-};
 var neverProcessor = (_schema, _ctx, json, _params) => {
   json.not = {};
 };
@@ -3616,42 +3440,6 @@ var intersectionProcessor = (schema, ctx, json, params) => {
   ];
   json.allOf = allOf;
 };
-var recordProcessor = (schema, ctx, _json, params) => {
-  const json = _json;
-  const def = schema._zod.def;
-  json.type = "object";
-  const keyType = def.keyType;
-  const keyBag = keyType._zod.bag;
-  const patterns = keyBag?.patterns;
-  if (def.mode === "loose" && patterns && patterns.size > 0) {
-    const valueSchema = process(def.valueType, ctx, {
-      ...params,
-      path: [...params.path, "patternProperties", "*"]
-    });
-    json.patternProperties = {};
-    for (const pattern of patterns) {
-      json.patternProperties[pattern.source] = valueSchema;
-    }
-  } else {
-    if (ctx.target === "draft-07" || ctx.target === "draft-2020-12") {
-      json.propertyNames = process(def.keyType, ctx, {
-        ...params,
-        path: [...params.path, "propertyNames"]
-      });
-    }
-    json.additionalProperties = process(def.valueType, ctx, {
-      ...params,
-      path: [...params.path, "additionalProperties"]
-    });
-  }
-  const keyValues = keyType._zod.values;
-  if (keyValues) {
-    const validKeyValues = [...keyValues].filter((v) => typeof v === "string" || typeof v === "number");
-    if (validKeyValues.length > 0) {
-      json.required = validKeyValues;
-    }
-  }
-};
 var nullableProcessor = (schema, ctx, json, params) => {
   const def = schema._zod.def;
   const inner = process(def.innerType, ctx, params);
@@ -3717,12 +3505,6 @@ var optionalProcessor = (schema, ctx, _json, params) => {
   process(def.innerType, ctx, params);
   const seen = ctx.seen.get(schema);
   seen.ref = def.innerType;
-};
-var lazyProcessor = (schema, ctx, _json, params) => {
-  const innerType = schema._zod.innerType;
-  process(innerType, ctx, params);
-  const seen = ctx.seen.get(schema);
-  seen.ref = innerType;
 };
 // ../node_modules/zod/v4/classic/iso.js
 var ZodISODateTime = /* @__PURE__ */ $constructor("ZodISODateTime", (inst, def) => {
@@ -4215,14 +3997,6 @@ var ZodBoolean = /* @__PURE__ */ $constructor("ZodBoolean", (inst, def) => {
 function boolean2(params) {
   return _boolean(ZodBoolean, params);
 }
-var ZodNull = /* @__PURE__ */ $constructor("ZodNull", (inst, def) => {
-  $ZodNull.init(inst, def);
-  ZodType.init(inst, def);
-  inst._zod.processJSONSchema = (ctx, json, params) => nullProcessor(inst, ctx, json, params);
-});
-function _null3(params) {
-  return _null2(ZodNull, params);
-}
 var ZodUnknown = /* @__PURE__ */ $constructor("ZodUnknown", (inst, def) => {
   $ZodUnknown.init(inst, def);
   ZodType.init(inst, def);
@@ -4345,29 +4119,6 @@ function intersection(left, right) {
     type: "intersection",
     left,
     right
-  });
-}
-var ZodRecord = /* @__PURE__ */ $constructor("ZodRecord", (inst, def) => {
-  $ZodRecord.init(inst, def);
-  ZodType.init(inst, def);
-  inst._zod.processJSONSchema = (ctx, json, params) => recordProcessor(inst, ctx, json, params);
-  inst.keyType = def.keyType;
-  inst.valueType = def.valueType;
-});
-function record(keyType, valueType, params) {
-  if (!valueType || !valueType._zod) {
-    return new ZodRecord({
-      type: "record",
-      keyType: string2(),
-      valueType: keyType,
-      ...normalizeParams(valueType)
-    });
-  }
-  return new ZodRecord({
-    type: "record",
-    keyType,
-    valueType,
-    ...normalizeParams(params)
   });
 }
 var ZodEnum = /* @__PURE__ */ $constructor("ZodEnum", (inst, def) => {
@@ -4597,18 +4348,6 @@ function readonly(innerType) {
     innerType
   });
 }
-var ZodLazy = /* @__PURE__ */ $constructor("ZodLazy", (inst, def) => {
-  $ZodLazy.init(inst, def);
-  ZodType.init(inst, def);
-  inst._zod.processJSONSchema = (ctx, json, params) => lazyProcessor(inst, ctx, json, params);
-  inst.unwrap = () => inst._zod.def.getter();
-});
-function lazy(getter) {
-  return new ZodLazy({
-    type: "lazy",
-    getter
-  });
-}
 var ZodCustom = /* @__PURE__ */ $constructor("ZodCustom", (inst, def) => {
   $ZodCustom.init(inst, def);
   ZodType.init(inst, def);
@@ -4620,27 +4359,11 @@ function refine(fn, _params = {}) {
 function superRefine(fn, params) {
   return _superRefine(fn, params);
 }
-function json(params) {
-  const jsonSchema = lazy(() => {
-    return union([string2(params), number2(), boolean2(), _null3(), array(jsonSchema), record(string2(), jsonSchema)]);
-  });
-  return jsonSchema;
+// ../node_modules/@hatch/space-sdk/index.ts
+function defineAction(spec) {
+  return spec;
 }
-// ../node_modules/@hatch/space-sdk/dist/server-contract.js
-var ACTION_BRAND = "@hatch/space-sdk/action/v1";
-var LEGACY_ACTION_BRAND = Symbol.for("@hatch/space-sdk/action");
-function createDefineAction() {
-  return function defineAction(spec) {
-    return {
-      __brand: ACTION_BRAND,
-      request: spec.request,
-      response: spec.response,
-      ...spec.description !== undefined ? { description: spec.description } : {},
-      ...spec.privileged !== undefined ? { privileged: spec.privileged } : {},
-      handler: spec.handler
-    };
-  };
-}
+
 // ../node_modules/drizzle-orm/entity.js
 var entityKind = Symbol.for("drizzle:entityKind");
 var hasOwnEntityKind = Symbol.for("drizzle:hasOwnEntityKind");
@@ -5254,6 +4977,20 @@ function bindIfParam(value, column) {
 var eq = (left, right) => {
   return sql`${left} = ${bindIfParam(right, left)}`;
 };
+function and(...unfilteredConditions) {
+  const conditions = unfilteredConditions.filter((c) => c !== undefined);
+  if (conditions.length === 0) {
+    return;
+  }
+  if (conditions.length === 1) {
+    return new SQL(conditions);
+  }
+  return new SQL([
+    new StringChunk("("),
+    sql.join(conditions, new StringChunk(" and ")),
+    new StringChunk(")")
+  ]);
+}
 
 // ../node_modules/drizzle-orm/sql/expressions/select.js
 function asc(column) {
@@ -5263,359 +5000,10 @@ function desc(column) {
   return sql`${column} desc`;
 }
 
-// ../node_modules/@hatch/space-sdk/dist/saved_product_lists.js
-var SAVED_PRODUCT_LISTS_OWNER_ONLY_CODE = "saved_product_lists_owner_only";
-var SAVED_PRODUCT_LISTS_UNAVAILABLE_BRAND = "@hatch/space-sdk/SavedProductListsUnavailableError/v1";
-
-class SavedProductListsUnavailableError extends Error {
-  __brand = SAVED_PRODUCT_LISTS_UNAVAILABLE_BRAND;
-  code = SAVED_PRODUCT_LISTS_OWNER_ONLY_CODE;
-  constructor(message = "Live saved products are available only to the Space owner", options) {
-    super(message, options);
-    this.name = "SavedProductListsUnavailableError";
-  }
-  static is(value) {
-    if (value instanceof SavedProductListsUnavailableError)
-      return true;
-    return typeof value === "object" && value !== null && value.__brand === SAVED_PRODUCT_LISTS_UNAVAILABLE_BRAND;
-  }
+// ../node_modules/drizzle-orm/sql/functions/aggregate.js
+function count(expression) {
+  return sql`count(${expression || sql.raw("*")})`.mapWith(Number);
 }
-var CHECKED_FIELDS = ["name", "price", "sale_price", "currency"];
-function sameSave(a, b) {
-  return a.product.citation_id !== undefined && a.product.citation_id === b.product.citation_id && a.product.url === b.product.url && a.savedAt !== null && a.savedAt === b.savedAt;
-}
-function mergeSavedProductListsCache(previous, next) {
-  if (!previous)
-    return next;
-  return {
-    lists: next.lists.map((list) => {
-      const earlier = previous.lists.find((candidate) => candidate.list === list.list);
-      if (!earlier)
-        return list;
-      return {
-        ...list,
-        items: list.items.map((item) => {
-          if (item.product.type !== "catalog" || item.price !== "saved" && item.price !== "refreshing") {
-            return item;
-          }
-          const checked = earlier.items.find((candidate) => (candidate.price === "current" || candidate.price === "cached") && sameSave(candidate, item));
-          if (!checked)
-            return item;
-          const product = { ...item.product };
-          for (const field of CHECKED_FIELDS) {
-            if (checked.product[field] === undefined)
-              delete product[field];
-            else
-              product[field] = checked.product[field];
-          }
-          return { ...item, product, price: "cached" };
-        })
-      };
-    })
-  };
-}
-
-// ../node_modules/@hatch/space-sdk/dist/saved_products_action.js
-var MAX_LISTS = 20;
-var MAX_LIST_NAME_BYTES = 256;
-var CACHE_TABLE = "hatch_saved_products";
-var IMAGE_KEY = /^saved-products\/[0-9a-f]{64}\.img$/;
-var IMAGE_CONTENT_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
-var MAX_COMMIT_ATTEMPTS = 5;
-var displayMessage = string2().refine((message) => message.trim().length > 0);
-var savedProductsMessagesSchema = object({
-  currentPrice: displayMessage,
-  lastCheckedPrice: displayMessage,
-  savedPrice: displayMessage,
-  snapshotNotice: displayMessage,
-  unavailableNotice: displayMessage,
-  ownerSharedCopyNotice: displayMessage
-});
-var ENGLISH_MESSAGES = {
-  currentPrice: "Current price",
-  lastCheckedPrice: "Last checked price",
-  savedPrice: "Saved price",
-  snapshotNotice: "These are the saved products from the owner's last visit; prices may have changed since.",
-  unavailableNotice: "Saved products aren't available in this copy.",
-  ownerSharedCopyNotice: "This is your shared copy. Open the original Space in Muse to see live saved products."
-};
-var SAVED_PRODUCTS_REQUEST_SCHEMA = object({}).strict();
-var PRODUCT_SCHEMA = object({
-  type: _enum(["catalog", "marketplace", "browser"]),
-  url: string2(),
-  name: string2(),
-  image_url: string2().nullable().optional(),
-  citation_id: string2().optional(),
-  product_id: string2().optional(),
-  provider: string2().optional(),
-  retailer_name: string2().optional(),
-  brand: string2().optional(),
-  price: string2().optional(),
-  sale_price: string2().optional(),
-  currency: string2().optional()
-}).catchall(json());
-var SAVED_PRODUCTS_RESPONSE_SCHEMA = object({
-  lists: array(object({
-    list: string2(),
-    missing: boolean2(),
-    items: array(object({
-      product: PRODUCT_SCHEMA,
-      image: string2().nullable(),
-      priceLabel: string2().nullable()
-    }))
-  })),
-  snapshotAt: string2().nullable(),
-  notice: string2().nullable()
-});
-function savedProductsActionFor() {
-  const defineAction = createDefineAction();
-  return function savedProductsAction(options) {
-    const configured = options?.messages;
-    const messages = configured === "en" ? ENGLISH_MESSAGES : authoredMessages(configured);
-    const selection = selectionOf(options);
-    return defineAction({
-      request: SAVED_PRODUCTS_REQUEST_SCHEMA,
-      response: SAVED_PRODUCTS_RESPONSE_SCHEMA,
-      description: "Returns the owner's saved product lists for this page: live for the owner, and the owner's last saved copy for anyone else.",
-      handler: (ctx) => readSavedProducts(ctx, selection, messages)
-    });
-  };
-}
-function authoredMessages(configured) {
-  const result = savedProductsMessagesSchema.safeParse(configured);
-  if (!result.success) {
-    throw new TypeError(`savedProductsAction requires messages: "en" for an English Space or all six display messages in the Space's language`);
-  }
-  return result.data;
-}
-function selectionOf(options) {
-  if (options.lists === undefined)
-    return { key: "declared", lists: [] };
-  const lists = [...options.lists];
-  if (lists.length === 0 || lists.length > MAX_LISTS) {
-    throw new TypeError("savedProductsAction takes 1 to 20 list names");
-  }
-  const encoder = new TextEncoder;
-  for (const name of lists) {
-    if (typeof name !== "string" || name.length === 0 || encoder.encode(name).length > MAX_LIST_NAME_BYTES) {
-      throw new TypeError("savedProductsAction takes list names of 1 to 256 UTF-8 bytes");
-    }
-  }
-  if (new Set(lists).size !== lists.length) {
-    throw new TypeError("savedProductsAction takes unique list names");
-  }
-  return { key: `lists:${JSON.stringify(lists)}`, lists };
-}
-async function readSavedProducts(ctx, selection, messages) {
-  const startedMs = Date.now();
-  let live;
-  try {
-    live = await ctx.tool.saved_product_lists(selection.lists);
-  } catch (error) {
-    if (!SavedProductListsUnavailableError.is(error))
-      throw error;
-    return savedCopy(ctx, selection, messages);
-  }
-  const lists = await commitLiveRead(ctx, selection, live, startedMs);
-  return {
-    lists: await publicLists(ctx, lists, { live: true, messages }),
-    snapshotAt: null,
-    notice: null
-  };
-}
-async function savedCopy(ctx, selection, messages) {
-  const ownerCopy = ctx.viewer?.source === "cloudflare" && ctx.viewer.isOwner === true;
-  const unavailable = { lists: [], snapshotAt: null, notice: ownerCopy ? messages.ownerSharedCopyNotice : messages.unavailableNotice };
-  const declared = ctx.savedProductLists;
-  const names = selection.lists.length === 0 ? declared : selection.lists;
-  if (declared === undefined || names === undefined || names.some((name) => !declared.includes(name))) {
-    return unavailable;
-  }
-  const db = ctx.db();
-  const row = await cacheTableExists(db) ? await readRow(db, selection) : null;
-  if (row === null)
-    return unavailable;
-  const saved = new Map(row.lists.lists.map((list) => [list.list, list]));
-  const lists = names.flatMap((name) => saved.get(name) ?? []);
-  if (lists.length === 0)
-    return unavailable;
-  return {
-    lists: await publicLists(ctx, { lists }, { live: false, messages }),
-    snapshotAt: row.readAt,
-    notice: ownerCopy ? messages.ownerSharedCopyNotice : messages.snapshotNotice
-  };
-}
-async function commitLiveRead(ctx, selection, live, startedMs) {
-  const db = ctx.db();
-  await db.run(sql`CREATE TABLE IF NOT EXISTS hatch_saved_products (
-      selection TEXT PRIMARY KEY NOT NULL,
-      revision INTEGER NOT NULL,
-      started_ms INTEGER NOT NULL,
-      read_at TEXT NOT NULL,
-      fingerprint TEXT NOT NULL,
-      lists TEXT NOT NULL
-    )`);
-  const readAt = new Date().toISOString();
-  const fresh = withoutPhotoUrls(live);
-  for (let attempt = 0;attempt < MAX_COMMIT_ATTEMPTS; attempt += 1) {
-    const row = await readRow(db, selection);
-    if (row !== null && row.startedMs > startedMs)
-      return row.lists;
-    const merged = mergeSavedProductListsCache(row?.lists, fresh);
-    const fingerprint = await fingerprintOf(merged);
-    const body = JSON.stringify(merged);
-    const committed = row === null ? await db.all(sql`INSERT INTO hatch_saved_products (selection, revision, started_ms, read_at, fingerprint, lists)
-              VALUES (${selection.key}, 1, ${startedMs}, ${readAt}, ${fingerprint}, ${body})
-              ON CONFLICT(selection) DO NOTHING RETURNING revision`) : await db.all(sql`UPDATE hatch_saved_products
-              SET revision = revision + 1, started_ms = ${startedMs}, read_at = ${readAt},
-                fingerprint = ${fingerprint}, lists = ${body}
-              WHERE selection = ${selection.key} AND revision = ${row.revision} RETURNING revision`);
-    if (committed.length === 0)
-      continue;
-    if (row?.fingerprint !== fingerprint)
-      ctx.invalidateQueries();
-    return merged;
-  }
-  throw new Error("the saved products cache kept changing during this read; try again");
-}
-async function cacheTableExists(db) {
-  const rows = await db.all(sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${CACHE_TABLE}`);
-  return rows.length > 0;
-}
-var STORED_ITEM = object({
-  product: PRODUCT_SCHEMA,
-  image: _null3(),
-  imageKey: string2().regex(IMAGE_KEY).nullable(),
-  imageVersion: string2().min(1).nullable(),
-  savedAt: string2().nullable(),
-  price: _enum(["current", "saved", "refreshing", "cached"])
-});
-var STORED_LISTS = object({
-  lists: array(object({ list: string2(), missing: boolean2(), items: array(STORED_ITEM) }))
-});
-var STORED_ROW = object({
-  revision: number2().int(),
-  started_ms: number2().int(),
-  read_at: string2(),
-  fingerprint: string2(),
-  lists: string2()
-});
-async function readRow(db, selection) {
-  const rows = await db.all(sql`SELECT revision, started_ms, read_at, fingerprint, lists FROM hatch_saved_products
-      WHERE selection = ${selection.key}`);
-  if (rows.length === 0)
-    return null;
-  const row = STORED_ROW.safeParse(rows[0]);
-  let lists;
-  try {
-    lists = row.success ? JSON.parse(row.data.lists) : undefined;
-  } catch {
-    lists = undefined;
-  }
-  const parsed = STORED_LISTS.safeParse(lists);
-  if (!row.success || !parsed.success) {
-    throw new Error("the saved products cache in this Space's database is unreadable");
-  }
-  return {
-    revision: row.data.revision,
-    startedMs: row.data.started_ms,
-    readAt: row.data.read_at,
-    fingerprint: row.data.fingerprint,
-    lists: parsed.data
-  };
-}
-function withoutPhotoUrls(lists) {
-  return {
-    lists: lists.lists.map((list) => ({
-      ...list,
-      items: list.items.map((item) => ({ ...item, image: null }))
-    }))
-  };
-}
-async function fingerprintOf(lists) {
-  const shown = lists.lists.map((list) => ({
-    list: list.list,
-    missing: list.missing,
-    items: list.items.map((item) => {
-      const { image_url: _expiring, ...product } = item.product;
-      return {
-        product,
-        imageKey: item.imageKey,
-        imageVersion: item.imageVersion,
-        savedAt: item.savedAt,
-        price: item.price === "current" || item.price === "cached" ? "checked" : "saved"
-      };
-    })
-  }));
-  const bytes = new TextEncoder().encode(canonicalJson(shown));
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-function canonicalJson(value) {
-  if (Array.isArray(value))
-    return `[${value.map(canonicalJson).join(",")}]`;
-  if (value !== null && typeof value === "object") {
-    const entries = Object.entries(value).filter(([, field]) => field !== undefined).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
-    return `{${entries.map(([key, field]) => `${JSON.stringify(key)}:${canonicalJson(field)}`).join(",")}}`;
-  }
-  return JSON.stringify(value);
-}
-async function publicLists(ctx, lists, { live, messages }) {
-  const photos = new Map;
-  const photo = (item) => {
-    const { imageKey: key, imageVersion: version } = item;
-    if (key === null || version === null)
-      return Promise.resolve(null);
-    const cacheKey = `${key}
-${version}`;
-    let url = photos.get(cacheKey);
-    if (url === undefined) {
-      url = live ? versionedUrl(ctx, key, version) : storedPhotoUrl(ctx, key);
-      photos.set(cacheKey, url);
-    }
-    return url;
-  };
-  return Promise.all(lists.lists.map(async (list) => ({
-    list: list.list,
-    missing: list.missing,
-    items: await Promise.all(list.items.map(async (item) => ({
-      product: item.product,
-      image: await photo(item),
-      priceLabel: priceLabel(item, live, messages)
-    })))
-  })));
-}
-async function storedPhotoUrl(ctx, key) {
-  const stored = await ctx.blobs.head(key);
-  if (stored === null || stored.key !== key || !IMAGE_CONTENT_TYPES.has(stored.contentType) || stored.size <= 0 || stored.etag.length === 0) {
-    return null;
-  }
-  return versionedUrl(ctx, key, stored.etag);
-}
-async function versionedUrl(ctx, key, version) {
-  const url = await ctx.blobs.getUrl(key);
-  const hash = url.indexOf("#");
-  const [base, fragment] = hash === -1 ? [url, ""] : [url.slice(0, hash), url.slice(hash)];
-  return `${base}${base.includes("?") ? "&" : "?"}v=${encodeURIComponent(version)}${fragment}`;
-}
-function priceLabel(item, live, messages) {
-  const { price, sale_price: sale } = item.product;
-  if (!price && !sale)
-    return null;
-  switch (item.price) {
-    case "current":
-      return live ? messages.currentPrice : messages.lastCheckedPrice;
-    case "cached":
-      return messages.lastCheckedPrice;
-    case "saved":
-    case "refreshing":
-      return messages.savedPrice;
-  }
-}
-
-// ../node_modules/@hatch/space-sdk/dist/index.js
-var defineAction = createDefineAction();
-var savedProductsAction = savedProductsActionFor();
 
 // ../node_modules/drizzle-orm/sqlite-core/foreign-keys.js
 class ForeignKeyBuilder {
@@ -6180,6 +5568,9 @@ var members = sqliteTable("members", {
   memberSince: text("member_since").notNull().default(""),
   zone: text("zone").notNull().default("Dumbbell Rack Area"),
   faceEnrolled: integer2("face_enrolled", { mode: "boolean" }).notNull().default(true),
+  photoFront: text("photo_front").notNull().default(""),
+  photoRight: text("photo_right").notNull().default(""),
+  photoLeft: text("photo_left").notNull().default(""),
   trackAcross: integer2("track_across", { mode: "boolean" }).notNull().default(true),
   scoringEnabled: integer2("scoring_enabled", { mode: "boolean" }).notNull().default(true),
   showOnLed: integer2("show_on_led", { mode: "boolean" }).notNull().default(true),
@@ -6188,10 +5579,11 @@ var members = sqliteTable("members", {
 var events = sqliteTable("events", {
   id: text("id").primaryKey(),
   timeLabel: text("time_label").notNull(),
+  verifiedMemberId: integer2("verified_member_id"),
   memberName: text("member_name").notNull(),
   zone: text("zone").notNull(),
   equip: text("equip").notNull(),
-  type: text("type", { enum: ["return", "missing", "restored"] }).notNull(),
+  type: text("type", { enum: ["take", "return", "missing", "restored"] }).notNull(),
   status: text("status", {
     enum: ["pending", "confirmed", "escalated"]
   }).notNull(),
@@ -6199,8 +5591,16 @@ var events = sqliteTable("events", {
   conf: real("conf").notNull(),
   dur: text("dur").notNull(),
   img: text("img").notNull().default("rack-closeup"),
+  clip: text("clip").notNull().default(""),
+  clipStart: real("clip_start"),
+  clipEnd: real("clip_end"),
   source: text("source").notNull().default("pipeline"),
   createdAt: integer2("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date)
+});
+var liveEventBatches = sqliteTable("live_event_batches", {
+  requestId: text("request_id").primaryKey(),
+  payload: text("payload").notNull(),
+  idsJson: text("ids_json").notNull()
 });
 var dailyLogs = sqliteTable("daily_logs", {
   id: integer2("id").primaryKey({ autoIncrement: true }),
@@ -6213,6 +5613,7 @@ var dailyLogs = sqliteTable("daily_logs", {
 });
 var evalRuns = sqliteTable("eval_runs", {
   id: integer2("id").primaryKey({ autoIncrement: true }),
+  runKey: text("run_key").unique(),
   sourceName: text("source_name").notNull(),
   videoName: text("video_name").notNull().default(""),
   rackFull: integer2("rack_full").notNull(),
@@ -6463,6 +5864,9 @@ var memberShape = object({
   memberSince: string2(),
   zone: string2(),
   faceEnrolled: boolean2(),
+  photoFront: string2(),
+  photoRight: string2(),
+  photoLeft: string2(),
   trackAcross: boolean2(),
   scoringEnabled: boolean2(),
   showOnLed: boolean2()
@@ -6470,15 +5874,19 @@ var memberShape = object({
 var eventShape = object({
   id: string2(),
   timeLabel: string2(),
+  verifiedMemberId: number2().nullable(),
   memberName: string2(),
   zone: string2(),
   equip: string2(),
-  type: _enum(["return", "missing", "restored"]),
+  type: _enum(["take", "return", "missing", "restored"]),
   status: _enum(["pending", "confirmed", "escalated"]),
   pts: number2(),
   conf: number2(),
   dur: string2(),
   img: string2(),
+  clip: string2(),
+  clipStart: number2().nullable(),
+  clipEnd: number2().nullable(),
   source: string2()
 });
 var dailyShape = object({
@@ -6516,28 +5924,118 @@ var evalRunSummaryShape = object({
   pushed: boolean2(),
   createdAt: string2()
 });
+function localDayKey(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+function formatDayLabel(key) {
+  const parts = key.split("-").map(Number);
+  const y = parts[0] ?? 0;
+  const m = parts[1] ?? 1;
+  const day = parts[2] ?? 1;
+  return new Date(y, m - 1, day).toLocaleDateString("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric"
+  });
+}
+function dayStatusLabel(events2, plus, minus) {
+  const scored = plus + minus;
+  if (events2 <= 0)
+    return "Quiet";
+  if (events2 >= 180)
+    return "Busy";
+  if (scored && plus / scored >= 0.78)
+    return "Peak day";
+  if (events2 <= 145)
+    return "Quiet";
+  return "Normal";
+}
+function buildDailyRollup(rows) {
+  const buckets = new Map;
+  for (const row of rows) {
+    const created = row.createdAt instanceof Date ? row.createdAt : new Date(row.createdAt);
+    const key = localDayKey(created);
+    const bucket = buckets.get(key) ?? { events: 0, plus: 0, minus: 0 };
+    bucket.events += 1;
+    if (row.status === "confirmed" && row.pts > 0)
+      bucket.plus += 1;
+    if (row.status === "confirmed" && row.pts < 0)
+      bucket.minus += 1;
+    buckets.set(key, bucket);
+  }
+  return [...buckets.entries()].sort((a, b) => b[0].localeCompare(a[0])).map(([key, bucket]) => {
+    const scored = bucket.plus + bucket.minus;
+    return {
+      dateLabel: formatDayLabel(key),
+      events: bucket.events,
+      plus: bucket.plus,
+      minus: bucket.minus,
+      rate: scored ? Math.round(1000 * bucket.plus / scored) / 10 : 0,
+      status: dayStatusLabel(bucket.events, bucket.plus, bucket.minus)
+    };
+  });
+}
+function eventView(e) {
+  return {
+    id: e.id,
+    timeLabel: e.timeLabel,
+    verifiedMemberId: e.verifiedMemberId ?? null,
+    memberName: e.memberName,
+    zone: e.zone,
+    equip: e.equip,
+    type: e.type,
+    status: e.status,
+    pts: e.pts,
+    conf: e.conf,
+    dur: e.dur,
+    img: e.img,
+    clip: e.clip ?? "",
+    clipStart: e.clipStart ?? null,
+    clipEnd: e.clipEnd ?? null,
+    source: e.source
+  };
+}
+var ledgerSummary = object({
+  total: number2(),
+  plus: number2(),
+  minus: number2(),
+  pending: number2(),
+  escalated: number2(),
+  zones: array(object({ name: string2(), events: number2(), open: number2(), pct: number2() }))
+});
 var stateResponse = object({
   seeded: boolean2(),
   settings: settingsShape.nullable(),
   members: array(memberShape),
   events: array(eventShape),
+  ledger: ledgerSummary,
   daily: array(dailyShape),
   evalRuns: array(evalRunSummaryShape)
 });
 var okResponse = object({ ok: literal(true) });
-async function loadState(ctx) {
+async function loadState(ctx, compact) {
   const db = ctx.db();
-  const pre = await db.select().from(settings);
-  const s0 = pre[0];
-  if (s0 && s0.graceSeconds === 120) {
-    await db.update(settings).set({ graceSeconds: 300, updatedAt: new Date }).where(eq(settings.id, s0.id));
-  }
-  const [sRows, mRows, eRows, dRows, rRows] = await Promise.all([
+  const eventsQuery = db.select().from(events).orderBy(desc(events.createdAt), desc(events.id)).$dynamic();
+  if (compact)
+    eventsQuery.limit(24);
+  const [sRows, mRows, eRows, rollupRows, rRows, zoneRows] = await Promise.all([
     db.select().from(settings),
     db.select().from(members).orderBy(desc(members.pts)),
-    db.select().from(events).orderBy(desc(events.createdAt)),
-    db.select().from(dailyLogs).orderBy(desc(dailyLogs.id)),
-    db.select().from(evalRuns).orderBy(desc(evalRuns.id)).limit(12)
+    eventsQuery,
+    db.select({
+      createdAt: events.createdAt,
+      status: events.status,
+      pts: events.pts
+    }).from(events),
+    db.select().from(evalRuns).orderBy(desc(evalRuns.id)).limit(12),
+    db.select({
+      name: events.zone,
+      total: count(),
+      plus: sql`count(case when ${events.pts} > 0 and ${events.status} = 'confirmed' then 1 end)`,
+      minus: sql`count(case when ${events.pts} < 0 and ${events.status} = 'confirmed' then 1 end)`,
+      pending: sql`count(case when ${events.status} = 'pending' then 1 end)`,
+      escalated: sql`count(case when ${events.status} = 'escalated' then 1 end)`
+    }).from(events).groupBy(events.zone)
   ]);
   const s = sRows[0];
   return {
@@ -6569,32 +6067,28 @@ async function loadState(ctx) {
       memberSince: m.memberSince,
       zone: m.zone,
       faceEnrolled: m.faceEnrolled,
+      photoFront: m.photoFront,
+      photoRight: m.photoRight,
+      photoLeft: m.photoLeft,
       trackAcross: m.trackAcross,
       scoringEnabled: m.scoringEnabled,
       showOnLed: m.showOnLed
     })),
-    events: eRows.map((e) => ({
-      id: e.id,
-      timeLabel: e.timeLabel,
-      memberName: e.memberName,
-      zone: e.zone,
-      equip: e.equip,
-      type: e.type,
-      status: e.status,
-      pts: e.pts,
-      conf: e.conf,
-      dur: e.dur,
-      img: e.img,
-      source: e.source
-    })),
-    daily: dRows.map((d) => ({
-      dateLabel: d.dateLabel,
-      events: d.events,
-      plus: d.plus,
-      minus: d.minus,
-      rate: d.rate,
-      status: d.status
-    })),
+    events: eRows.map(eventView),
+    ledger: {
+      total: zoneRows.reduce((sum, row) => sum + row.total, 0),
+      plus: zoneRows.reduce((sum, row) => sum + row.plus, 0),
+      minus: zoneRows.reduce((sum, row) => sum + row.minus, 0),
+      pending: zoneRows.reduce((sum, row) => sum + row.pending, 0),
+      escalated: zoneRows.reduce((sum, row) => sum + row.escalated, 0),
+      zones: zoneRows.map((row) => ({
+        name: row.name,
+        events: row.total,
+        open: row.pending + row.escalated,
+        pct: row.plus + row.minus ? 100 * row.plus / (row.plus + row.minus) : 0
+      }))
+    },
+    daily: buildDailyRollup(rollupRows),
     evalRuns: rRows.map((r) => ({
       id: r.id,
       sourceName: r.sourceName,
@@ -6613,37 +6107,6 @@ async function loadState(ctx) {
     }))
   };
 }
-var SEED_MEMBERS = [
-  { name: "Alex M.", tier: "Premium", pts: 120, returns: 96, missed: 4, recoveries: 24, rate: 98.4, color: "#1e4fe0" },
-  { name: "Jordan K.", tier: "Premium", pts: 105, returns: 84, missed: 5, recoveries: 19, rate: 96.1, color: "#0e9594" },
-  { name: "Taylor B.", tier: "Standard", pts: 95, returns: 78, missed: 7, recoveries: 15, rate: 94.8, color: "#7c5cd6" },
-  { name: "Casey D.", tier: "Standard", pts: 88, returns: 71, missed: 6, recoveries: 12, rate: 93.5, color: "#e07b1e" },
-  { name: "Morgan L.", tier: "Premium", pts: 81, returns: 66, missed: 5, recoveries: 11, rate: 93, color: "#0da678" },
-  { name: "Riley W.", tier: "Student", pts: 74, returns: 60, missed: 8, recoveries: 9, rate: 90.2, color: "#c2497c" },
-  { name: "Sam T.", tier: "Standard", pts: 69, returns: 57, missed: 6, recoveries: 8, rate: 91.7, color: "#4a6fa5" },
-  { name: "Jamie R.", tier: "Off-Peak", pts: 63, returns: 52, missed: 7, recoveries: 7, rate: 89.9, color: "#8a6d1e" },
-  { name: "Chris P.", tier: "Student", pts: 58, returns: 47, missed: 5, recoveries: 6, rate: 90.4, color: "#5b8c5a" },
-  { name: "Dana L.", tier: "Standard", pts: 52, returns: 43, missed: 6, recoveries: 5, rate: 88.6, color: "#a5542e" }
-];
-var SEED_EVENTS = [
-  { id: "EV-2481", timeLabel: "18:42", memberName: "Alex M.", zone: "Dumbbell Rack Area", equip: "Dumbbell 20 kg", type: "restored", status: "pending", pts: 1, conf: 0.97, dur: "2 min 05 s", img: "rack-closeup" },
-  { id: "EV-2480", timeLabel: "18:37", memberName: "Riley W.", zone: "Dumbbell Rack Area", equip: "Dumbbell 12.5 kg", type: "missing", status: "pending", pts: -1, conf: 0.93, dur: "grace expired", img: "gym-wide" },
-  { id: "EV-2479", timeLabel: "18:31", memberName: "Jordan K.", zone: "Barbell & Plate Area", equip: "Barbell 20 kg", type: "return", status: "confirmed", pts: 1, conf: 0.96, dur: "3 min 48 s", img: "rack-dark" },
-  { id: "EV-2478", timeLabel: "18:24", memberName: "Sam T.", zone: "Leg Press & Cable Area", equip: "Plate 25 kg", type: "missing", status: "escalated", pts: -1, conf: 0.91, dur: "grace expired", img: "gym-wide" },
-  { id: "EV-2477", timeLabel: "18:19", memberName: "Taylor B.", zone: "Dumbbell Rack Area", equip: "Dumbbell 17.5 kg", type: "return", status: "confirmed", pts: 1, conf: 0.98, dur: "1 min 52 s", img: "rack-closeup" },
-  { id: "EV-2476", timeLabel: "18:11", memberName: "Casey D.", zone: "Dumbbell Rack Area", equip: "Dumbbell 10 kg", type: "return", status: "confirmed", pts: 1, conf: 0.95, dur: "4 min 10 s", img: "rack-dark" },
-  { id: "EV-2475", timeLabel: "18:03", memberName: "Morgan L.", zone: "Barbell & Plate Area", equip: "Plate 15 kg", type: "return", status: "pending", pts: 1, conf: 0.94, dur: "2 min 37 s", img: "gym-wide" },
-  { id: "EV-2474", timeLabel: "17:56", memberName: "Jamie R.", zone: "Leg Press & Cable Area", equip: "Cable handle", type: "missing", status: "confirmed", pts: -1, conf: 0.92, dur: "grace expired", img: "rack-dark" }
-];
-var SEED_DAILY = [
-  { dateLabel: "Thu, Nov 26", events: 184, plus: 142, minus: 29, rate: 78, status: "Peak day" },
-  { dateLabel: "Wed, Nov 25", events: 171, plus: 131, minus: 27, rate: 76.6, status: "Normal" },
-  { dateLabel: "Tue, Nov 24", events: 168, plus: 126, minus: 30, rate: 75, status: "Normal" },
-  { dateLabel: "Mon, Nov 23", events: 159, plus: 124, minus: 24, rate: 78, status: "Normal" },
-  { dateLabel: "Sun, Nov 22", events: 142, plus: 113, minus: 19, rate: 79.6, status: "Quiet" },
-  { dateLabel: "Sat, Nov 21", events: 176, plus: 138, minus: 26, rate: 78.4, status: "Busy" },
-  { dateLabel: "Fri, Nov 20", events: 188, plus: 143, minus: 31, rate: 76.1, status: "Busy" }
-];
 var MEMBER_COLORS = [
   "#1e4fe0",
   "#0e9594",
@@ -6658,15 +6121,73 @@ var MEMBER_COLORS = [
 ];
 var Actions = {
   getState: defineAction({
-    description: "Loads the full console state: settings, members, events, daily history and recent evaluation runs.",
-    request: object({}),
+    description: "Loads console settings, members, history, ledger summary and recent runs.",
+    request: object({ compact: boolean2().default(false) }),
     response: stateResponse,
-    async handler(ctx) {
-      return loadState(ctx);
+    async handler(ctx, args) {
+      return loadState(ctx, args.compact);
+    }
+  }),
+  listEvents: defineAction({
+    description: "Searches the entire event ledger and returns a page.",
+    request: object({
+      offset: number2().int().min(0).default(0),
+      limit: number2().int().min(1).max(200).default(50),
+      search: string2().trim().max(160).default(""),
+      type: eventShape.shape.type.optional(),
+      status: eventShape.shape.status.optional()
+    }),
+    response: object({ events: array(eventShape), matched: number2() }),
+    async handler(ctx, args) {
+      const db = ctx.db();
+      const e = events;
+      const where = and(args.type ? eq(e.type, args.type) : undefined, args.status ? eq(e.status, args.status) : undefined, args.search ? sql`instr(lower(${e.memberName} || ' ' || ${e.equip} || ' ' || ${e.zone} || ' ' || ${e.id}), ${args.search.toLowerCase()}) > 0` : undefined);
+      const matched = db.select({ value: count() }).from(e).where(where).get()?.value ?? 0;
+      const rows = db.select().from(e).where(where).orderBy(desc(e.createdAt), desc(e.id)).limit(args.limit).offset(args.offset).all();
+      return { events: rows.map(eventView), matched };
+    }
+  }),
+  getEventClipSource: defineAction({
+    description: "Returns the original source and recorded evidence windows for an existing Lab event.",
+    request: object({ eventId: string2().regex(/^EV-\d+$/) }),
+    response: object({
+      videoName: string2(),
+      windows: array(object({ start: number2(), end: number2() })).min(1).max(2)
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db();
+      const event = db.select().from(events).where(eq(events.id, args.eventId)).get();
+      if (!event)
+        throw new Error("Event was not found.");
+      const batches = db.select().from(liveEventBatches).all();
+      for (const batch of batches) {
+        const ids = JSON.parse(batch.idsJson);
+        const index = ids.indexOf(args.eventId);
+        if (index < 0)
+          continue;
+        const payload = object({ videoName: string2().min(1), events: array(object({
+          windows: array(object({ start: number2(), end: number2() })).min(1).max(2).optional(),
+          clipStart: number2().optional(),
+          clipEnd: number2().optional()
+        })) }).parse(JSON.parse(batch.payload));
+        const saved = payload.events[index];
+        const start = saved?.clipStart ?? event.clipStart;
+        const end = saved?.clipEnd ?? event.clipEnd;
+        const windows = saved?.windows ?? (start != null && end != null ? [{ start, end }] : []);
+        if (!windows.length || windows.some((w) => w.start < 0 || w.end <= w.start || w.end > 86400)) {
+          throw new Error("The saved event has no usable source interval.");
+        }
+        return { videoName: payload.videoName, windows };
+      }
+      const legacyName = /^Live Lab output, pending frame verification \u00B7 (.+?)(?: \u00B7 carrying | \u00B7 Source excerpts | \u00B7 Matching pickup unresolved|$)/.exec(event.source)?.[1];
+      if (legacyName && event.clipStart != null && event.clipEnd != null && event.clipStart >= 0 && event.clipEnd > event.clipStart) {
+        return { videoName: legacyName, windows: [{ start: event.clipStart, end: event.clipEnd }] };
+      }
+      throw new Error("The original video reference is unavailable for this event.");
     }
   }),
   seedConsole: defineAction({
-    description: "Seeds the console once with the live backend rules and the Figma console dataset (members, events, daily history). No-op when data already exists.",
+    description: "Initializes the console rules without adding sample data. No-op when data already exists.",
     request: object({}),
     response: object({ seeded: boolean2() }),
     async handler(ctx) {
@@ -6695,23 +6216,6 @@ var Actions = {
         scoringMode: "Incentive-Only",
         updatedAt: new Date(now)
       });
-      for (const m of SEED_MEMBERS) {
-        await db.insert(members).values({ ...m });
-      }
-      const reversed = [...SEED_EVENTS].reverse();
-      for (let i = 0;i < reversed.length; i++) {
-        const e = reversed[i];
-        if (!e)
-          continue;
-        await db.insert(events).values({
-          ...e,
-          source: "pipeline",
-          createdAt: new Date(now - (reversed.length - i) * 60000)
-        });
-      }
-      for (const d of [...SEED_DAILY].reverse()) {
-        await db.insert(dailyLogs).values({ ...d });
-      }
       ctx.invalidateQueries();
       return { seeded: true };
     }
@@ -6764,7 +6268,7 @@ var Actions = {
       const db = ctx.db();
       const countRows = await db.select({ id: members.id }).from(members);
       const color = MEMBER_COLORS[countRows.length % MEMBER_COLORS.length] ?? "#68779a";
-      const inserted = await db.insert(members).values({ ...args, color, pts: 0, returns: 0, missed: 0, recoveries: 0, rate: 0 }).returning({ id: members.id });
+      const inserted = await db.insert(members).values({ ...args, faceEnrolled: false, color, pts: 0, returns: 0, missed: 0, recoveries: 0, rate: 0 }).returning({ id: members.id });
       const row = inserted[0];
       if (!row)
         throw new Error("addMember: insert returned no rows");
@@ -6776,12 +6280,58 @@ var Actions = {
     description: "Confirms or escalates a compliance event; the change is reflected on the Dashboard, Events page and audit ledger.",
     request: object({
       eventId: string2().min(1).max(20),
+      memberId: number2().int().positive().optional(),
       status: _enum(["pending", "confirmed", "escalated"])
     }),
     response: okResponse,
     async handler(ctx, args) {
       const db = ctx.db();
-      await db.update(events).set({ status: args.status }).where(eq(events.id, args.eventId));
+      db.transaction((tx) => {
+        const event = tx.select().from(events).where(eq(events.id, args.eventId)).get();
+        if (!event)
+          throw new Error("Event was not found.");
+        if (event.status === args.status)
+          return;
+        const confirm = args.status === "confirmed";
+        if (confirm && event.status !== "pending") {
+          throw new Error("This event was already reviewed. Refresh the Event Log.");
+        }
+        if (confirm && event.source.startsWith("Live Lab") && !event.clip) {
+          throw new Error("Review the saved video before confirming.");
+        }
+        const memberId = confirm ? args.memberId ?? event.verifiedMemberId : event.verifiedMemberId;
+        const settingsRow = tx.select().from(settings).where(eq(settings.id, 1)).get();
+        const ptsPlus = settingsRow?.ptsPlus ?? 1;
+        const needsVerifiedMember = confirm && event.source.startsWith("Live Lab") && (event.pts !== 0 || event.type === "return" || event.type === "missing");
+        if (needsVerifiedMember && !memberId) {
+          throw new Error("Select the member you verified on the footage, or escalate for review.");
+        }
+        let ledgerPts = event.pts;
+        if (confirm && event.source.startsWith("Live Lab") && event.type === "return" && ledgerPts === 0 && memberId) {
+          ledgerPts = ptsPlus;
+        }
+        if (memberId && (confirm || event.status === "confirmed")) {
+          const member = tx.select().from(members).where(eq(members.id, memberId)).get();
+          if (!member || confirm && !member.scoringEnabled)
+            throw new Error("This member is unavailable for scoring.");
+          const direction = confirm ? 1 : -1;
+          const returns = member.returns + (ledgerPts > 0 ? direction : 0);
+          const missed = member.missed + (ledgerPts < 0 ? direction : 0);
+          tx.update(members).set({
+            pts: member.pts + direction * ledgerPts,
+            returns,
+            missed,
+            rate: returns + missed ? Math.round(100 * returns / (returns + missed)) : 0
+          }).where(eq(members.id, memberId)).run();
+        }
+        const changed = tx.update(events).set({
+          status: args.status,
+          verifiedMemberId: memberId,
+          ...confirm && ledgerPts !== event.pts ? { pts: ledgerPts } : {}
+        }).where(and(eq(events.id, args.eventId), eq(events.status, event.status))).returning({ id: events.id }).get();
+        if (!changed)
+          throw new Error("This event was updated elsewhere. Refresh the Event Log.");
+      }, { behavior: "immediate" });
       ctx.invalidateQueries();
       return { ok: true };
     }
@@ -6951,6 +6501,7 @@ var Actions = {
   saveLiveRun: defineAction({
     description: "Stores a Live Model Lab browser run (real cam04cctv-v1 inference in the browser, mirrored pipeline) so it appears in Previous Runs alongside server evaluation runs.",
     request: object({
+      runKey: string2().uuid(),
       sourceName: string2().trim().min(1).max(200),
       videoName: string2().trim().max(200).default(""),
       rackFull: number2().int().min(4).max(120),
@@ -6980,6 +6531,9 @@ var Actions = {
     response: object({ runId: number2() }),
     async handler(ctx, args) {
       const db = ctx.db();
+      const existing = db.select({ id: evalRuns.id }).from(evalRuns).where(eq(evalRuns.runKey, args.runKey)).get();
+      if (existing)
+        return { runId: existing.id };
       const suppressed = Math.max(0, args.rawTransitions - args.heldTransitions);
       const mapped = args.events.map((e) => ({
         t: e.t,
@@ -6992,81 +6546,121 @@ var Actions = {
         scored: e.scored,
         note: e.note
       }));
-      const inserted = await db.insert(evalRuns).values({
-        sourceName: args.sourceName,
-        videoName: args.videoName,
-        rackFull: args.rackFull,
-        holdSeconds: args.holdSeconds,
-        graceSeconds: args.graceSeconds,
-        sampleCount: args.sampleCount,
-        durationSec: args.durationSec,
-        rawTransitions: args.rawTransitions,
-        heldTransitions: args.heldTransitions,
-        suppressed,
-        clamped: 0,
-        scoredPlus: args.scoredPlus,
-        scoredMinus: args.scoredMinus,
-        inconclusive: args.inconclusive,
-        pending: args.pending,
-        netPoints: args.netPoints,
-        eventsJson: JSON.stringify(mapped),
-        pushed: false
-      }).returning({ id: evalRuns.id });
-      const row = inserted[0];
-      if (!row)
-        throw new Error("saveLiveRun: insert returned no rows");
-      ctx.invalidateQueries();
-      return { runId: row.id };
+      try {
+        const inserted = await db.insert(evalRuns).values({
+          runKey: args.runKey,
+          sourceName: args.sourceName,
+          videoName: args.videoName,
+          rackFull: args.rackFull,
+          holdSeconds: args.holdSeconds,
+          graceSeconds: args.graceSeconds,
+          sampleCount: args.sampleCount,
+          durationSec: args.durationSec,
+          rawTransitions: args.rawTransitions,
+          heldTransitions: args.heldTransitions,
+          suppressed,
+          clamped: 0,
+          scoredPlus: args.scoredPlus,
+          scoredMinus: args.scoredMinus,
+          inconclusive: args.inconclusive,
+          pending: args.pending,
+          netPoints: args.netPoints,
+          eventsJson: JSON.stringify(mapped),
+          pushed: false
+        }).returning({ id: evalRuns.id });
+        const row = inserted[0];
+        if (!row)
+          throw new Error("saveLiveRun: insert returned no rows");
+        ctx.invalidateQueries();
+        return { runId: row.id };
+      } catch (error) {
+        const again = db.select({ id: evalRuns.id }).from(evalRuns).where(eq(evalRuns.runKey, args.runKey)).get();
+        if (again)
+          return { runId: again.id };
+        throw error;
+      }
     }
   }),
   pushLiveEvents: defineAction({
-    description: "Pushes operator-accepted scored events from a Live Model Lab browser run into the shared events ledger as Pending, with their browser track attribution (and merged ReID identity when the run's post-hoc merge assigned one), so confirming them updates the Dashboard and LED like any pipeline event.",
+    description: "Saves Lab TAKE, RETURN and MISSING proposals for review. Retrying a request reuses its event IDs.",
     request: object({
+      requestId: string2().uuid(),
       videoName: string2().trim().max(200).default(""),
       events: array(object({
         t: number2().min(0).max(86400),
-        kind: _enum(["RETURN", "MISSING"]),
+        kind: _enum(["TAKE", "RETURN", "MISSING"]),
         trackId: number2().int().nullable(),
         identity: string2().trim().max(12).nullable().default(null),
         durationSec: number2().nullable(),
-        points: number2().int().min(-10).max(10)
+        points: number2().int().min(-10).max(10),
+        slot: number2().int().min(0).max(31).nullable().optional(),
+        carryTime: number2().min(0).max(86400).nullable().optional(),
+        equipment: _enum(["dumbbell", "barbell"]).optional(),
+        windows: array(object({ start: number2().min(0).max(86400), end: number2().min(0).max(86400) })).min(1).max(2).optional(),
+        clipStart: number2().min(0).max(86400).optional(),
+        clipEnd: number2().min(0).max(86400).optional()
       })).min(1).max(200)
     }),
-    response: object({ created: number2() }),
+    response: object({ created: number2(), ids: array(string2()) }),
     async handler(ctx, args) {
       const db = ctx.db();
-      const existing = await db.select({ id: events.id }).from(events).orderBy(asc(events.id));
-      let maxNum = 2481;
-      for (const r of existing) {
-        const n = Number(r.id.replace("EV-", ""));
-        if (Number.isFinite(n) && n > maxNum)
-          maxNum = n;
-      }
-      const now = Date.now();
-      let created = 0;
-      for (const e of args.events) {
-        maxNum += 1;
-        const mm = Math.floor(e.t / 60);
-        const ss = Math.floor(e.t % 60);
-        await db.insert(events).values({
-          id: `EV-${maxNum}`,
-          timeLabel: `${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}`,
-          memberName: e.trackId !== null ? e.identity ? `${e.identity} \xB7 Track ${e.trackId} \xB7 Live Lab` : `Track ${e.trackId} \xB7 Live Lab` : "Unattributed (live lab)",
-          zone: "Dumbbell Rack Area",
-          equip: "Equipment \xB7 CAM 04 \xB7 browser model (dumbbell + barbell pool)",
-          type: e.kind === "RETURN" ? "return" : "missing",
-          status: "pending",
-          pts: e.points,
-          conf: 0.4,
-          dur: e.durationSec != null ? `${Math.floor(e.durationSec / 60)} min ${String(Math.round(e.durationSec % 60)).padStart(2, "0")} s` : "grace expired",
-          img: "rack-closeup",
-          source: `live lab \xB7 cam04cctv-v1 (browser)${args.videoName ? ` \xB7 ${args.videoName}` : ""}`,
-          createdAt: new Date(now + created * 1000)
-        });
-        created += 1;
-      }
+      const payload = JSON.stringify({ videoName: args.videoName, events: args.events });
+      const ids = db.transaction((tx) => {
+        const byId = tx.select().from(liveEventBatches).where(eq(liveEventBatches.requestId, args.requestId)).get();
+        if (byId) {
+          if (byId.payload !== payload)
+            throw new Error("This save request belongs to different events.");
+          return JSON.parse(byId.idsJson);
+        }
+        const byPayload = tx.select().from(liveEventBatches).where(eq(liveEventBatches.payload, payload)).get();
+        if (byPayload) {
+          tx.insert(liveEventBatches).values({
+            requestId: args.requestId,
+            payload,
+            idsJson: byPayload.idsJson
+          }).run();
+          return JSON.parse(byPayload.idsJson);
+        }
+        const existing = tx.select({ id: events.id }).from(events).all();
+        let maxNum = 2481;
+        for (const row of existing) {
+          const number = Number(row.id.replace("EV-", ""));
+          if (Number.isFinite(number))
+            maxNum = Math.max(maxNum, number);
+        }
+        const savedIds = [];
+        for (const event of args.events) {
+          const id = `EV-${++maxNum}`;
+          const clock = (time) => `${String(Math.floor(time / 60)).padStart(2, "0")}:${String(Math.floor(time % 60)).padStart(2, "0")}`;
+          tx.insert(events).values({
+            id,
+            timeLabel: clock(event.t),
+            memberName: event.trackId === null ? "Unattributed (live lab)" : `${event.identity ? event.identity + " \xB7 " : ""}Track ${event.trackId} \xB7 Live Lab`,
+            zone: "Dumbbell Rack Area",
+            equip: `${event.equipment ?? "Equipment"} \xB7 CAM 04 \xB7 Slot ${event.slot != null ? event.slot + 1 : "unknown"}`,
+            type: event.kind === "TAKE" ? "take" : event.kind === "RETURN" ? "return" : "missing",
+            status: "pending",
+            pts: event.kind === "TAKE" ? 0 : event.points,
+            conf: 0,
+            dur: event.durationSec != null ? `${Math.floor(event.durationSec / 60)} min ${String(Math.floor(event.durationSec % 60)).padStart(2, "0")} s` : "Awaiting return",
+            img: "",
+            clip: "",
+            clipStart: event.clipStart ?? null,
+            clipEnd: event.clipEnd ?? null,
+            source: `Live Lab output, pending frame verification \xB7 ${args.videoName}${event.carryTime != null ? ` \xB7 carrying ${event.kind === "RETURN" ? "STOP" : "START"} at ${clock(event.carryTime)}` : ""}${event.windows ? " \xB7 Source excerpts " + event.windows.map((w) => clock(w.start) + "\u2013" + clock(w.end)).join(", ") : ""}${event.kind === "RETURN" && event.points === 0 ? " \xB7 Matching pickup unresolved" : ""}`,
+            createdAt: new Date(Date.now() + savedIds.length)
+          }).run();
+          savedIds.push(id);
+        }
+        tx.insert(liveEventBatches).values({
+          requestId: args.requestId,
+          payload,
+          idsJson: JSON.stringify(savedIds)
+        }).run();
+        return savedIds;
+      }, { behavior: "immediate" });
       ctx.invalidateQueries();
-      return { created };
+      return { created: ids.length, ids };
     }
   })
 };

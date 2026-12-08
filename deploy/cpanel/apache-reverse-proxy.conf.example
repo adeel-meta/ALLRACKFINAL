@@ -1,0 +1,29 @@
+# cPanel VPS: expose the app on a subdomain without opening extra firewall ports.
+# Replace USER, subdomain, and port to match your compose bind (default 127.0.0.1:18082).
+#
+# 1. WHM → Include Editor → Pre VirtualHost Include → select the domain's Apache version.
+# 2. Paste and adjust, or use cPanel → Domains → domain → Redirects only if your host
+#    provides "Reverse Proxy" in Application Manager instead.
+#
+# Requires mod_proxy and mod_proxy_http (common on VPS; often disabled on shared hosting).
+
+<VirtualHost *:443>
+    ServerName console.yourdomain.com
+
+    SSLEngine on
+    # SSLCertificateFile / SSLCertificateKeyFile are usually managed by AutoSSL.
+
+    ProxyPreserveHost On
+    RequestHeader set X-Forwarded-Proto "https"
+    RequestHeader set X-Forwarded-Port "443"
+
+    ProxyPass / http://127.0.0.1:18082/
+    ProxyPassReverse / http://127.0.0.1:18082/
+
+    ProxyTimeout 600
+</VirtualHost>
+
+<VirtualHost *:80>
+    ServerName console.yourdomain.com
+    Redirect permanent / https://console.yourdomain.com/
+</VirtualHost>

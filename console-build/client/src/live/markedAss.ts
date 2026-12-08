@@ -1,5 +1,5 @@
 import { scaleSlotBoxes } from "./physicalSlots";
-import { NATIVE_H, NATIVE_W, trackColor, type LabZones, type PipelineOutput } from "./pipeline";
+import { NATIVE_H, NATIVE_W, pointInPolygon, trackColor, type LabZones, type PipelineOutput } from "./pipeline";
 
 const ASS_HEADER = (width: number, height: number) => {
   const size = Math.round(width / 72);
@@ -33,11 +33,27 @@ function polygon(points: Array<[number, number]>, hex: string, width: number, he
     + " l " + positions.slice(1).join(" ") + " " + positions[0] + "{\\p0}";
 }
 
-function label(text: string, x: number, y: number, hex = "#ffffff") {
-  return "{\\an7\\pos(" + Math.round(x) + "," + Math.round(y) + ")\\1c&H" + color(hex) + "&}" + text;
+function zoneFill(points: Array<[number, number]>, hex: string, width: number, height: number, opacity: number) {
+  if (points.length < 3) return "";
+  const positions = points.map(([x, y]) => Math.round(x) + " " + Math.round(y));
+  const alpha = Math.round((1 - opacity) * 255).toString(16).padStart(2, "0").toUpperCase();
+  return "{\\an7\\pos(0,0)\\clip(0,0," + width + "," + height
+    + ")\\p1\\1c&H" + color(hex) + "&\\1a&H" + alpha + "&\\bord0}m " + positions[0]
+    + " l " + positions.slice(1).join(" ") + " " + positions[0] + "{\\p0}";
 }
 
-export function buildMarkedAss(output: PipelineOutput, zones: LabZones, width: number, height: number, duration: number, sampleFps: number) {
+function label(text: string, x: number, y: number, hex = "#ffffff") {
+  const safe = text.replace(/[{}\\\r\n]/g, " ");
+  return "{\\an7\\pos(" + Math.round(x) + "," + Math.round(y) + ")\\1c&H" + color(hex) + "&}" + safe;
+}
+
+const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
+
+export function buildMarkedAss(output: PipelineOutput, zones: LabZones, width: number, height: number,
+  duration: number, sampleFps: number,
+  display: { showBoxes: boolean; showZones: boolean; steadyBoxes: boolean } = {
+    showBoxes: true, showZones: true, steadyBoxes: true,
+  }) {
   const lines = ASS_HEADER(width, height);
   const add = (layer: number, from: number, to: number, text: string) => {
     if (text && to - from > 0.01) lines.push("Dialogue: " + layer + "," + stamp(from) + "," + stamp(to) + ",Mark,,0,0,0,," + text);
@@ -46,33 +62,61 @@ export function buildMarkedAss(output: PipelineOutput, zones: LabZones, width: n
     points.map(([x, y]) => [x * width / NATIVE_W, y * height / NATIVE_H]);
   const drawBox = ([x, y, x1, y1]: [number, number, number, number], hex: string) =>
     polygon([[x,y], [x1,y], [x1,y1], [x,y1]], hex, width, height);
-  add(0, 0, duration, polygon(scale(zones.rackMain), "#f5a300", width, height));
-  add(0, 0, duration, polygon(scale(zones.rackCenter), "#12b886", width, height));
-  add(0, 0, duration, polygon(scale(zones.mirror), "#e5484d", width, height));
-
-  zones.machines?.forEach(zone => add(0, 0, duration, polygon(scale(zone.points), "#a78bfa", width, height)));
+  const rackMain = scale(zones.rackMain), rackCenter = scale(zones.rackCenter);
+  if (display.showZones) {
+    add(0, 0, duration, zoneFill(rackMain, "#f5a300", width, height, .10));
+    add(0, 0, duration, zoneFill(rackCenter, "#f5a300", width, height, .10));
+    add(0, 0, duration, zoneFill(scale(zones.mirror), "#e5484d", width, height, .12));
+    add(0, 0, duration, polygon(rackMain, "#f5a300", width, height));
+    add(0, 0, duration, polygon(rackCenter, "#f5a300", width, height));
+    add(0, 0, duration, polygon(scale(zones.mirror), "#e5484d", width, height));
+    const first = (points: Array<[number, number]>, title: string, hex: string) => {
+      if (points[0]) add(1, 0, duration, label(title, points[0][0] + 8, Math.max(18, points[0][1] - 8), hex));
+    };
+    first(rackMain, "RACK · MAIN", "#f5a300");
+    first(rackCenter, "RACK · CENTRE", "#f5a300");
+    first(scale(zones.mirror), "MIRROR · EXCLUDED", "#e5484d");
+    zones.machines?.forEach(zone => {
+      const points = scale(zone.points);
+      add(0, 0, duration, zoneFill(points, "#a78bfa", width, height, .12));
+      add(0, 0, duration, polygon(points, "#a78bfa", width, height));
+      first(points, zone.name, "#a78bfa");
+    });
+  }
   const slotBoxes = scaleSlotBoxes(output.physicalSlots ?? [], width, height);
   output.frames.forEach((frame, index) => {
     const end = Math.min(duration, output.frames[index + 1]?.t ?? duration, frame.t + 1 / sampleFps + 0.03);
-    if (frame.reused) {
-      add(3, frame.t, end, label("Fast scan: detection reused at " + frame.t.toFixed(2) + "s", 14, 14));
-      return;
-    }
-    add(3, frame.t, end, label("Observed " + frame.t.toFixed(2) + "s", 14, 14));
-    slotBoxes.forEach((box, si) => {
+    add(3, frame.t, end, label(frame.reused
+      ? "Fast scan: detection reused at " + frame.t.toFixed(2) + "s"
+      : "Observed " + frame.t.toFixed(2) + "s", 14, 14));
+    if (display.showZones) slotBoxes.forEach((box, si) => {
       const hex = frame.slotObservations?.[si] === "unknown" ? "#94a3b8" :
         frame.slotPending[si] ? "#f5a300" : frame.slotStates[si] ? "#34d399" : "#f87171";
       add(1, frame.t, end, drawBox(box, hex));
+      add(2, frame.t, end, label(String(si + 1), box[0] + 1, box[1] - 2, hex));
     });
-    for (const equipment of frame.equipment) {
-      add(1, frame.t, end, drawBox([equipment.x0, equipment.y0, equipment.x1, equipment.y1], "#b6f09c"));
+    if (frame.reused) return;
+    if (!display.showBoxes) return;
+    const equipment = display.steadyBoxes && frame.displayEquipment
+      ? frame.displayEquipment
+      : frame.equipment.map(det => ({ det, stale: false, observedAt: frame.t }));
+    for (const item of equipment) {
+      const det = item.det;
+      const cx = (det.x0 + det.x1) / 2, cy = (det.y0 + det.y1) / 2;
+      const onRack = pointInPolygon(cx, cy, rackMain) || pointInPolygon(cx, cy, rackCenter);
+      const hex = item.stale ? "#94a3b8" : onRack ? "#b6f09c" : "#ffb020";
+      add(1, frame.t, end, drawBox([det.x0, det.y0, det.x1, det.y1], hex));
+      add(2, frame.t, end, label(item.stale ? `Last seen ${clock(item.observedAt)}` :
+        `${det.cls === "barbell" ? "barbell " : ""}${Math.round(det.conf * 100)}%`,
+        det.x0, Math.max(13, det.y0 - 4), hex));
     }
     for (const person of frame.persons) {
       const id = output.trackIdentity[person.trackId];
       const group = output.identities.find(identity => identity.identity === id);
       const hex = trackColor(group?.trackIds[0] ?? person.trackId);
       add(1, frame.t, end, drawBox(person.box, hex));
-      add(2, frame.t, end, label((id ?? "T" + person.trackId) + (person.carrying ? " · Carrying" : ""),
+      add(2, frame.t, end, label((id ? `${id} · T${person.trackId}` : `Track ${person.trackId}`)
+        + (person.carrying ? " · CARRYING" : ""),
         person.box[0], Math.max(0, person.box[1] - width / 58), hex));
     }
   });

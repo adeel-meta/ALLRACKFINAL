@@ -3,6 +3,7 @@ from collections import Counter, defaultdict, deque
 from dataclasses import dataclass, field
 from functools import lru_cache
 import json
+import logging
 import math
 from pathlib import Path
 import statistics
@@ -35,6 +36,9 @@ MODEL_PATHS = ('weights/cam04cctv-v1.onnx', 'weights/yolov8n.onnx', 'models/yolo
 class Config:
     sampleFps: float = 1
     graceSeconds: int = GRACE
+    holdSeconds: int = HOLD
+    rackFull: int = FULL
+    confidence: float = RACK_CONF
     start: float = 0
     end: float | None = None
     slotBoxes: list | None = None
@@ -47,8 +51,14 @@ class Config:
     evidence: bool = True
 
     def __post_init__(self):
-        if not .5 <= self.sampleFps <= 5 or self.graceSeconds not in (30, GRACE):
-            raise ValueError('Invalid sampling rate or grace period.')
+        if not .5 <= self.sampleFps <= 5:
+            raise ValueError('Invalid sampling rate.')
+        for value, low, high in ((self.graceSeconds, 10, 900),
+                                 (self.holdSeconds, 0, 60), (self.rackFull, 1, 200)):
+            if type(value) is not int or not low <= value <= high:
+                raise ValueError('Invalid rack rules.')
+        if isinstance(self.confidence, bool) or not .01 <= self.confidence <= 1:
+            raise ValueError('Invalid detection confidence.')
         if not math.isfinite(self.start) or self.start < 0 or (self.end is not None and
                 (not math.isfinite(self.end) or self.end <= self.start)):
             raise ValueError('Invalid source time range.')
@@ -251,7 +261,8 @@ class RackPersistence:
 
 
 class SlotHistory:
-    def __init__(self):
+    def __init__(self, hold_seconds=HOLD):
+        self.hold_seconds = hold_seconds
         self.state = 'unknown'
         self.candidate = None
 
@@ -282,7 +293,7 @@ class SlotHistory:
             return None
         candidate['seconds'] += delta
         initial = self.state == 'unknown'
-        required = max(EMPTY, HOLD) if observed == 'empty' else 0 if initial else HOLD
+        required = max(EMPTY, self.hold_seconds) if observed == 'empty' else 0 if initial else self.hold_seconds
         if candidate['seconds'] + 1e-6 < required:
             return None
         self.state = observed
@@ -415,14 +426,23 @@ def identities_for(tracks, galleries, peers):
 
 def event_windows(event, events, duration, grace):
     start = event['t']
-    if event['kind'] == 'RETURN' and event['takeId'] is None:
-        return [dict(start=max(0, start-5), end=min(duration, start+5))]
+    # A RETURN has its own evidence clip, beginning at the placement. The TAKE
+    # clip can still show the pickup/holding period and its later outcome.
+    if event['kind'] == 'RETURN':
+        return [dict(start=start, end=min(duration, start+10))]
     take = next(e for e in events if e['kind'] == 'TAKE' and e['takeId'] == event['takeId'])
     related_return = next((e for e in events if e['kind'] == 'RETURN' and e['takeId'] == take['takeId']), None)
-    outcome = related_return if event['kind'] == 'TAKE' else event if event['kind'] == 'RETURN' else None
+    outcome = related_return if event['kind'] == 'TAKE' else None
     t = take['t']
     windows = [(t, min(t+10, outcome['t'] if outcome else duration))]
-    windows.append((outcome['t']-5, outcome['t']+5) if outcome else (t+grace, t+grace+10))
+    if outcome:
+        windows.append((outcome['t'], outcome['t']+10))
+    elif t + grace <= duration:
+        windows.append((t+grace, t+grace+10))
+    else:
+        # The clip ends before grace expires. Show its final ten seconds as
+        # open-take evidence without claiming that MISSING was adjudicated.
+        windows.append((max(t+10, duration-10), duration))
     result = []
     for a, b in windows:
         a, b = max(0, a), min(duration, b)
@@ -442,6 +462,8 @@ def score(transitions, frames, tracks, grace):
     times = [f['t'] for f in frames]
     last_pickup = {}
     take_seq = 0
+    seen_transitions = set()
+    unmatched_reviews = {}
 
     def expire(t):
         for take in active[:]:
@@ -461,6 +483,10 @@ def score(transitions, frames, tracks, grace):
 
     for transition in sorted(transitions, key=lambda item: item['t']):
         t, tid, slot = transition['t'], transition['trackId'], transition['slot']
+        key = (transition['kind'], t, tid, transition['item'])
+        if key in seen_transitions:
+            continue
+        seen_transitions.add(key)
         expire(t)
         ix = max(0, bisect_right(times, t)-1)
         slot_label = f'slot {slot+1}' if slot is not None else 'slot unknown'
@@ -492,7 +518,19 @@ def score(transitions, frames, tracks, grace):
                 event.update(takeId=take['event']['takeId'], durationSec=math.floor(t-take['t']+.5), points=1,
                              scored=True, note=f"Rack placement linked to take #{take['event']['takeId']}.")
             else:
-                event['note'] = 'Placement observed at the rack. The corresponding take could not be identified uniquely. Review before awarding points.'
+                event['note'] = 'Possible rack placement. The corresponding take could not be identified uniquely. Review the source footage before awarding points.'
+                # Simultaneous unknown-slot observations for one carrier are one
+                # review incident, not several claims of verified returns. Keep
+                # every item observation for audit; do not infer a quantity.
+                if slot is None:
+                    review_key = (t, tid)
+                    observation = dict(item=transition['item'], point=transition.get('point'),
+                                       confirmedAt=transition['confirmedAt'])
+                    if review_key in unmatched_reviews:
+                        unmatched_reviews[review_key]['observations'].append(observation)
+                        continue
+                    event['observations'] = [observation]
+                    unmatched_reviews[review_key] = event
         events.append(event)
     expire(times[-1])
     for take in active:
@@ -558,7 +596,7 @@ class VideoAnalysis:
         self.equipment_zones = [(zone['id'], np.asarray(zone['points'], np.float32)) for zone in config.equipmentZones]
         self.boxes = [tuple(value * (width if i % 2 == 0 else height) for i, value in enumerate(box))
                       for box in config.slotBoxes or []]
-        self.history = [SlotHistory() for _ in self.boxes]
+        self.history = [SlotHistory(config.holdSeconds) for _ in self.boxes]
         self.machine_behind = [any(cv2.intersectConvexConvex(np.asarray([(x0,y0),(x1,y0),(x1,y1),(x0,y1)], np.float32),
             cv2.convexHull(poly))[0] > 0 for poly in self.machines) for x0,y0,x1,y1 in self.boxes]
         self.persistence = RackPersistence(self.step)
@@ -674,7 +712,7 @@ class VideoAnalysis:
                 else:
                     self.agree[i] = 0
                     self.pending[i] += 1
-                    if self.pending[i] >= max(1, math.floor(HOLD / step + .5)):
+                    if self.pending[i] >= max(1, math.floor(self.config.holdSeconds / step + .5)):
                         self.pending[i] = 0
                         self.baseline[i] = occupied
                         self.confirmed += 1
@@ -687,7 +725,7 @@ class VideoAnalysis:
         # BoT-SORT consumes embeddings only for the high-confidence association pass.
         vectors = np.empty(len(features), dtype=object)
         vectors[:] = features
-        tracked = self.tracker.update(Boxes(array, rgb.shape[:2]), img=bgr, feats=vectors)
+        tracked = self.tracker.update(Boxes(array, rgb.shape[:2]), img=bgr, feats=vectors, timestamp=t)
         if not record:
             return []
         people = []
@@ -761,7 +799,7 @@ class VideoAnalysis:
         else:
             self.consecutive_skips = 0
             prepared = prepare(rgb)
-            all_dets = detect(session(0), rgb, prepared, RACK_CONF, ['dumbbell','weight_plate','barbell'])
+            all_dets = detect(session(0), rgb, prepared, self.config.confidence, ['dumbbell','weight_plate','barbell'])
             self.previous_detections = all_dets
         plates = [box_json(*d) for d in all_dets if d[1] == 'weight_plate']
         if self.config.equipmentOnly:
@@ -821,21 +859,21 @@ class VideoAnalysis:
         held = sum(any(intersection(d[0], p['box']) >= .6*area(d[0]) for p in people) for d in distinct)
         self.held += held
         count = len(distinct)-held
-        self.smooth.append(min(FULL,count))
+        self.smooth.append(min(self.config.rackFull,count))
         smooth = math.floor(statistics.median(self.smooth))
         if self.level is None:
             self.level = smooth
         if self.level != smooth:
             self.level_agree = 0
             self.level_hits += 1
-            if self.level_hits >= max(1, math.floor(HOLD/self.step+.5)):
+            if self.level_hits >= max(1, math.floor(self.config.holdSeconds/self.step+.5)):
                 self.level, self.level_hits = smooth, 0
         else:
             self.level_agree += 1
             if self.level_agree >= 2:
                 self.level_agree = self.level_hits = 0
         display = [box_json(*d) for d in equipment]
-        result = dict(t=t, reused=reused, rackRaw=min(FULL,count), rackDetected=len(in_zone), rackCounted=count,
+        result = dict(t=t, reused=reused, rackRaw=min(self.config.rackFull,count), rackDetected=len(in_zone), rackCounted=count,
              rackSmooth=smooth, rackHeld=self.level, slotsOccupied=sum(self.baseline), slotStates=list(self.baseline),
              slotPending=[bool(p) for p in self.pending], equipment=display, plates=plates,
              dumbbells=[d for d in display if d['cls']=='dumbbell'], barbellDets=[d for d in display if d['cls']=='barbell'],
@@ -880,7 +918,7 @@ class VideoAnalysis:
         stops = len(self.motion.events)-starts
         plus, minus = sum(e['points']==1 for e in events), sum(e['points']==-1 for e in events)
         diagnostics = dict(samples=len(frames), minDetected=min(detected), maxDetected=max(detected),
-            overFullFrames=sum(n>FULL for n in counted), detectedTransitions=sum(a!=b for a,b in zip(detected,detected[1:])),
+            overFullFrames=sum(n>self.config.rackFull for n in counted), detectedTransitions=sum(a!=b for a,b in zip(detected,detected[1:])),
             heldExcluded=self.held, dupesDropped=self.dedupe, minCounted=min(counted), maxCounted=max(counted),
             detectedMode=Counter(detected).most_common(1)[0][0], carryStarts=starts, carryStops=stops,
             carrierMode='person', trackCount=len(self.tracks), identityCount=len(identities),
@@ -986,6 +1024,7 @@ def process_video(video_path, config=None, *, clip_dir=None, render_dir=None, pr
         clip_dir = Path(clip_dir)
         clip_dir.mkdir(parents=True, exist_ok=True)
         clips = {}
+        result['evidenceErrors'] = []
         for index,event in enumerate(result['events']):
             if event['kind'] not in ('TAKE','RETURN','MISSING'):
                 continue
@@ -993,10 +1032,19 @@ def process_video(video_path, config=None, *, clip_dir=None, render_dir=None, pr
             if not windows:
                 continue
             key = tuple((w['start'],w['end']) for w in windows)
+            event['windows'] = windows
             if key not in clips:
                 filename = f'event-{index}.mp4'
-                encode_evidence(source,windows,clip_dir/filename,check_cancel)
+                try:
+                    encode_evidence(source,windows,clip_dir/filename,check_cancel)
+                except InterruptedError:
+                    raise
+                except Exception:
+                    logging.exception('Could not encode evidence for event %s', index)
+                    (clip_dir/filename).unlink(missing_ok=True)
+                    result['evidenceErrors'].append(index)
+                    continue
                 clips[key] = filename
-            event.update(clip=clips[key],windows=windows)
+            event['clip'] = clips[key]
     result['elapsedSeconds'] = round(time.monotonic()-started,3)
     return result

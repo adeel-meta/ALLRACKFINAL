@@ -1,7 +1,8 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
-import { Avatar, toast, type State } from "./shared";
+import { Avatar, memberHasPortraits, memberPhotoUrl, MEMBER_PORTRAIT_POSES, toast, type Member, type State } from "./shared";
+import { MemberPortraitCapture, PORTRAIT_POSES, type Portraits } from "./MemberPortraitCapture";
 
 
 function Switch({ label, sub, checked, onChange }: { label: string; sub: string; checked: boolean; onChange: (v: boolean) => void }) {
@@ -16,42 +17,162 @@ function Switch({ label, sub, checked, onChange }: { label: string; sub: string;
   );
 }
 
+async function checkPortraitService() {
+  const response = await fetch("/member-photos/health", { cache: "no-store", credentials: "same-origin" });
+  const status = await response.json().catch(() => null);
+  if (response.status === 401) throw new Error("Sign in to the operator console before saving portraits.");
+  if (!response.ok || status?.ok !== true || status?.version !== 1) {
+    throw new Error("This console server is out of date. Restart it with bash start-console.sh --restart, then refresh the page. Your existing member will remain available for portraits.");
+  }
+}
+
 export function MemberPage({ state, go }: { state: State; go: (p: string) => void }) {
   const queryClient = useQueryClient();
   const [name, setName] = useState("");
   const [nameErr, setNameErr] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
-  const [since, setSince] = useState("2026-11");
+  const [since, setSince] = useState(() => new Date().toISOString().slice(0, 7));
   const [tier, setTier] = useState<"Standard" | "Premium" | "Student" | "Off-Peak">("Standard");
   const [zone, setZone] = useState<"Dumbbell Rack Area" | "Barbell & Plate Area" | "Leg Press & Cable Area">("Dumbbell Rack Area");
   const [face, setFace] = useState(true);
   const [track, setTrack] = useState(true);
   const [scoring, setScoring] = useState(true);
   const [led, setLed] = useState(true);
-  const [photo, setPhoto] = useState<string | null>(null);
-  const photoRef = useRef<HTMLInputElement>(null);
+  const [portraits, setPortraits] = useState<Portraits | null>(null);
+  const [portraitUrls, setPortraitUrls] = useState<string[]>([]);
+  const portraitUrlsRef = useRef<string[]>([]);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [photoErr, setPhotoErr] = useState("");
+  const createdMemberIdRef = useRef<number | null>(null);
+  const [captureTargetId, setCaptureTargetId] = useState<number | null>(null);
+  const [pendingRepair, setPendingRepair] = useState<{ id: number; photos: Portraits } | null>(null);
+  const [profileMember, setProfileMember] = useState<Member | null>(null);
+  const [highlightMemberId, setHighlightMemberId] = useState<number | null>(null);
+  const autoSubmitAfterCapture = useRef(false);
+
+  useEffect(() => () => portraitUrlsRef.current.forEach(URL.revokeObjectURL), []);
+
+  useEffect(() => {
+    if (highlightMemberId === null) return;
+    const member = state.members.find(m => m.id === highlightMemberId);
+    if (!member) return;
+    setProfileMember(member);
+    if (member.photoFront && member.photoRight && member.photoLeft) setHighlightMemberId(null);
+  }, [state.members, highlightMemberId]);
+
+  const openPortraitCapture = () => {
+    void checkPortraitService()
+      .then(() => { setCaptureTargetId(null); setCameraOpen(true); })
+      .catch(error => setPhotoErr(error instanceof Error ? error.message : "Portrait service unavailable."));
+  };
+
+  const createMemberRecord = async () => {
+    if (createdMemberIdRef.current !== null) return createdMemberIdRef.current;
+    const member = await api.addMember({
+      name: name.trim(), tier, phone, email, memberSince: since, zone,
+      faceEnrolled: false, trackAcross: track, scoringEnabled: scoring, showOnLed: led,
+    });
+    createdMemberIdRef.current = member.id;
+    return member.id;
+  };
+
+  const savePortraits = async (memberId: number, photos: Portraits) => {
+    const body = new FormData();
+    for (const pose of PORTRAIT_POSES) body.append(pose, photos[pose], `${pose}.jpg`);
+    const response = await fetch(`/member-photos/${memberId}`, {
+      method: "POST", body, credentials: "same-origin",
+    });
+    if (!response.ok) {
+      const error = await response.json().catch(() => null);
+      throw new Error(error?.error ?? `Could not save member portraits (HTTP ${response.status}).`);
+    }
+    if ((await response.json()).ok !== true) throw new Error("Portrait upload was not acknowledged.");
+  };
+
+  const repair = useMutation({
+    mutationFn: async ({ id, photos }: { id: number; photos: Portraits }) => {
+      await checkPortraitService();
+      await savePortraits(id, photos);
+      return id;
+    },
+    onSuccess: id => {
+      setPendingRepair(null);
+      void queryClient.invalidateQueries({ queryKey: ["state"] });
+      toast(`Three portraits saved for member #${id}.`);
+    },
+    onError: error => toast(error instanceof Error ? error.message : "Could not save the portraits."),
+  });
+
+  const remove = useMutation({
+    mutationFn: (id: number) => api.deleteMember({ id }),
+    onSuccess: (_, id) => {
+      if (profileMember?.id === id) setProfileMember(null);
+      if (highlightMemberId === id) setHighlightMemberId(null);
+      if (createdMemberIdRef.current === id) createdMemberIdRef.current = null;
+      if (pendingRepair?.id === id) setPendingRepair(null);
+      void queryClient.invalidateQueries({ queryKey: ["state"] });
+      toast(`Member #${id} removed.`);
+    },
+    onError: error => toast(error instanceof Error ? error.message : "Could not remove the member."),
+  });
+
+  const receivePortraits = (captured: Portraits) => {
+    setCameraOpen(false);
+    if (captureTargetId !== null) {
+      const request = { id: captureTargetId, photos: captured };
+      setPendingRepair(request);
+      setCaptureTargetId(null);
+      repair.mutate(request);
+      return;
+    }
+    portraitUrlsRef.current.forEach(URL.revokeObjectURL);
+    const urls = PORTRAIT_POSES.map(pose => URL.createObjectURL(captured[pose]));
+    portraitUrlsRef.current = urls;
+    setPortraitUrls(urls);
+    setPortraits(captured);
+    setPhotoErr("");
+    if (autoSubmitAfterCapture.current && name.trim()) {
+      autoSubmitAfterCapture.current = false;
+      add.mutate(captured);
+    }
+  };
 
   const add = useMutation({
-    mutationFn: async () =>
-      await api.addMember({
-        name: name.trim(),
-        tier,
-        phone,
-        email,
-        memberSince: since,
-        zone,
-        faceEnrolled: face,
-        trackAcross: track,
-        scoringEnabled: scoring,
-        showOnLed: led,
-      }),
-    onSuccess: (d) => {
-      void queryClient.invalidateQueries({ queryKey: ["state"] });
-      toast(`${d.name} enrolled — now on the LED leaderboard at 0 points.`);
-      setName(""); setPhone(""); setEmail(""); setPhoto(null);
+    mutationFn: async (capturedPortraits?: Portraits) => {
+      if (face) await checkPortraitService();
+      const photos = capturedPortraits ?? portraits;
+      let id = createdMemberIdRef.current;
+      if (id === null) {
+        const member = await api.addMember({
+          name: name.trim(), tier, phone, email, memberSince: since, zone,
+          faceEnrolled: false, trackAcross: track, scoringEnabled: scoring, showOnLed: led,
+        });
+        id = member.id;
+        createdMemberIdRef.current = id;
+      }
+      if (face) {
+        if (!photos) throw new Error("Capture all three portraits before saving.");
+        await savePortraits(id, photos);
+      }
+      return { id, name: name.trim() };
     },
-    onError: (e) => toast(e instanceof Error ? e.message : "Could not add the member."),
+    onSuccess: (d) => {
+      setHighlightMemberId(d.id);
+      void queryClient.invalidateQueries({ queryKey: ["state"] });
+      toast(`${d.name} added${face ? " with three saved portraits" : ""} — 0 points.`);
+      createdMemberIdRef.current = null;
+      portraitUrlsRef.current.forEach(URL.revokeObjectURL);
+      portraitUrlsRef.current = [];
+      setPortraitUrls([]);
+      setPortraits(null);
+      setName(""); setPhone(""); setEmail("");
+    },
+    onError: (e) => {
+      const message = e instanceof Error ? e.message : "Could not add the member.";
+      setPhotoErr(createdMemberIdRef.current ? `Member #${createdMemberIdRef.current} was created, but portraits are not saved. Retry: ${message}` : message);
+      toast(message);
+    },
   });
 
   const submit = (ev: FormEvent) => {
@@ -61,14 +182,29 @@ export function MemberPage({ state, go }: { state: State; go: (p: string) => voi
       return;
     }
     setNameErr("");
-    add.mutate();
+    if (face && !portraits) {
+      setPhotoErr("");
+      autoSubmitAfterCapture.current = true;
+      void createMemberRecord()
+        .then(() => {
+          toast("Member record created — capture front, right and left portraits.");
+          openPortraitCapture();
+        })
+        .catch(error => {
+          autoSubmitAfterCapture.current = false;
+          const message = error instanceof Error ? error.message : "Could not create the member.";
+          setPhotoErr(message);
+          toast(message);
+        });
+      return;
+    }
+    setPhotoErr("");
+    add.mutate(undefined);
   };
 
-  const onPhoto = (f: File | undefined) => {
-    if (!f) return;
-    const url = URL.createObjectURL(f);
-    setPhoto(url);
-    toast("Photo attached for face enrollment (preview only — enrollment runs on the gym terminal).");
+  const onFaceEnrollmentChange = (enabled: boolean) => {
+    setFace(enabled);
+    if (enabled && !portraits && !cameraOpen && captureTargetId === null) openPortraitCapture();
   };
 
   return (
@@ -82,22 +218,20 @@ export function MemberPage({ state, go }: { state: State; go: (p: string) => voi
       <form onSubmit={submit}>
         <div className="grid-form">
           <div className="card">
-            <div className="card-head"><div><h3>Biometric Access</h3><p className="sub">Face reference used for person attribution</p></div></div>
+            <div className="card-head"><div><h3>Member portraits</h3><p className="sub">Guided photos for a clear member avatar</p></div></div>
             <div style={{ padding: "0 18px 18px" }}>
-              <label className="drop" style={{ padding: "22px 14px" }}>
-                <input ref={photoRef} type="file" accept="image/*" className="hidden" aria-label="Upload member photo"
-                  onChange={(e) => onPhoto(e.target.files?.[0])} />
-                {photo ? (
-                  <img src={photo} alt="Uploaded member photo preview" style={{ maxHeight: 170, margin: "0 auto", borderRadius: 10 }} />
-                ) : (
-                  <>
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="5" width="18" height="15" rx="2" /><circle cx="12" cy="12" r="3.4" /><path d="M8.5 5 10 3h4l1.5 2" /></svg>
-                    <b>Upload Member Photo</b><span>JPG or PNG · front-facing, good light</span>
-                  </>
-                )}
-              </label>
-              <Switch label="Face enrollment" sub="Required before scoring can be attributed" checked={face} onChange={setFace} />
-              <Switch label="Track across cameras" sub="ByteTrack temporary ID within a session" checked={track} onChange={setTrack} />
+              <button type="button" className="drop portrait-start" onClick={openPortraitCapture}>
+                {portraitUrls[0] ? <img src={portraitUrls[0]} alt="Front portrait avatar preview" />
+                  : <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><rect x="3" y="5" width="18" height="15" rx="2" /><circle cx="12" cy="12" r="3.4" /><path d="M8.5 5 10 3h4l1.5 2" /></svg>}
+                <b>{portraits ? "Retake guided portraits" : "Open camera · create avatar"}</b>
+                <span>Front → right → left · automatic capture when clear and steady</span>
+              </button>
+              {portraitUrls.length === 3 && <div className="portrait-preview" aria-label="Captured member portraits">
+                {portraitUrls.map((url, index) => <img src={url} key={url} alt={`${PORTRAIT_POSES[index]} pose`} />)}
+              </div>}
+              {photoErr && <p className="err" role="alert" style={{ color: "var(--red)", fontSize: 12, marginTop: 8 }}>{photoErr}</p>}
+              <Switch label="Face enrollment" sub="Stores three reference portraits; CAM 04 attribution still needs ReID and operator verification" checked={face} onChange={onFaceEnrollmentChange} />
+              <Switch label="Track across cameras" sub="ReID-assisted continuity; member name is confirmed by an operator" checked={track} onChange={setTrack} />
             </div>
           </div>
 
@@ -106,7 +240,7 @@ export function MemberPage({ state, go }: { state: State; go: (p: string) => voi
             <div style={{ padding: "0 18px 18px", display: "grid", gap: 13 }}>
               <div className="field">
                 <label htmlFor="mName">Full name</label>
-                <input id="mName" placeholder="e.g. Ahmed Raza"
+                <input id="mName" placeholder="Member's full name"
                   value={name} onChange={(e) => setName(e.target.value)} />
                 {nameErr && <p className="err">{nameErr}</p>}
               </div>
@@ -165,10 +299,10 @@ export function MemberPage({ state, go }: { state: State; go: (p: string) => voi
         </div>
 
         <div className="savebar">
-          <span>The member appears on the LED leaderboard and in event attribution as soon as they are added.</span>
+          <span>The member starts at 0 points. A name is attached to an event only after operator verification.</span>
           <span style={{ display: "flex", gap: 9 }}>
             <button type="button" className="btn ghost" onClick={() => go("dashboard")}>Cancel</button>
-            <button type="submit" className="btn" disabled={add.isPending}>+ Add Member</button>
+            <button type="submit" className="btn" disabled={add.isPending || repair.isPending}>+ Add Member</button>
           </span>
         </div>
       </form>
@@ -178,21 +312,82 @@ export function MemberPage({ state, go }: { state: State; go: (p: string) => voi
           <div><h3>Enrolled Members</h3><p className="sub">Currently scored by the pipeline</p></div>
           <span className="chip gray">{state.members.length} members</span>
         </div>
-        <div className="rows-head" style={{ gridTemplateColumns: "1.6fr .8fr .7fr .7fr .8fr" }}>
-          <span>Member</span><span>Tier</span><span>Returns</span><span>Missed</span><span style={{ textAlign: "right" }}>Points</span>
+        <div className="rows-head" style={{ gridTemplateColumns: "1.4fr .8fr .9fr .7fr .7fr .7fr .55fr" }}>
+          <span>Member</span><span>Tier</span><span>Portraits</span><span>Returns</span><span>Missed</span><span style={{ textAlign: "right" }}>Points</span><span />
         </div>
         <div>
           {state.members.map((m) => (
-            <div className="lrow" key={m.id} style={{ gridTemplateColumns: "1.6fr .8fr .7fr .7fr .8fr" }}>
-              <span className="who"><Avatar name={m.name} color={m.color} size={28} /><span>{m.name}</span></span>
+            <div key={m.id}>
+            <div className="lrow" style={{ gridTemplateColumns: "1.4fr .8fr .9fr .7fr .7fr .7fr .55fr" }}>
+              <button type="button" className="who" style={{ border: "none", background: "transparent", padding: 0, cursor: "pointer", textAlign: "left" }}
+                onClick={() => setProfileMember((current) => (current?.id === m.id ? null : m))}>
+                <Avatar name={m.name} color={m.color} size={36} src={memberPhotoUrl(m)} />
+                <span>{m.name} <small className="micro">#{m.id}</small></span>
+              </button>
               <span>{m.tier}</span>
+              <span>{m.photoFront && m.photoRight && m.photoLeft ? <span className="chip green">3 saved</span>
+                : <button type="button" className="btn ghost sm" disabled={repair.isPending} onClick={() => {
+                  if (pendingRepair?.id === m.id) { repair.mutate(pendingRepair); return; }
+                  void checkPortraitService().then(() => { setCaptureTargetId(m.id); setCameraOpen(true); })
+                    .catch(error => toast(error instanceof Error ? error.message : "Portrait service unavailable."));
+                }}>{pendingRepair?.id === m.id ? "Retry photos" : "Add portraits"}</button>}</span>
               <span>{m.returns}</span>
               <span>{m.missed}</span>
               <span className="pts pos" style={{ textAlign: "right" }}>{m.pts}</span>
+              <span style={{ textAlign: "right" }}>
+                <button
+                  type="button"
+                  className="btn ghost sm"
+                  disabled={remove.isPending || add.isPending}
+                  onClick={() => {
+                    if (!window.confirm(`Remove ${m.name} (#${m.id})? They will disappear from scoring and the LED board. Past events keep the name but no longer link to this profile.`)) return;
+                    remove.mutate(m.id);
+                  }}
+                >
+                  Delete
+                </button>
+              </span>
+            </div>
+            {profileMember?.id === m.id && (
+              <div style={{ padding: "12px 18px 16px", borderBottom: "1px solid var(--line)", display: "grid", gap: 12 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                  <Avatar name={m.name} color={m.color} size={72} src={memberPhotoUrl(m)} />
+                  <div>
+                    <b style={{ fontSize: 15 }}>{m.name}</b>
+                    <p className="sub" style={{ margin: "4px 0 0" }}>{m.tier} · {m.zone} · {m.returns} returns · {m.missed} missed</p>
+                  </div>
+                </div>
+                {memberHasPortraits(m) ? (
+                  <div className="portrait-preview" aria-label={`Portraits for ${m.name}`}>
+                    {MEMBER_PORTRAIT_POSES.map((pose) => {
+                      const url = memberPhotoUrl(m, pose);
+                      return url ? <img key={pose} src={url} alt={`${m.name} ${pose}`} /> : null;
+                    })}
+                  </div>
+                ) : (
+                  <p className="sub">No portraits saved yet — use Add portraits.</p>
+                )}
+              </div>
+            )}
             </div>
           ))}
         </div>
       </div>
+      {cameraOpen && (
+        <MemberPortraitCapture
+          onComplete={receivePortraits}
+          onClose={() => {
+            setCameraOpen(false);
+            setCaptureTargetId(null);
+            if (autoSubmitAfterCapture.current) {
+              autoSubmitAfterCapture.current = false;
+              if (createdMemberIdRef.current !== null) {
+                setPhotoErr(`Member #${createdMemberIdRef.current} was created — finish the three portraits or tap Add Member again to reopen the camera.`);
+              }
+            }
+          }}
+        />
+      )}
     </section>
   );
 }

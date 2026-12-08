@@ -4,7 +4,8 @@ import {
 Avatar,
 IMGS,
 downloadFile,
-memberColor,
+  memberColor,
+  memberPhotoUrl,
 statusChip,
 toast,
 type State,
@@ -104,7 +105,8 @@ export function Dashboard({ state }: { state: State }) {
             <div className="lrow ledger-row" key={e.id}>
               <span className="mono">{e.timeLabel}</span>
               <span><b style={{ display: "block", fontSize: 13 }}>{e.zone}</b><span style={{ color: "var(--muted)", fontSize: 12 }}>{e.equip}</span></span>
-              <span className="who"><Avatar name={e.memberName} color={memberColor(state, e.memberName)} size={28} /><span>{e.memberName}</span></span>
+              <span className="who"><Avatar name={e.memberName} color={memberColor(state, e.memberName)} size={28}
+                src={memberPhotoUrl(state.members.find((m) => m.id === e.verifiedMemberId))} /><span>{e.memberName}</span></span>
               <span>{statusChip(e.status)}</span>
               <span className={`pts col-num ${e.pts >= 0 ? "pos" : "neg"}`}>{e.pts >= 0 ? "+" : ""}{e.pts}</span>
             </div>

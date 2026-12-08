@@ -142,15 +142,47 @@ all-rack/
 - **INCONCLUSIVE, never an auto demerit,** when attribution is unreliable.
 - **'1–2 slots empty = non-compliant' is REJECTED** (SOW §5.5 grace applies; Cam 3 draft needs client confirmation).
 
-## Local PostgreSQL migration staging
+## Console database: PostgreSQL
 
-The target is the dedicated local database `ALLRACK`. Supply `PGHOST`, `PGPORT` and `PGUSER` through your local PostgreSQL setup. Use `~/.pgpass` or peer authentication. The following commands stage data in a new `operator_console` schema and refuse to replace an existing schema.
+The console uses the `operator_console` schema in local PostgreSQL database
+`allrack` (PC cluster 16/main, port 5433). SQLite is retained only as a migration
+source/backup. A missing or unreachable PostgreSQL database stops startup; it
+never falls back to a separate SQLite store.
+
+Set `DATABASE_URL=postgresql://USER:PASSWORD@127.0.0.1:5433/allrack` in
+`console-build/.env` for the source launcher and `console-export/.env` for the
+portable launcher. These files are ignored by Git; keep permissions at `0600`.
+Use a URL-encoded password. The migration helper also reads `console-build/.env`.
+
+For an existing SQLite console, stop its server before the final migration:
 
 ```bash
 python3 scripts/allrack-postgres.py stage --check
 python3 scripts/allrack-postgres.py stage
+python3 scripts/allrack-postgres.py verify
+bash start-console.sh
+```
+
+`stage` makes a consistent SQLite backup beside `console.db`, creates the six
+tables in one PostgreSQL transaction, preserves IDs, timestamps, numeric values
+and booleans, advances identity sequences, and checks every source field/row
+before commit. Repeating it succeeds without changes only if the source still
+matches; it refuses to overwrite divergent existing data. `verify` is for the
+cutover snapshot: new edits in PostgreSQL will naturally differ from SQLite.
+
+```bash
 (umask 077 && set -C && python3 scripts/allrack-postgres.py dump > allrack-console.dump)
 python3 scripts/allrack-postgres.py restore allrack-console.dump
 ```
 
-Restore expects a fresh target schema. Event clips are stored in `console-export/data/clips/` and need a separate filesystem backup. The current console still reads SQLite. Application cutover requires a verified PostgreSQL adapter and an authenticated connection to `ALLRACK`.
+Restore into a fresh target schema. Back up `console-export/data/clips/` and
+`console-export/data/member-photos/` separately; media files are not in Postgres.
+For Docker, pass a `DATABASE_URL` reachable from the frontend container (for the
+optional `postgres` compose service use hostname `postgres`, port `5432`).
+
+Settings saves grace, hold, count capacity, confidence and LED misses display.
+Evaluation uses those saved values and sends them to Python; opening a page or
+restarting does not rewrite grace. Physical calibration remains 32 slots and
+empty-slot evidence still requires at least ten seconds. Attribution/no-score
+safety policies and +1/−1 scoring remain fixed. Unimplemented digest, retention,
+export and notification automations are labelled unavailable in Settings.

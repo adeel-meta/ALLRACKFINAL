@@ -290,8 +290,13 @@ export function Evaluation({ state }: { state: State }) {
   calibRef.current = calib;
   const dragRef = useRef<{ zone: ZoneId; index: number } | null>(null);
   // Live pixels come from the backend's exact analyzed frame.
-  const full = 32, hold = 10, carryWindow = 5, carryHold = 3, rackConf = .25, personConf = .4;
-  const [grace, setGrace] = useState(state.settings?.graceSeconds === 30 ? 30 : 300);
+  const full = state.settings?.rackFull ?? 32, hold = state.settings?.holdSeconds ?? 10;
+  const carryWindow = 5, carryHold = 3, rackConf = state.settings?.confidence ?? .25, personConf = .4;
+  const [grace, setGrace] = useState(state.settings?.graceSeconds ?? 300);
+  useEffect(() => {
+    // A newly loaded settings row must replace the initial page fallback.
+    setGrace(state.settings?.graceSeconds ?? 300);
+  }, [state.settings?.graceSeconds]);
   const [personDetail, setPersonDetail] = useState(false);
   const [sampleFps, setSampleFps] = useState(1);
   const [skipUnchanged, setSkipUnchanged] = useState(false);
@@ -511,6 +516,9 @@ export function Evaluation({ state }: { state: State }) {
       const run = completedRun ?? output;
       if (run?.frames.some(frame => frame.reused)) throw new Error("Run with Fast scan off before saving event evidence.");
       if (!run || !videoMeta || !analysisIdRef.current) throw new Error("Keep the analysed video loaded to save event videos.");
+      if (run.events.some(event => canSaveEvent(event) && (!event.clip || !event.windows?.length))) {
+        throw new Error("An event has no real source video. It cannot be saved to the Event Log.");
+      }
       setEventSaveError("");
       if (!eventSaveRef.current) {
         const sources: string[] = [];
@@ -531,7 +539,7 @@ export function Evaluation({ state }: { state: State }) {
         if (!events.length) throw new Error("No TAKE, RETURN or MISSING events to save.");
         const payloadKey = `all-rack-live-event-batch:${videoName}:${events.map((e) =>
           `${e.kind}@${e.t.toFixed(2)}:${e.trackId ?? "x"}:${e.slot ?? "x"}`).join("|")}`;
-        let requestId = crypto.randomUUID();
+        let requestId: string = crypto.randomUUID();
         try {
           const stored = sessionStorage.getItem(payloadKey);
           if (stored) requestId = stored;
@@ -612,7 +620,11 @@ export function Evaluation({ state }: { state: State }) {
     setEventSaveError("");
     const video = videoRef.current;
     const file = sourceFileRef.current;
-    if (!file || !video || !videoMeta) { toast("Load a video first."); return; }
+    if (!file || !video || !videoMeta) {
+      runLockRef.current = false;
+      toast("Load a video first.");
+      return;
+    }
     await dismissBackendJob();
     stopRef.current = false;
     setProcessing(true);
@@ -637,7 +649,7 @@ export function Evaluation({ state }: { state: State }) {
     try {
       video.pause();
       const { id, result: out } = await analyzeUpload(file, {
-        sampleFps, graceSeconds: grace, skipUnchanged, personDetail, zones, slotBoxes: savedSlotBoxes,
+        sampleFps, graceSeconds: grace, holdSeconds: hold, rackFull: full, confidence: rackConf, skipUnchanged, personDetail, zones, slotBoxes: savedSlotBoxes,
         emptyReferences: savedSlotBoxes?.map(box => emptyRefs[referenceKey(box)] ?? null),
       }, controller.signal, async ({ frame, done, total, skipped, elapsedSeconds }, jobId) => {
         latestPreviewRequested = done;
@@ -671,7 +683,12 @@ export function Evaluation({ state }: { state: State }) {
       }, { retainJob: true });
       if (out.width !== w || out.height !== h) throw new Error("The backend and browser decoded different video dimensions.");
       completed = true;
-      const keepJobForEvidence = out.events.some(canSaveEvent) && out.skipped === 0;
+      const proposed = out.events.filter(canSaveEvent);
+      const evidenceReady = proposed.every(event => !!event.clip && !!event.windows?.length);
+      const keepJobForEvidence = proposed.length > 0 && evidenceReady && out.skipped === 0;
+      if (!evidenceReady) {
+        setEventSaveError("An event video could not be created. The analysis report is available, but no incomplete event was added to the Event Log.");
+      }
       if (keepJobForEvidence && id) {
         analysisIdRef.current = id;
         setBackendJobActive(true);
@@ -707,6 +724,9 @@ export function Evaluation({ state }: { state: State }) {
         events: out.events.map(({ t, kind, label, from, to, durationSec, points, scored, note }) =>
           ({ t, kind, label, from, to, durationSec, points, scored, note })),
       });
+      // The Event Log gets the exact source excerpts as soon as a run completes.
+      // These remain pending until an operator verifies the footage.
+      if (keepJobForEvidence) pushLive.mutate(out);
     } catch (e) {
       if (stopRef.current) {
         setRunNote("Stopped by operator. No partial results were saved.");
@@ -778,12 +798,16 @@ export function Evaluation({ state }: { state: State }) {
     const controller = new AbortController();
     exportAbortRef.current = controller;
     setExportLabel("Preparing marked video…");
+    // The analysis report is useful even if video encoding fails or is cancelled.
+    downloadResults();
     try {
       const source = sourceFileRef.current;
       if (!mediaSourceRef.current && source) mediaSourceRef.current = await stageSource(source, controller.signal);
       const media = mediaSourceRef.current;
       const blob = media && runZonesRef.current
-        ? await encodeMedia(media, "marked", controller.signal, { marks: buildMarkedAss(output, runZonesRef.current, videoMeta.w, videoMeta.h, videoMeta.dur, runFpsRef.current) })
+        ? await encodeMedia(media, "marked", controller.signal, { marks: buildMarkedAss(output,
+          readyZones(calibRef.current), videoMeta.w, videoMeta.h, videoMeta.dur, runFpsRef.current,
+          { showBoxes, showZones, steadyBoxes }) })
         : await recordMarkedVideo(
         video,
         overlay,
@@ -791,7 +815,7 @@ export function Evaluation({ state }: { state: State }) {
         output.events,
         videoMeta.w,
         videoMeta.h,
-        (frame) => drawOverlay(frame, videoMeta.w, videoMeta.h, idMap, true),
+        (frame) => drawOverlay(frame, videoMeta.w, videoMeta.h, idMap),
         (t, end) => setExportLabel(`Recording marked video ${fmtClock(t)} / ${fmtClock(end)}`),
         () => exportStopRef.current,
       );
@@ -799,10 +823,9 @@ export function Evaluation({ state }: { state: State }) {
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `${safe}-marked.webm`;
+      link.download = `${safe}-marked.${blob.type.startsWith("video/mp4") ? "mp4" : "webm"}`;
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 4000);
-      downloadResults();
       toast("Marked video and results downloaded.");
     } catch (error) {
       toast(exportStopRef.current ? "Marked video export cancelled." : error instanceof Error ? error.message : "Could not download the marked video.");
@@ -815,7 +838,8 @@ export function Evaluation({ state }: { state: State }) {
 
   const savableEvents = useMemo(() => {
     if (!output) return 0;
-    return output.events.filter((event, index) => canSaveEvent(event) && (verdicts[index] ?? "accepted") !== "rejected").length;
+    const eligible = output.events.filter((event, index) => canSaveEvent(event) && (verdicts[index] ?? "accepted") !== "rejected");
+    return eligible.some(event => !event.clip || !event.windows?.length) ? 0 : eligible.length;
   }, [output, verdicts]);
 
   // Detection funnel — shown when a run scores nothing, the exact
@@ -1040,10 +1064,10 @@ export function Evaluation({ state }: { state: State }) {
             <div style={{ padding: "0 18px 16px" }}>
               <div className="set-row"><div><b>Rack capacity (full)</b><span>Diagnostics only now — the total-count series on the timeline is clamped at this; events come from carrying transitions · the counted total still excludes held-in-hand items and double boxes · the funnel reports the total&apos;s numbers after a run for comparison</span></div>
                 <span className="num-input"><input type="number" aria-label="Rack capacity for this run" value={full} readOnly /><em>units</em></span></div>
-              <div className="set-row"><div><b>Flicker hold time</b><span>A physical slot needs this much continuous, visible evidence before a change is confirmed</span></div>
+              <div className="set-row"><div><b>Flicker hold time</b><span>Confirmation hold from Settings; empty-slot evidence still requires at least 10 seconds</span></div>
                 <span className="num-input"><input type="number" aria-label="Flicker hold time for this run" value={hold} readOnly /><em>sec</em></span></div>
               <div className="set-row"><div><b>Re-rack grace period</b><span>When this expires the TAKER scores −1 · whoever re-racks scores +1 whenever it happens — returns have no time limit</span></div>
-                <span className="num-input"><select aria-label="Grace period for this run" value={grace} onChange={(e) => setGrace(Number(e.target.value))}><option value={300}>300 s</option><option value={30}>30 s · test only</option></select></span></div>
+                <span className="num-input"><input type="number" min={10} max={900} step={1} aria-label="Grace period for this run" value={grace} onChange={(e) => setGrace(Number(e.target.value))} /></span></div>
               <div className="set-row"><div><b>Carrying window</b><span>Time window for associating carrying with nearby slot evidence</span></div>
                 <span className="num-input"><input type="number" aria-label="Carrying confirmation window in seconds" min={1} max={30} value={carryWindow} readOnly /><em>sec</em></span></div>
               <div className="set-row"><div><b>Carry-hold</b><span>New carrying state must hold this long · 1-sample gaps forgiven</span></div>
@@ -1058,7 +1082,7 @@ export function Evaluation({ state }: { state: State }) {
                 <label style={{ display: "inline-flex", gap: 6, alignItems: "center", flex: "none", fontSize: 12.5, fontWeight: 600 }}>
                   <input type="checkbox" aria-label="Skip unchanged frames during a run" checked={skipUnchanged} disabled={processing} onChange={(e) => setSkipUnchanged(e.target.checked)} /> Fast scan
                 </label></div>
-              <div className="set-row"><div><b>Rack confidence</b><span>cam04cctv-v1 equipment threshold — dumbbells and barbells (Python rack: 0.25)</span></div>
+              <div className="set-row"><div><b>Rack confidence</b><span>cam04cctv-v1 equipment threshold — saved in Settings and sent to Python</span></div>
                 <span className="num-input"><input type="number" aria-label="Rack detection confidence threshold" min={0.05} max={0.9} step={0.05} value={rackConf} readOnly /></span></div>
               <div className="set-row"><div><b>Person confidence</b><span>Person detector threshold (Python: 0.4, mirror fix)</span></div>
                 <span className="num-input"><input type="number" aria-label="Person detection confidence threshold" min={0.05} max={0.9} step={0.05} value={personConf} readOnly /></span></div>
@@ -1407,12 +1431,12 @@ export function Evaluation({ state }: { state: State }) {
               </div>
 
               <div className="card">
-                <div className="card-head"><div><h3>Save events and videos</h3><p className="sub">Review the saved evidence in the Event Log</p></div></div>
+                  <div className="card-head"><div><h3>Event videos</h3><p className="sub">Real source clips appear in the Event Log after analysis</p></div></div>
                 <div style={{ padding: "0 18px 18px", display: "grid", gap: 9 }}>
                   <p style={{ fontSize: 12.5, color: "var(--muted)", lineHeight: 1.6 }}>
                     {savedRunId ? `This run is saved as evaluation run #${savedRunId} (see Previous Runs). ` : "Saving this run to the console… "}
-                    Evidence includes up to 10 seconds after pickup and 10 seconds around a return or after grace expires. Available source footage determines each excerpt’s length.
-                    Keep this tab open until saving finishes. Lab output is pending frame verification.
+                    TAKE evidence shows the carrying start and a second excerpt at re-rack, grace expiry, or the video end while still open. RETURN clips start at the return. If no TAKE was detected, its pickup footage cannot be linked automatically. Available source footage determines each excerpt’s length.
+                    Source clips save automatically when analysis finishes. Keep this tab open until saving finishes. Lab output is pending frame verification.
                     A proposed +1 becomes final only after an operator confirms the return.
                     Download marked video saves the source with timestamped detections and event labels, plus the results CSV.
                   </p>
