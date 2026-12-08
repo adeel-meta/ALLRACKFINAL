@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { downloadFile, fmtClock } from "./shared";
+import { randomId } from "./randomId";
 import { buildEquipmentAss } from "./live/markedAss";
 import { encodeMedia } from "./live/media";
 import { analyzeUpload, type EquipmentSample } from "./live/backendAnalysis";
@@ -345,7 +346,7 @@ export function EquipmentVideo({
             <input aria-label="Equipment zone name" placeholder="Zone name" maxLength={80} value={zoneName} onChange={e => setZoneName(e.target.value)} />
             <select aria-label="Equipment zone type" value={zoneType} onChange={e => setZoneType((e.target.value as EquipmentZone["type"]))}><option value="bench">Bench</option><option value="machine">Machine</option><option value="plate_rack">Plate rack</option></select>
             <button className="btn sm" disabled={!zoneName.trim()} onClick={() => {
-              const id = crypto.randomUUID();
+              const id = randomId();
               setZones(old => [...old, {
                 id,
                 name: zoneName.trim(),

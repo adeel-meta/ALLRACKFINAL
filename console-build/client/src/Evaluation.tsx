@@ -9,6 +9,7 @@ import { recordMarkedVideo, seekVideo } from "./live/videoPlayback";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
+import { randomId } from "./randomId";
 import { downloadFile, fmtClock, toast, type State } from "./shared";
 import { MIRROR_POLY, NATIVE_H, NATIVE_W, RACK_CENTER, RACK_MAIN, pointInPolygon, scalePoly, trackColor,
   type FrameResult, type LabZones, type MachineZone, type LiveEvent, type PipelineOutput } from "./live/pipeline";
@@ -539,7 +540,7 @@ export function Evaluation({ state }: { state: State }) {
         if (!events.length) throw new Error("No TAKE, RETURN or MISSING events to save.");
         const payloadKey = `all-rack-live-event-batch:${videoName}:${events.map((e) =>
           `${e.kind}@${e.t.toFixed(2)}:${e.trackId ?? "x"}:${e.slot ?? "x"}`).join("|")}`;
-        let requestId: string = crypto.randomUUID();
+        let requestId: string = randomId();
         try {
           const stored = sessionStorage.getItem(payloadKey);
           if (stored) requestId = stored;
@@ -615,7 +616,7 @@ export function Evaluation({ state }: { state: State }) {
       return;
     }
     runLockRef.current = true;
-    liveRunKeyRef.current = crypto.randomUUID();
+    liveRunKeyRef.current = randomId();
     eventSaveRef.current = null;
     setEventSaveError("");
     const video = videoRef.current;
