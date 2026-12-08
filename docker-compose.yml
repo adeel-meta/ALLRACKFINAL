@@ -36,13 +36,14 @@ services:
     build:
       context: .
       dockerfile: console-export/Dockerfile
+    # Operator login and DATABASE_URL come from the server file, independent
+    # of any stale credentials exported in the deploy shell.
+    env_file:
+      - .env
     environment:
       CONSOLE_HOST: 0.0.0.0
-      DATABASE_URL: ${DATABASE_URL:-}
       BACKEND_INTERNAL_URL: http://backend:8000
       CONSOLE_LOCAL_PROXY: "1"
-      ALLRACK_OPERATOR_EMAIL: ${ALLRACK_OPERATOR_EMAIL:-}
-      ALLRACK_OPERATOR_PASSWORD: ${ALLRACK_OPERATOR_PASSWORD:-}
     ports:
       - "127.0.0.1:3001:8130"
     volumes:

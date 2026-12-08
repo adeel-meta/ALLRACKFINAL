@@ -41,7 +41,7 @@ POSTGRES_USER=allrack
 POSTGRES_PASSWORD=${pg_pass}
 DATABASE_URL=postgresql://allrack:${pg_pass}@postgres:5432/allrack
 ALLRACK_OPERATOR_EMAIL=${email}
-ALLRACK_OPERATOR_PASSWORD=${ops_pass}
+ALLRACK_OPERATOR_PASSWORD="${ops_pass}"
 EOF
   chmod 600 .env
   echo "Created .env (chmod 600)."
@@ -52,7 +52,7 @@ EOF
 
 set_operator() {
   local email="${1:-adeel@allrack.io}"
-  local pass="${2:-}"
+  local pass="${2:-}" generated_password=false
   if [[ ! -f .env ]]; then
     echo "Missing .env — run: bash deploy/cpanel/bootstrap-server.sh init YOUR_EMAIL" >&2
     exit 1
@@ -63,18 +63,27 @@ set_operator() {
       exit 1
     fi
     pass="$(openssl rand -hex 12)"
+    generated_password=true
   fi
   OPERATOR_EMAIL="$email" OPERATOR_PASS="$pass" python3 - <<'PY'
 import os
 from pathlib import Path
+
+
+def quote_env(value: str) -> str:
+    # Compose treats single-quoted dotenv values literally, including $ and !.
+    if "\n" in value or "\r" in value:
+        raise ValueError("Operator credentials must be a single line.")
+    return "'" + value.replace("'", "\\'") + "'"
+
 
 email = os.environ["OPERATOR_EMAIL"]
 password = os.environ["OPERATOR_PASS"]
 path = Path(".env")
 lines = path.read_text().splitlines()
 keys = {
-    "ALLRACK_OPERATOR_EMAIL": email,
-    "ALLRACK_OPERATOR_PASSWORD": password,
+    "ALLRACK_OPERATOR_EMAIL": quote_env(email),
+    "ALLRACK_OPERATOR_PASSWORD": quote_env(password),
 }
 seen = set()
 out = []
@@ -95,33 +104,36 @@ path.write_text("\n".join(out) + "\n")
 PY
   chmod 600 .env
   if docker compose version >/dev/null 2>&1; then
-    set -a
-    # shellcheck disable=SC1091
-    source .env
-    set +a
     docker compose up -d --force-recreate --no-deps frontend
-    sleep 2
-    echo "Frontend container env:"
-    docker compose exec -T frontend /usr/bin/env | grep '^ALLRACK_OPERATOR_' || true
     if command -v curl >/dev/null; then
-      local code body origin="http://127.0.0.1:18082"
-      body="$(curl -sS -X POST "$origin/operator/session" \
-        -H "Content-Type: application/json" \
-        -H "Origin: $origin" \
-        --data "{\"email\":\"$email\",\"password\":\"$pass\"}")" || body=""
-      if [[ "$body" == *'"authenticated":true'* ]]; then
-        echo "Login check on 127.0.0.1:18082: OK"
-      else
-        echo "Login check on 127.0.0.1:18082 failed: $body" >&2
-        echo "If this persists, run: docker compose logs --tail=30 frontend" >&2
+      local body origin="http://127.0.0.1:18082" verified=false
+      for attempt in {1..10}; do
+        body="$(OPERATOR_EMAIL="$email" OPERATOR_PASS="$pass" python3 -c \
+          'import json,os; print(json.dumps({"email":os.environ["OPERATOR_EMAIL"],"password":os.environ["OPERATOR_PASS"]}))' \
+          | curl -sS --max-time 5 -X POST "$origin/operator/session" \
+            -H "Content-Type: application/json" -H "Origin: $origin" --data-binary @-)" || body=""
+        if [[ "$body" == *'"authenticated":true'* ]]; then
+          verified=true
+          break
+        fi
+        sleep 1
+      done
+      if [[ "$verified" != true ]]; then
+        echo "Operator login check failed after frontend recreation. Check: docker compose logs --tail=30 frontend" >&2
+        return 1
       fi
+      echo "Operator login check on 127.0.0.1:18082: OK"
     fi
   else
     echo "Updated .env (Docker not available — restart frontend manually)." >&2
   fi
   echo "Operator sign-in:"
   echo "  email:    $email"
-  echo "  password: $pass"
+  if [[ "$generated_password" == true ]]; then
+    echo "  generated password: $pass"
+  else
+    echo "  password: the value you supplied"
+  fi
 }
 
 load_env() {
@@ -129,10 +141,20 @@ load_env() {
     echo "Missing .env — run: bash deploy/cpanel/bootstrap-server.sh init YOUR_EMAIL" >&2
     exit 1
   fi
+  local histexpand_was_on=false
+  if [[ $- == *H* ]]; then
+    histexpand_was_on=true
+    set +o histexpand
+  fi
   set -a
   # shellcheck disable=SC1091
-  source .env
+  # Operator values are read by Compose env_file; do not evaluate their
+  # quoting or special characters in this shell.
+  source <(sed '/^ALLRACK_OPERATOR_\(EMAIL\|PASSWORD\)=/d' .env)
   set +a
+  if [[ "$histexpand_was_on" == true ]]; then
+    set -o histexpand
+  fi
   if [[ -z "${POSTGRES_PASSWORD:-}" || "${POSTGRES_PASSWORD}" == change-me* ]]; then
     echo "Set POSTGRES_PASSWORD in .env (or run init)." >&2
     exit 1

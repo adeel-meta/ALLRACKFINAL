@@ -58,11 +58,8 @@ For Docker, set:
 DATABASE_URL=postgresql://allrack:YOUR_POSTGRES_PASSWORD@postgres:5432/allrack
 ```
 
-Load env for compose:
-
-```bash
-set -a && source .env && set +a
-```
+Docker Compose reads `.env` automatically. Do not source it in the shell;
+operator passwords may contain characters with shell meanings.
 
 ## 4. PostgreSQL data
 
@@ -94,7 +91,6 @@ If you have no SQLite seed, copy `console-export/data/console.db` from your dev 
 
 ```bash
 cd ~/all-rack
-set -a && source .env && set +a
 docker compose --profile postgres up -d --build
 docker compose ps
 curl -sS -o /dev/null -w "%{http_code}\n" http://127.0.0.1:18082/
@@ -130,10 +126,12 @@ Set in `.env` if cookie/proxy checks fail behind HTTPS:
 CONSOLE_LOCAL_PROXY=1
 ```
 
-Rebuild/restart frontend after changing env:
+After changing operator email or password in `.env`, **recreate** the frontend
+and verify login. The script below writes the server `.env` and performs a
+local login check without printing an explicit password:
 
 ```bash
-docker compose up -d --build frontend
+bash deploy/cpanel/set-operator.sh adeel@allrack.io 'YourNewPassword'
 ```
 
 ## 7. Updates
@@ -141,7 +139,6 @@ docker compose up -d --build frontend
 ```bash
 cd ~/all-rack
 # upload new tarball, extract over tree (keep .env and console-export/data)
-set -a && source .env && set +a
 docker compose --profile postgres up -d --build
 ```
 
@@ -149,6 +146,7 @@ docker compose --profile postgres up -d --build
 
 | Symptom | Check |
 |---------|--------|
+| **Operator credentials did not match** | Server password is whatever is in **server** `.env`, not your laptop. Run `bash deploy/cpanel/set-operator.sh YOUR_EMAIL 'YOUR_PASSWORD'` on the server, then sign in with that exact pair. `init` / `all` generate a **random** password — save the printed value or reset with `set-operator`. |
 | Console won’t start | `docker compose logs frontend` — almost always `DATABASE_URL` or Postgres down |
 | 502 from subdomain | Apache proxy target must be `127.0.0.1:18082`; `docker compose ps` |
 | Video analysis fails | `docker compose logs backend`; need RAM; first run downloads Torch CPU wheels inside image |
