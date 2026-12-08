@@ -648,14 +648,13 @@ export function Evaluation({ state }: { state: State }) {
     runFpsRef.current = sampleFps;
     const { w, h } = videoMeta;
     let previewActive = true;
-    let latestPreviewRequested = 0;
+    let lastPreviewDrawn = 0;
     try {
       video.pause();
       const { id, result: out } = await analyzeUpload(file, {
         sampleFps, graceSeconds: grace, holdSeconds: hold, rackFull: full, confidence: rackConf, skipUnchanged, personDetail, zones, slotBoxes: savedSlotBoxes,
         emptyReferences: savedSlotBoxes?.map(box => emptyRefs[referenceKey(box)] ?? null),
       }, controller.signal, async ({ frame, done, total, skipped, elapsedSeconds }, jobId) => {
-        latestPreviewRequested = done;
         const pace = elapsedSeconds / done;
         paceRef.current = pace;
         setRunNote(`Python analysis · ${sampleFps} fps`);
@@ -663,23 +662,27 @@ export function Evaluation({ state }: { state: State }) {
           etaSec: Math.round(pace*(total-done)) });
         try {
           const response = await analysisPreview(jobId, done, controller.signal);
+          if (!response) return;
           const bitmap = await createImageBitmap(await response.blob());
           try {
-            if (!previewActive || controller.signal.aborted || done !== latestPreviewRequested) return;
+            if (!previewActive || controller.signal.aborted || done <= lastPreviewDrawn) return;
             const canvas = livePreviewRef.current;
             if (!canvas) return;
             if (canvas.width !== w) canvas.width = w;
             if (canvas.height !== h) canvas.height = h;
             const context = canvas.getContext("2d");
             if (!context) throw new Error("Video preview canvas unavailable.");
+            // A newer request may still be in flight. Display this matching
+            // sample as long as it advances the last image actually painted.
             context.drawImage(bitmap, 0, 0, w, h);
+            lastPreviewDrawn = done;
             setLiveFrame(frame);
             drawOverlay(frame, w, h);
           } finally {
             bitmap.close();
           }
         } catch (error) {
-          if (previewActive && !controller.signal.aborted && done === latestPreviewRequested) {
+          if (previewActive && !controller.signal.aborted && done > lastPreviewDrawn) {
             setRunNote(error instanceof Error ? `Preview unavailable: ${error.message}` : "Preview unavailable.");
           }
         }

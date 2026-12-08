@@ -1,5 +1,6 @@
 """Local video jobs. The authenticated console proxies this loopback service."""
 from concurrent.futures import ThreadPoolExecutor
+from collections import OrderedDict
 from dataclasses import dataclass, field
 import json
 import logging
@@ -19,6 +20,7 @@ router = APIRouter(prefix='/api/video-analysis')
 executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='allrack-video')
 lock = Lock()
 MAX_BYTES = 1024**3
+PREVIEW_HISTORY = 32
 
 
 @dataclass
@@ -29,7 +31,7 @@ class Job:
     status: str = 'created'
     cancelled: Event = field(default_factory=Event)
     progress: dict = field(default_factory=dict)
-    preview: tuple[int, bytes] | None = None
+    previews: OrderedDict[int, bytes] = field(default_factory=OrderedDict)
     error: str | None = None
     received_bytes: int = 0
     total_bytes: int | None = None
@@ -112,6 +114,15 @@ async def create(request: Request):
     return {'id': key}
 
 
+def remember_preview(job, done, jpeg):
+    # The browser polls progress and fetches JPEGs asynchronously. Keep a
+    # bounded history so a newer sample does not invalidate an in-flight URL.
+    with lock:
+        job.previews[done] = jpeg
+        while len(job.previews) > PREVIEW_HISTORY:
+            job.previews.popitem(last=False)
+
+
 def run(job):
     from backend.pipeline.all_rack_pipeline import process_video
 
@@ -123,7 +134,7 @@ def run(job):
         job.progress = dict(frame=frame, done=done, total=total, skipped=skipped, elapsedSeconds=elapsed)
 
     def preview(done, jpeg):
-        job.preview = (done, jpeg)
+        remember_preview(job, done, jpeg)
 
     try:
         result = process_video(job.directory/'source',job.config,clip_dir=job.directory/'clips',
@@ -215,10 +226,11 @@ async def status(key: str):
 @router.get('/jobs/{key}/preview/{done}')
 async def preview(key: str, done: int):
     job = get_job(key)
-    current = job.preview
-    if current is None or current[0] != done:
-        raise HTTPException(409, 'Preview frame has advanced; request the latest sample.')
-    return Response(current[1], media_type='image/jpeg',
+    with lock:
+        jpeg = job.previews.get(done)
+    if jpeg is None:
+        raise HTTPException(409, 'Preview sample is not available in the recent frame history.')
+    return Response(jpeg, media_type='image/jpeg',
                     headers={'Cache-Control': 'no-store', 'X-Analysis-Sample': str(done)})
 
 

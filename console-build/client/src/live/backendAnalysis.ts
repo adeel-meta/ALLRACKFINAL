@@ -89,9 +89,13 @@ export function analysisClip(id: string, name: string) {
 
 /** Pixels and progress row are produced from the same decoded sample. */
 export async function analysisPreview(id: string, done: number, signal: AbortSignal) {
-  return checked(await fetch(`${path}/jobs/${id}/preview/${done}`, {
+  const response = await fetch(`${path}/jobs/${id}/preview/${done}`, {
     signal, cache: "no-store",
-  }));
+  });
+  // This sample may have aged out of the server's bounded preview buffer.
+  // Analysis is still healthy; wait for the next progress sample.
+  if (response.status === 409) return null;
+  return checked(response);
 }
 
 type BackendResult = PipelineOutput & { width: number; height: number; duration: number; elapsedSeconds: number; skipped: number };

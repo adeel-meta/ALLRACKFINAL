@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { analyzeUpload } from "../src/live/backendAnalysis";
+import { analysisPreview, analyzeUpload } from "../src/live/backendAnalysis";
 
 test("a large upload sends ordered chunks into one analysis job", async () => {
   const original = globalThis.fetch;
@@ -162,4 +162,30 @@ test("upload timeout gives a restart instruction without retrying the uncertain 
       new AbortController().signal, () => {})).rejects.toThrow("timed out after 3 minutes");
     expect(puts).toBe(1);
   } finally { globalThis.fetch = originalFetch; timeout.mockRestore(); }
+});
+
+
+test("an expired preview is transient while a later matching sample remains displayable", async () => {
+  const original = globalThis.fetch;
+  const calls: string[] = [];
+  globalThis.fetch = async (input) => {
+    calls.push(String(input));
+    if (String(input).endsWith("/preview/1")) return Response.json({ detail: "Preview sample expired" }, { status: 409 });
+    return new Response("jpeg bytes", { headers: { "Content-Type": "image/jpeg" } });
+  };
+  try {
+    const signal = new AbortController().signal;
+    expect(await analysisPreview("a".repeat(32), 1, signal)).toBeNull();
+    const later = await analysisPreview("a".repeat(32), 4, signal);
+    expect(await later?.text()).toBe("jpeg bytes");
+    expect(calls).toHaveLength(2);
+  } finally { globalThis.fetch = original; }
+});
+
+test("preview service failures remain visible instead of being treated as expired samples", async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => Response.json({ detail: "Preview service unavailable" }, { status: 503 });
+  try {
+    await expect(analysisPreview("a".repeat(32), 1, new AbortController().signal)).rejects.toThrow("Preview service unavailable");
+  } finally { globalThis.fetch = original; }
 });
