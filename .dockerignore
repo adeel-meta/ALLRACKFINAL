@@ -1,9 +1,42 @@
-**
-!backend/
-!backend/Dockerfile
-!backend/app.py
-!backend/native_infer.py
-!backend/requirements.txt
-!backend/static/
-!backend/static/**
-!model-manifest.json
+# Git / secrets / caches
+.git
+.gitignore
+.env
+.env.*
+**/__pycache__
+**/*.py[cod]
+.venv
+.venv-native
+wheel-cache
+node_modules
+console-build/node_modules
+console-build/.bun-cache
+
+# Runtime data (mounted as volumes in compose)
+outputs
+console-export/data/console.db
+console-export/data/console.db-*
+
+# Large or local-only trees (not needed inside images; weights/models mounted in compose)
+cctv-train
+kaggle
+kaggle-notebook
+cam04cctv-v2-held
+verification
+investigate-20261202
+bench-ft
+training_pack.zip
+weights/clip
+
+# Heavy media (optional clips mounted read-only in compose)
+test-clips/*.mkv
+test-clips/*.mp4
+test-clips/*.webm
+
+# Noise at repo root
+logs-*.log
+*.log
+runs
+data
+docs
+deploy
