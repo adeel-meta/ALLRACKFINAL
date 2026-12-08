@@ -99,7 +99,23 @@ PY
     # shellcheck disable=SC1091
     source .env
     set +a
-    docker compose up -d --no-deps frontend 2>/dev/null || docker compose up -d frontend
+    docker compose up -d --force-recreate --no-deps frontend
+    sleep 2
+    echo "Frontend container env:"
+    docker compose exec -T frontend /usr/bin/env | grep '^ALLRACK_OPERATOR_' || true
+    if command -v curl >/dev/null; then
+      local code body origin="http://127.0.0.1:18082"
+      body="$(curl -sS -X POST "$origin/operator/session" \
+        -H "Content-Type: application/json" \
+        -H "Origin: $origin" \
+        --data "{\"email\":\"$email\",\"password\":\"$pass\"}")" || body=""
+      if [[ "$body" == *'"authenticated":true'* ]]; then
+        echo "Login check on 127.0.0.1:18082: OK"
+      else
+        echo "Login check on 127.0.0.1:18082 failed: $body" >&2
+        echo "If this persists, run: docker compose logs --tail=30 frontend" >&2
+      fi
+    fi
   else
     echo "Updated .env (Docker not available — restart frontend manually)." >&2
   fi

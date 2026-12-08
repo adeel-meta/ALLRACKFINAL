@@ -3,8 +3,8 @@ import { createHash, timingSafeEqual } from "node:crypto";
 const COOKIE = "allrack_session";
 const MAX_AGE = 12 * 60 * 60;
 const sessions = new Map<string, number>();
-const password = process.env.ALLRACK_OPERATOR_PASSWORD;
-const configuredEmail = process.env.ALLRACK_OPERATOR_EMAIL?.trim().toLowerCase();
+const password = process.env.ALLRACK_OPERATOR_PASSWORD?.trim() || undefined;
+const configuredEmail = process.env.ALLRACK_OPERATOR_EMAIL?.trim().toLowerCase() || undefined;
 const digest = (value: string) => createHash("sha256").update(value).digest();
 
 export function isOperator(request: Request) {
