@@ -3,6 +3,7 @@
 import argparse
 from datetime import datetime, timezone
 import json
+import sys
 import math
 import os
 from pathlib import Path
@@ -187,6 +188,8 @@ def main():
     stage = sub.add_parser("stage", help="Copy a read-only SQLite snapshot into a new PostgreSQL schema")
     stage.add_argument("--sqlite", type=Path, default=ROOT / "console-export/data/console.db")
     stage.add_argument("--check", action="store_true", help="Validate the source and report counts only")
+    stage.add_argument("--print-sql", action="store_true",
+                       help="Write migration SQL to stdout (for piping into psql / docker exec)")
     verification = sub.add_parser("verify", help="Compare every source field and row against PostgreSQL")
     verification.add_argument("--sqlite", type=Path, default=ROOT / "console-export/data/console.db")
     sub.add_parser("dump", help="Write a PostgreSQL custom-format archive to stdout")
@@ -195,6 +198,12 @@ def main():
     args = parser.parse_args()
     if args.command == "stage":
         sql, counts = snapshot(args.sqlite)
+        if args.print_sql:
+            if args.check:
+                raise RuntimeError("--print-sql cannot be combined with --check.")
+            sys.stdout.write(sql)
+            print(", ".join(f"{table}={number}" for table, number in counts.items()), file=sys.stderr)
+            return
         if not args.check:
             env = connection_env()
             if psql(f"SELECT count(*) FROM pg_namespace WHERE nspname={literal(SCHEMA)};", env) == "1":

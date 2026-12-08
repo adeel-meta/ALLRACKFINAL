@@ -84,7 +84,8 @@ start_postgres() {
 run_migrate() {
   local seed="$ROOT/console-export/data/console.db"
   if [[ ! -f "$seed" ]]; then
-    echo "No $seed — skip migrate or copy console.db from your PC, then re-run migrate." >&2
+    echo "No $seed — copy from your dev machine:" >&2
+    echo "  scp console-export/data/console.db $(whoami)@$(hostname -f):~/all-rack/console-export/data/" >&2
     return 1
   fi
   load_env
@@ -93,7 +94,20 @@ run_migrate() {
     python3 -m venv .venv-migrate
     .venv-migrate/bin/pip install -q psycopg2-binary
   fi
-  DATABASE_URL="$host_url" .venv-migrate/bin/python scripts/allrack-postgres.py stage
+  if command -v psql >/dev/null; then
+    DATABASE_URL="$host_url" .venv-migrate/bin/python scripts/allrack-postgres.py stage
+    return
+  fi
+  echo "Host psql not found — applying migration via postgres container…"
+  local sql counts_line
+  sql="$(.venv-migrate/bin/python scripts/allrack-postgres.py stage --print-sql --sqlite "$seed")"
+  counts_line="$(.venv-migrate/bin/python scripts/allrack-postgres.py stage --print-sql --sqlite "$seed" 2>&1 >/dev/null || true)"
+  # counts go to stderr from --print-sql; regenerate counts with --check
+  counts_line="$(.venv-migrate/bin/python scripts/allrack-postgres.py stage --check --sqlite "$seed")"
+  printf '%s' "$sql" | docker compose exec -T postgres \
+    psql -X -w -v ON_ERROR_STOP=1 --single-transaction -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f -
+  echo "$counts_line"
+  echo "Migration committed via Docker psql."
 }
 
 stack_up() {
