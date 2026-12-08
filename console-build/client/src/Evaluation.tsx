@@ -3,7 +3,7 @@ import { buildMarkedAss } from "./live/markedAss";
 import { readReferences, referenceKey, slotPatch, type EmptyReferences } from "./live/slotVisibility";
 import { scaleSlotBoxes, validSlotBoxes, type SlotBox } from "./live/physicalSlots";
 import { canSaveEvent } from "./live/eventEvidence";
-import { analysisClip, analysisHealth, analysisPreview, analyzeUpload, releaseActiveAnalysisJobs, releaseAnalysis } from "./live/backendAnalysis";
+import { analysisClip, analysisHealth, analysisPreview, analyzeUpload, releaseActiveAnalysisJobs, releaseAnalysis, type UploadProgress } from "./live/backendAnalysis";
 import { encodeMedia, releaseSource, stageSource, uploadEventClip } from "./live/media";
 import { recordMarkedVideo, seekVideo } from "./live/videoPlayback";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -315,6 +315,7 @@ export function Evaluation({ state }: { state: State }) {
   const [liveFrame, setLiveFrame] = useState<FrameResult | null>(null);
   const [output, setOutput] = useState<PipelineOutput | null>(null);
   const [runNote, setRunNote] = useState("");
+  const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
 
   // --- review ---
   const [selFrame, setSelFrame] = useState(0);
@@ -630,7 +631,8 @@ export function Evaluation({ state }: { state: State }) {
     stopRef.current = false;
     setProcessing(true);
     setProgress(null);
-    setRunNote("Sending the source to the local Python service…");
+    setUploadProgress(null);
+    setRunNote("Connecting to the Python analysis service…");
     setLiveFrame(null);
     drawOverlay(null, videoMeta.w, videoMeta.h);
     setOutput(null);
@@ -681,7 +683,12 @@ export function Evaluation({ state }: { state: State }) {
             setRunNote(error instanceof Error ? `Preview unavailable: ${error.message}` : "Preview unavailable.");
           }
         }
-      }, { retainJob: true });
+      }, { retainJob: true, onUploadProgress: (upload) => {
+        setUploadProgress(upload);
+        setRunNote(upload.uploadedBytes === upload.totalBytes
+          ? "Upload complete. Python is preparing the first sample…"
+          : "Uploading video to the Python service. Analysis starts after the upload finishes.");
+      } });
       if (out.width !== w || out.height !== h) throw new Error("The backend and browser decoded different video dimensions.");
       completed = true;
       const proposed = out.events.filter(canSaveEvent);
@@ -1238,6 +1245,19 @@ export function Evaluation({ state }: { state: State }) {
                       </p>
                     );
                   })()}
+                  {processing && uploadProgress && !progress && (
+                    <div style={{ marginTop: 12 }}>
+                      <div className="progress" role="progressbar" aria-label="Video upload progress"
+                        aria-valuemin={0} aria-valuemax={uploadProgress.totalBytes} aria-valuenow={uploadProgress.uploadedBytes}>
+                        <i style={{ width: `${Math.floor(uploadProgress.uploadedBytes / Math.max(1, uploadProgress.totalBytes) * 100)}%`, animation: "none", transform: "none" }} />
+                      </div>
+                      <p style={{ fontSize: 12, color: "var(--muted)", marginTop: 6 }}>
+                        Upload {Math.floor(uploadProgress.uploadedBytes / Math.max(1, uploadProgress.totalBytes) * 100)}%
+                        {` · ${(uploadProgress.uploadedBytes / 1024 ** 2).toFixed(1)} / ${(uploadProgress.totalBytes / 1024 ** 2).toFixed(1)} MiB received`}
+                        {` · chunk ${uploadProgress.chunk}/${uploadProgress.totalChunks} · ${fmtClock(Math.floor(uploadProgress.elapsedSeconds))} elapsed`}
+                      </p>
+                    </div>
+                  )}
                   {processing && progress && (
                     <div style={{ marginTop: 12 }}>
                       <div className="progress" role="progressbar" aria-label="Inference progress"><i style={{ width: `${Math.round((progress.done / Math.max(1, progress.total)) * 100)}%`, animation: "none", transform: "none" }} /></div>

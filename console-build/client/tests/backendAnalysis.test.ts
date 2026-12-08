@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { analyzeUpload } from "../src/live/backendAnalysis";
 
 test("a large upload sends ordered chunks into one analysis job", async () => {
@@ -35,4 +35,131 @@ test("a large upload sends ordered chunks into one analysis job", async () => {
   } finally {
     globalThis.fetch = original;
   }
+});
+
+test("upload progress reports acknowledged bytes through the final chunk", async () => {
+  const original = globalThis.fetch;
+  const id = "b".repeat(32);
+  const progress: Array<{ uploadedBytes: number; totalBytes: number; chunk: number; elapsedSeconds: number }> = [];
+  globalThis.fetch = async (input, init) => {
+    if (String(input).endsWith("/jobs") && init?.method === "POST") return Response.json({ id });
+    if (String(input).endsWith("/source")) return Response.json({ status: "uploading" }, { status: 202 });
+    if (String(input).endsWith("/result")) return Response.json({ frames: [] });
+    return Response.json({ status: "done" });
+  };
+  try {
+    const size = 9 * 1024 * 1024;
+    await analyzeUpload(new File([new Uint8Array(size)], "test.webm"), { sampleFps: 1 }, new AbortController().signal,
+      () => {}, { retainJob: true, onUploadProgress: p => progress.push(p) });
+    expect(progress.map(p => p.uploadedBytes)).toEqual([0, 0, 8 * 1024 * 1024, 8 * 1024 * 1024, size]);
+    expect(progress.at(-1)?.totalBytes).toBe(size);
+    expect(progress.at(-1)?.chunk).toBe(2);
+    expect(progress.every(p => p.elapsedSeconds >= 0)).toBe(true);
+  } finally { globalThis.fetch = original; }
+});
+
+test("a conflicting active job is neither deleted nor retried", async () => {
+  const original = globalThis.fetch;
+  const requests: string[] = [];
+  globalThis.fetch = async (input, init) => {
+    requests.push(`${init?.method} ${input}`);
+    return Response.json({ detail: "Analysis already running." }, { status: 409 });
+  };
+  try {
+    await expect(analyzeUpload(new File(["video"], "test.webm"), { sampleFps: 1 }, new AbortController().signal,
+      () => {})).rejects.toThrow("Wait for it to finish");
+    expect(requests).toEqual(["POST /api/video-analysis/jobs"]);
+  } finally { globalThis.fetch = original; }
+});
+
+test("a failed chunk reports restart instructions, stops uploading and cleans up only its own job", async () => {
+  const original = globalThis.fetch;
+  const id = "c".repeat(32);
+  const requests: string[] = [];
+  let puts = 0;
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    requests.push(`${init?.method} ${url}`);
+    if (init?.method === "POST") return Response.json({ id });
+    if (init?.method === "DELETE") return new Response(null, { status: 204 });
+    if (init?.method === "PUT") {
+      puts++;
+      return puts === 1 ? Response.json({ status: "uploading" }) : new Response("Bad gateway", { status: 502 });
+    }
+    throw new Error("Must not poll after a failed upload");
+  };
+  try {
+    await expect(analyzeUpload(new File([new Uint8Array(17 * 1024 * 1024)], "test.webm"), { sampleFps: 1 },
+      new AbortController().signal, () => {})).rejects.toThrow("after 8.0 of 17.0 MiB received");
+    expect(puts).toBe(2);
+    expect(requests.at(-1)).toBe(`DELETE /api/video-analysis/jobs/${id}`);
+    expect(requests.some(r => r.includes("active-jobs"))).toBe(false);
+  } finally { globalThis.fetch = original; }
+});
+
+test("Stop aborts an upload request and does not send the next chunk", async () => {
+  const original = globalThis.fetch;
+  const id = "d".repeat(32);
+  const controller = new AbortController();
+  let puts = 0;
+  globalThis.fetch = async (_input, init) => {
+    if (init?.method === "POST") return Response.json({ id });
+    if (init?.method === "DELETE") return new Response(null, { status: 204 });
+    puts++;
+    controller.abort(new DOMException("Stopped by operator", "AbortError"));
+    expect(init?.signal?.aborted).toBe(true);
+    throw init?.signal?.reason;
+  };
+  try {
+    await expect(analyzeUpload(new File([new Uint8Array(9 * 1024 * 1024)], "test.webm"), { sampleFps: 1 },
+      controller.signal, () => {})).rejects.toThrow("Stopped by operator");
+    expect(puts).toBe(1);
+  } finally { globalThis.fetch = original; }
+});
+
+test("page cleanup deletes only this tab's stored job", async () => {
+  const { releaseActiveAnalysisJobs } = await import("../src/live/backendAnalysis");
+  const originalFetch = globalThis.fetch;
+  const originalStorage = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+  const id = "e".repeat(32);
+  const entries = new Map([["all-rack-video-analysis-job", id]]);
+  Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: {
+    getItem: (key: string) => entries.get(key) ?? null,
+    removeItem: (key: string) => entries.delete(key),
+  } });
+  const requests: string[] = [];
+  globalThis.fetch = async (input, init) => {
+    requests.push(`${init?.method} ${input}`);
+    return new Response(null, { status: 204 });
+  };
+  try {
+    await releaseActiveAnalysisJobs();
+    await releaseActiveAnalysisJobs();
+    expect(requests).toEqual([`DELETE /api/video-analysis/jobs/${id}`]);
+    expect(entries.size).toBe(0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalStorage) Object.defineProperty(globalThis, "sessionStorage", originalStorage);
+    else Reflect.deleteProperty(globalThis, "sessionStorage");
+  }
+});
+
+test("upload timeout gives a restart instruction without retrying the uncertain chunk", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalTimeout = AbortSignal.timeout.bind(AbortSignal);
+  const timeout = spyOn(AbortSignal, "timeout").mockImplementation(ms => ms === 180_000
+    ? AbortSignal.abort(new DOMException("Timed out", "TimeoutError")) : originalTimeout(ms));
+  let puts = 0;
+  globalThis.fetch = async (_input, init) => {
+    if (init?.method === "POST") return Response.json({ id: "f".repeat(32) });
+    if (init?.method === "DELETE") return new Response(null, { status: 204 });
+    puts++;
+    init?.signal?.throwIfAborted();
+    throw new Error("Upload should have timed out");
+  };
+  try {
+    await expect(analyzeUpload(new File(["video"], "test.webm"), { sampleFps: 1 },
+      new AbortController().signal, () => {})).rejects.toThrow("timed out after 3 minutes");
+    expect(puts).toBe(1);
+  } finally { globalThis.fetch = originalFetch; timeout.mockRestore(); }
 });
