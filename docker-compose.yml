@@ -56,8 +56,10 @@ services:
 
   caddy:
     image: caddy:2
+    # Default loopback-only. For direct https://host:18082 access (your VPS setup), set in .env:
+    # ALLRACK_CADDY_PUBLISH=18082
     ports:
-      - "127.0.0.1:18082:18082"
+      - "${ALLRACK_CADDY_PUBLISH:-127.0.0.1:18082}:18082"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
     depends_on:

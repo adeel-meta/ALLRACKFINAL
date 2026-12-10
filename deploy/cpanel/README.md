@@ -118,7 +118,7 @@ Persisted data:
 
 ## 6. Public URL (cPanel)
 
-Do **not** bind the app to `0.0.0.0` on public ports unless you intend to expose it directly. Default compose maps **127.0.0.1:18082** only.
+Default compose maps **127.0.0.1:18082** only (Apache proxy). If you previously used **`https://subdomain:18082`** directly, add `ALLRACK_CADDY_PUBLISH=18082` to `.env` and recreate `caddy`.
 
 1. Create subdomain `console.yourdomain.com` in cPanel.
 2. Configure reverse proxy to `http://127.0.0.1:18082/` using your host’s **Application Manager** or WHM **Apache Include** — see `apache-reverse-proxy.conf.example`.
