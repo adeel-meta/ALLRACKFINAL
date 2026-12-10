@@ -3,12 +3,12 @@ import { buildMarkedAss } from "./live/markedAss";
 import { readReferences, referenceKey, slotPatch, type EmptyReferences } from "./live/slotVisibility";
 import { scaleSlotBoxes, validSlotBoxes, type SlotBox } from "./live/physicalSlots";
 import { canSaveEvent, hasReviewClip, isReviewCue } from "./live/eventEvidence";
-import { AnalysisConnectionError, analysisClip, analysisHealth, analysisPreview, analyzeUpload, cam04Calibration, releaseActiveAnalysisJobs, releaseAnalysis, type AnalysisConfig, type UploadProgress } from "./live/backendAnalysis";
+import { AnalysisConnectionError, activeAnalysis, analysisClip, analysisHealth, analysisPreview, analyzeUpload, cam04Calibration, isRememberedAnalysis, releaseAnalysis, stopActiveAnalysis, type AnalysisConfig, type UploadProgress } from "./live/backendAnalysis";
 import { CAM04_OVERRIDE_KEY, cameraOverride, parseCameraProfile } from './live/cameraCalibration';
 import { encodeMedia, ExpiredAnalysisVideo, releaseSource, saveAnalysisClip, stageSource } from "./live/media";
 import { recordMarkedVideo, seekVideo } from "./live/videoPlayback";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
 import { randomId } from "./randomId";
 import { downloadFile, fmtClock, toast, type State } from "./shared";
@@ -17,6 +17,7 @@ import { MIRROR_POLY, NATIVE_H, NATIVE_W, RACK_CENTER, RACK_MAIN, pointInPolygon
 
 type Verdict = "accepted" | "rejected" | "check";
 type ModelStatus = "idle" | "loading" | "ready" | "error";
+const ACTIVE_ANALYSIS_QUERY = ["video-analysis", "active"];
 type EventSave = {
   request: Parameters<typeof api.pushLiveEvents>[0];
   payloadKey?: string;
@@ -272,6 +273,24 @@ export function Evaluation({ state }: { state: State }) {
   const keepReviewClipsRef = useRef(false);
   const [backendJobActive, setBackendJobActive] = useState(false);
   const [recovery, setRecovery] = useState<{ id: string; config: AnalysisConfig } | null>(null);
+  const serverJobQuery = useQuery({
+    queryKey: ACTIVE_ANALYSIS_QUERY, queryFn: ({ signal }) => activeAnalysis(signal),
+    refetchInterval: 4000, retry: false,
+  });
+  const serverJob = serverJobQuery.data;
+  const stopServerJob = useMutation({
+    mutationFn: stopActiveAnalysis,
+    onSuccess: (stopped, id) => {
+      if (stopped && analysisIdRef.current === id) {
+        analysisIdRef.current = null;
+        setBackendJobActive(false);
+        setRecovery(null);
+      }
+      toast(stopped ? "Stop requested for the server job." : "That job has already finished.");
+    },
+    onError: error => toast(error instanceof Error ? error.message : "Could not stop the server job."),
+    onSettled: () => { void queryClient.invalidateQueries({ queryKey: ACTIVE_ANALYSIS_QUERY }); },
+  });
   const dismissBackendJob = useCallback(async () => {
     keepReviewClipsRef.current = false;
     setRecovery(null);
@@ -283,7 +302,8 @@ export function Evaluation({ state }: { state: State }) {
     analysisIdRef.current = null;
     setBackendJobActive(false);
     await releaseAnalysis(id);
-  }, []);
+    void queryClient.invalidateQueries({ queryKey: ACTIVE_ANALYSIS_QUERY });
+  }, [queryClient]);
   const checkService = async () => {
     setRackStatus("loading");
     try {
@@ -296,7 +316,7 @@ export function Evaluation({ state }: { state: State }) {
     }
   };
   useEffect(() => {
-    void releaseActiveAnalysisJobs().then(() => checkService());
+    void checkService();
   }, []);
 
   // --- video ---
@@ -848,6 +868,7 @@ export function Evaluation({ state }: { state: State }) {
         drawOverlay(null, videoMeta.w, videoMeta.h);
       }
       setProcessing(false);
+      void queryClient.invalidateQueries({ queryKey: ACTIVE_ANALYSIS_QUERY });
     }
   };
 
@@ -975,7 +996,8 @@ export function Evaluation({ state }: { state: State }) {
 
   const sel = processing ? liveFrame : output?.frames[selFrame] ?? liveFrame;
   const rackAppearance = output?.diagnostics.cam04SlotAppearance;
-  const canRun = rackStatus === "ready" && profileState === 'ready' && !!videoMeta && !equipmentBusy && !editingSlots && !processing && !exporting && !pushLive.isPending && !(eventSaveBlocking && !pushedLive);
+  const anotherServerJob = !!serverJob && recovery?.id !== serverJob.id;
+  const canRun = rackStatus === "ready" && profileState === 'ready' && !!videoMeta && !equipmentBusy && !editingSlots && !processing && !exporting && !pushLive.isPending && !(eventSaveBlocking && !pushedLive) && !anotherServerJob && !stopServerJob.isPending;
 
   const pointerNative = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const c = e.currentTarget;
@@ -1144,6 +1166,28 @@ export function Evaluation({ state }: { state: State }) {
           <span className="chip amber">Plates &amp; machines · weight-plate detections</span>
         </div>
       </div>
+      {serverJob && !processing && !equipmentBusy && (
+        <div className="card" style={{ padding: 16, marginBottom: 14 }}>
+          <p role="status" className="sub" style={{ marginBottom: 8 }}>
+            <b>{serverJob.equipmentOnly ? "Plates analysis" : "Rack analysis"}</b>
+            {serverJob.status === "stopping" ? " · Stopping on the server…"
+              : serverJob.status === "uploading"
+                ? ` · Uploading · ${(serverJob.receivedBytes / 1048576).toFixed(1)}${serverJob.totalBytes ? ` / ${(serverJob.totalBytes / 1048576).toFixed(1)}` : ""} MiB received`
+                : serverJob.total > 0
+                  ? ` · ${serverJob.done} / ${serverJob.total} samples${serverJob.done === serverJob.total ? " · Preparing results" : ""}`
+                  : " · Waiting for the first sample"}
+            {isRememberedAnalysis(serverJob.id) && " · Started in this tab"}
+          </p>
+          <button className="btn red sm" disabled={serverJob.status === "stopping" || stopServerJob.isPending}
+            onClick={() => {
+              if (window.confirm("Stop this server job? Any unsaved results from this run will be discarded.")) {
+                stopServerJob.mutate(serverJob.id);
+              }
+            }}>
+            {serverJob.status === "stopping" || stopServerJob.isPending ? "Stopping…" : "Stop server job"}
+          </button>
+        </div>
+      )}
 
       <div className="card" style={{ padding: "13px 18px", marginBottom: 14, fontSize: 12.5, lineHeight: 1.65, color: "var(--ink2)" }}>
         Use <b>camera 1 (CAM 04)</b> for dumbbell take/return scoring — carrying near the rack drives events; 32 slots give rack state.
@@ -1402,7 +1446,7 @@ export function Evaluation({ state }: { state: State }) {
           <EquipmentVideo
             stepLabel="3"
             cameraName="Plates & machines"
-            disabled={processing || exporting || pushLive.isPending}
+            disabled={processing || exporting || pushLive.isPending || (!!serverJob && !equipmentBusy)}
             modelReady={rackStatus === "ready"}
             onBusy={setEquipmentBusy}
           />

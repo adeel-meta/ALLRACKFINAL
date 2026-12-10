@@ -385,7 +385,7 @@ try {
         return localMedia(req, url, loopback || trustedLocalProxy);
       }
       if (url.pathname.startsWith("/api/video-analysis/")) {
-        if (!(fromLocal || trustedLocalProxy) || !sameOrigin(req, url)) return new Response("Forbidden", { status: 403 });
+        if (!sameOrigin(req, url)) return new Response("Forbidden", { status: 403 });
         server.timeout(req, 0);
         const response = url.pathname === "/api/video-analysis/jobs" && req.method === "POST"
           ? await startVideoAnalysis(req, url) : await localApi(req, url);

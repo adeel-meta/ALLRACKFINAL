@@ -41,7 +41,7 @@ class Job:
 
 jobs = {}
 FINISHED = frozenset({'done', 'failed', 'cancelled'})
-ACTIVE = frozenset({'uploading', 'running'})
+ACTIVE = frozenset({'uploading', 'running', 'stopping'})
 
 
 def discard(key, job):
@@ -55,6 +55,25 @@ def get_job(key):
     if job is None:
         raise HTTPException(404, 'Video job expired or not found.')
     return job
+
+
+def remove_expired_jobs():
+    """Called with the job lock held."""
+    for key, job in list(jobs.items()):
+        age = time.monotonic() - job.created
+        if (job.status in ('created', 'uploading') and not job.writing and age > 2*60) or (
+                job.status in FINISHED and age > 2*3600):
+            discard(key, job)
+
+
+def request_stop(key, job):
+    """Called with the job lock held. Keep the worker reserved through cancellation."""
+    job.cancelled.set()
+    if job.status in ('running', 'stopping'):
+        job.status = 'stopping'
+    else:
+        job.status = 'cancelled'
+        discard(key, job)
 
 
 def config_type():
@@ -75,6 +94,29 @@ async def health():
 async def cam04_calibration():
     from backend.pipeline.all_rack_pipeline import camera_calibration
     return camera_calibration()
+
+
+@router.get('/active-job')
+async def active_job():
+    with lock:
+        remove_expired_jobs()
+        for key, job in jobs.items():
+            if job.status in ACTIVE:
+                progress = job.progress
+                return {'job': dict(id=key, status=job.status, equipmentOnly=job.config.equipmentOnly,
+                    receivedBytes=job.received_bytes, totalBytes=job.total_bytes,
+                    done=progress.get('done', 0), total=progress.get('total', 0))}
+    return {'job': None}
+
+
+@router.delete('/active-job/{key}')
+async def stop_active_job(key: str):
+    with lock:
+        job = jobs.get(key)
+        if job is None or job.status not in ACTIVE:
+            return {'stopped': False}
+        request_stop(key, job)
+    return {'stopped': True}
 
 
 @router.post('/jobs', status_code=201)
@@ -100,18 +142,14 @@ async def create(request: Request):
         if not (ROOT / MODEL_PATHS[3]).is_file():
             raise HTTPException(503, 'Person detail model is missing on the analysis server.')
     with lock:
-        for key, job in list(jobs.items()):
-            age = time.monotonic() - job.created
-            if (job.status in ('created', 'uploading') and not job.writing and age > 2*60) or (
-                    job.status in FINISHED and age > 2*3600):
-                discard(key, job)
+        remove_expired_jobs()
         if any(job.status in ACTIVE for job in jobs.values()):
             raise HTTPException(409, 'A video job is already active. Stop it before starting another.')
         # Completed results remain available for reconnecting. Active jobs
         # are never evicted to make room for a new one.
         while len(jobs) >= 12:
             eligible = [(job.created, key, job) for key, job in jobs.items()
-                        if job.status not in ('uploading', 'running')]
+                        if job.status not in ACTIVE]
             if not eligible:
                 raise HTTPException(409, 'A video job is already active.')
             _, key, job = min(eligible)
@@ -145,13 +183,17 @@ def run(job):
         remember_preview(job, done, jpeg)
 
     try:
+        check_cancel()
         recognition = None if job.config.equipmentOnly else MemberRecognition(job.member_gallery)
         result = process_video(job.directory/'source',job.config,clip_dir=job.directory/'clips',
                                progress=progress,preview=preview,check_cancel=check_cancel,member_recognition=recognition)
         check_cancel()
         with (job.directory/'result.json').open('x') as file:
             json.dump(result,file,separators=(',',':'),allow_nan=False)
-        job.status = 'done'
+        with lock:
+            check_cancel()
+            job.created = time.monotonic()
+            job.status = 'done'
     except InterruptedError:
         job.status = 'cancelled'
     except Exception:
@@ -187,7 +229,7 @@ async def source(key: str, request: Request):
             raise HTTPException(409, 'Video upload is out of order or already complete.')
         if job.total_bytes is not None and total != job.total_bytes:
             raise HTTPException(409, 'Video size changed during upload.')
-        if any(other is not job and other.status in ('uploading','running') for other in jobs.values()):
+        if any(other is not job and other.status in ACTIVE for other in jobs.values()):
             raise HTTPException(409, 'A video job is already active.')
         job.status = 'uploading'
         job.total_bytes = total
@@ -214,16 +256,17 @@ async def source(key: str, request: Request):
         raise HTTPException(400,job.error) from error
     finally:
         job.writing = False
-    job.received_bytes += size
-    if job.cancelled.is_set():
-        job.status = 'cancelled'
-        raise HTTPException(409, 'Upload cancelled.')
-    if total is not None and job.received_bytes < total:
-        job.created = time.monotonic()
-        return {'status': 'uploading', 'received': job.received_bytes}
-    job.status = 'running'
-    executor.submit(run,job)
-    return {'status':'running', 'received': job.received_bytes}
+    with lock:
+        job.received_bytes += size
+        if job.cancelled.is_set():
+            job.status = 'cancelled'
+            raise HTTPException(409, 'Upload cancelled.')
+        if total is not None and job.received_bytes < total:
+            job.created = time.monotonic()
+            return {'status': 'uploading', 'received': job.received_bytes}
+        job.status = 'running'
+        executor.submit(run, job)
+        return {'status': 'running', 'received': job.received_bytes}
 
 
 @router.get('/jobs/{key}')
@@ -279,10 +322,7 @@ async def cancel_active_jobs():
         for key, job in list(jobs.items()):
             if job.status not in ACTIVE and job.status != 'created':
                 continue
-            job.cancelled.set()
-            job.status = 'cancelled'
-            jobs.pop(key, None)
-            shutil.rmtree(job.directory, ignore_errors=True)
+            request_stop(key, job)
             cancelled.append(key)
     return {'ok': True, 'cancelled': cancelled}
 
@@ -290,10 +330,7 @@ async def cancel_active_jobs():
 @router.delete('/jobs/{key}')
 async def cancel(key: str):
     with lock:
-        job = jobs.pop(key, None)
-    if job is None:
-        return JSONResponse({'ok': True}, status_code=202)
-    job.cancelled.set()
-    job.status = 'cancelled'
-    shutil.rmtree(job.directory, ignore_errors=True)
+        job = jobs.get(key)
+        if job is not None:
+            request_stop(key, job)
     return JSONResponse({'ok': True}, status_code=202)

@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { analysisPreview, analyzeUpload } from "../src/live/backendAnalysis";
+import { activeAnalysis, analysisPreview, analyzeUpload, stopActiveAnalysis } from "../src/live/backendAnalysis";
 
 test("a large upload sends ordered chunks into one analysis job", async () => {
   const original = globalThis.fetch;
@@ -67,7 +67,7 @@ test("a conflicting active job is neither deleted nor retried", async () => {
   };
   try {
     await expect(analyzeUpload(new File(["video"], "test.webm"), { sampleFps: 1 }, new AbortController().signal,
-      () => {})).rejects.toThrow("Wait for it to finish");
+      () => {})).rejects.toThrow("Analysis already running.");
     expect(requests).toEqual(["POST /api/video-analysis/jobs"]);
   } finally { globalThis.fetch = original; }
 });
@@ -117,11 +117,12 @@ test("Stop aborts an upload request and does not send the next chunk", async () 
   } finally { globalThis.fetch = original; }
 });
 
-test("page cleanup deletes only this tab's stored job", async () => {
-  const { releaseActiveAnalysisJobs } = await import("../src/live/backendAnalysis");
+test("job discovery is read-only, and stopping targets only the observed server job", async () => {
   const originalFetch = globalThis.fetch;
   const originalStorage = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
   const id = "e".repeat(32);
+  const other = "f".repeat(32);
+  const job = { id: other, status: "running", equipmentOnly: false, receivedBytes: 100, totalBytes: 100, done: 5, total: 10 };
   const entries = new Map([["all-rack-video-analysis-job", id]]);
   Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: {
     getItem: (key: string) => entries.get(key) ?? null,
@@ -130,13 +131,13 @@ test("page cleanup deletes only this tab's stored job", async () => {
   const requests: string[] = [];
   globalThis.fetch = async (input, init) => {
     requests.push(`${init?.method} ${input}`);
-    return new Response(null, { status: 204 });
+    return init?.method === "DELETE" ? Response.json({ stopped: true }) : Response.json({ job });
   };
   try {
-    await releaseActiveAnalysisJobs();
-    await releaseActiveAnalysisJobs();
-    expect(requests).toEqual([`DELETE /api/video-analysis/jobs/${id}`]);
-    expect(entries.size).toBe(0);
+    expect(await activeAnalysis(new AbortController().signal)).toEqual(job);
+    expect(await stopActiveAnalysis(other)).toBe(true);
+    expect(requests).toEqual(["undefined /api/video-analysis/active-job", `DELETE /api/video-analysis/active-job/${other}`]);
+    expect(entries.get("all-rack-video-analysis-job")).toBe(id);
   } finally {
     globalThis.fetch = originalFetch;
     if (originalStorage) Object.defineProperty(globalThis, "sessionStorage", originalStorage);

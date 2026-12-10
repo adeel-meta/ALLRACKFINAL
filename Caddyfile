@@ -5,6 +5,10 @@
 http://:18082 {
 	encode gzip
 
+	handle /api/video-analysis/* {
+		reverse_proxy frontend:8130
+	}
+
 	handle /api/* {
 		reverse_proxy backend:8000
 	}

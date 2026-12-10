@@ -29,7 +29,7 @@ interface Progress<T> {
   elapsedSeconds: number;
 }
 interface AnalysisStatus<T> {
-  status: "created" | "uploading" | "running" | "done" | "failed" | "cancelled";
+  status: "created" | "uploading" | "running" | "stopping" | "done" | "failed" | "cancelled";
   progress?: Progress<T>;
   error?: string;
 }
@@ -42,12 +42,22 @@ export interface UploadProgress {
 }
 export type EquipmentSample = { t: number; plates: Det[]; zoneCounts?: { counts: Record<string, number>; unassigned: number } };
 
+export interface ActiveAnalysis {
+  id: string;
+  status: "uploading" | "running" | "stopping";
+  equipmentOnly: boolean;
+  receivedBytes: number;
+  totalBytes: number | null;
+  done: number;
+  total: number;
+}
+
 async function checked(response: Response) {
   if (!response.ok) {
     const data = await response.json().catch(() => null);
     const detail = typeof data?.detail === "string" ? data.detail : data?.error;
     if (response.status === 409) {
-      throw new Error(`${detail ?? "Another video analysis is still active."} Wait for it to finish, or delete it from the tab that started it. An interrupted upload in this tab can be cleared by reloading.`);
+      throw new Error(detail ?? "A video job is active. Check its progress or stop it in Evaluation.");
     }
     if (response.status === 429) {
       throw new Error(detail ?? "Too many analysis requests. Delete the previous server job, wait a few seconds, then try again.");
@@ -65,7 +75,28 @@ export async function cam04Calibration(signal?: AbortSignal): Promise<unknown> {
   return (await checked(await fetch(`${path}/calibration/cam04`, { signal, cache: 'no-store' }))).json();
 }
 
+export async function activeAnalysis(signal: AbortSignal): Promise<ActiveAnalysis | null> {
+  const response = await checked(await fetch(`${path}/active-job`, {
+    signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]), cache: "no-store",
+  }));
+  return (await response.json()).job;
+}
+
+export async function stopActiveAnalysis(id: string): Promise<boolean> {
+  const response = await checked(await fetch(`${path}/active-job/${encodeURIComponent(id)}`, {
+    method: "DELETE", signal: AbortSignal.timeout(15_000),
+  }));
+  const { stopped } = await response.json();
+  if (stopped) forgetAnalysisJobId(id);
+  return stopped;
+}
+
 const ACTIVE_JOB_STORAGE_KEY = "all-rack-video-analysis-job";
+
+export function isRememberedAnalysis(id: string) {
+  try { return sessionStorage.getItem(ACTIVE_JOB_STORAGE_KEY) === id; }
+  catch { return false; }
+}
 
 export function rememberAnalysisJobId(id: string | null) {
   try {
@@ -74,22 +105,14 @@ export function rememberAnalysisJobId(id: string | null) {
   } catch { /* private mode */ }
 }
 
-/** Clean up only the job owned by this tab after an interrupted run. */
-export async function releaseActiveAnalysisJobs() {
-  try {
-    const stored = sessionStorage.getItem(ACTIVE_JOB_STORAGE_KEY);
-    if (stored) await releaseAnalysis(stored);
-  } catch { /* ignore */ }
+function forgetAnalysisJobId(id: string) {
+  if (isRememberedAnalysis(id)) rememberAnalysisJobId(null);
 }
 
 export async function releaseAnalysis(id: string) {
   const response = await fetch(`${path}/jobs/${id}`, { method: "DELETE", signal: AbortSignal.timeout(5000) }).catch(() => null);
   // A delayed cleanup must not erase the ID of a newer run.
-  if (response?.ok || response?.status === 404) {
-    try {
-      if (sessionStorage.getItem(ACTIVE_JOB_STORAGE_KEY) === id) rememberAnalysisJobId(null);
-    } catch { /* storage unavailable */ }
-  }
+  if (response?.ok || response?.status === 404) forgetAnalysisJobId(id);
 }
 
 export function analysisClip(id: string, name: string) {
@@ -247,6 +270,7 @@ export async function analyzeUpload<T extends { frames: unknown[] } = BackendRes
       if (data.status === "created" || data.status === "uploading") {
         throw new Error("The final upload was incomplete. Run analysis again to upload a new copy.");
       }
+      if (data.status === "stopping" || data.status === "cancelled") throw new Error("The server job was stopped.");
       if (data.status !== "running") throw new Error(data.error || "Analysis stopped.");
       if (data.progress && data.progress.done >= data.progress.total) {
         options?.onStage?.("Frames analyzed. Python is preparing the results and event videos…");
