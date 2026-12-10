@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Pull latest main and rebuild Docker services (keeps existing .env and Postgres data).
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/../.." && pwd -P)"
+cd "$ROOT"
+
+if [[ ! -f .env ]]; then
+  echo "Missing .env — run: bash deploy/cpanel/bootstrap-server.sh init EMAIL PASSWORD" >&2
+  exit 1
+fi
+
+if command -v git >/dev/null && [[ -d .git ]]; then
+  branch="$(git rev-parse --abbrev-ref HEAD)"
+  if [[ "$branch" == main ]]; then
+    echo "Pulling latest origin/main…"
+    git pull --ff-only origin main
+  else
+    echo "On branch $branch — skipping git pull (checkout main to auto-pull)."
+  fi
+fi
+
+if [[ -f console-build/deploy-client.sh ]] && command -v bun >/dev/null; then
+  echo "Building operator console bundle…"
+  bash console-build/deploy-client.sh
+fi
+
+echo "Rebuilding and starting stack…"
+docker compose --profile postgres up -d --build
+sleep 2
+docker compose ps
+
+if command -v curl >/dev/null; then
+  code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 http://127.0.0.1:18082/ || echo 000)"
+  echo "Caddy http://127.0.0.1:18082/ → HTTP $code"
+fi
+
+if [[ -x deploy/cpanel/fix-operator-login.sh ]]; then
+  bash deploy/cpanel/fix-operator-login.sh || true
+fi
+
+echo "Redeploy finished. Open your public URL (or http://127.0.0.1:18082 locally)."
