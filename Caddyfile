@@ -3,6 +3,8 @@
 }
 
 http://:18082 {
+	encode gzip
+
 	handle /api/* {
 		reverse_proxy backend:8000
 	}

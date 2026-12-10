@@ -49,13 +49,6 @@ def discard(key, job):
     shutil.rmtree(job.directory, ignore_errors=True)
 
 
-def purge_finished_jobs():
-    with lock:
-        for key, job in list(jobs.items()):
-            if job.status in FINISHED:
-                discard(key, job)
-
-
 def get_job(key):
     with lock:
         job = jobs.get(key)
@@ -108,17 +101,14 @@ async def create(request: Request):
             raise HTTPException(503, 'Person detail model is missing on the analysis server.')
     with lock:
         for key, job in list(jobs.items()):
-            if job.status in FINISHED:
-                discard(key, job)
-        for key, job in list(jobs.items()):
             age = time.monotonic() - job.created
             if (job.status in ('created', 'uploading') and not job.writing and age > 2*60) or (
-                    job.status not in ('created', 'uploading', 'running') and age > 2*3600):
+                    job.status in FINISHED and age > 2*3600):
                 discard(key, job)
         if any(job.status in ACTIVE for job in jobs.values()):
             raise HTTPException(409, 'A video job is already active. Stop it before starting another.')
-        # A completed result or abandoned upload must not block a new run.
-        # Active uploads and analysis jobs are never evicted.
+        # Completed results remain available for reconnecting. Active jobs
+        # are never evicted to make room for a new one.
         while len(jobs) >= 12:
             eligible = [(job.created, key, job) for key, job in jobs.items()
                         if job.status not in ('uploading', 'running')]

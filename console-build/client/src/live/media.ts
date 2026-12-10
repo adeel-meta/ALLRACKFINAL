@@ -100,8 +100,8 @@ export async function uploadEventClip(id: string, clip: Blob) {
   const extension = mime.split("/")[1];
   const response = await fetch(`./clips/${id}`, {
     method: "POST", body: clip, headers: { "Content-Type": mime },
-    signal: AbortSignal.timeout(60000),
-  });
+    signal: AbortSignal.timeout(180000),
+  }).catch(() => { throw new Error("The event video upload was interrupted. Retry saving the event videos."); });
   if (!response.ok) throw await mediaError(response);
   const receipt = await response.json();
   if (receipt.ok !== true || receipt.clip !== `${id}.${extension}`) throw new Error(`Video save for ${id} was not acknowledged.`);

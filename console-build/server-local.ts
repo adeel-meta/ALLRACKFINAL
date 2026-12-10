@@ -355,6 +355,7 @@ try {
       const apiResponse = await localApi(req, url);
       if (apiResponse) return apiResponse;
       if (req.method === "POST" && url.pathname.startsWith("/clips/")) {
+        server.timeout(req, 0);
         return handleClipPost(req, url);
       }
       if ((req.method === "GET" || req.method === "HEAD") && url.pathname.startsWith("/clips/")) {

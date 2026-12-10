@@ -3,7 +3,7 @@ import { buildMarkedAss } from "./live/markedAss";
 import { readReferences, referenceKey, slotPatch, type EmptyReferences } from "./live/slotVisibility";
 import { scaleSlotBoxes, validSlotBoxes, type SlotBox } from "./live/physicalSlots";
 import { canSaveEvent, hasReviewClip, isReviewCue } from "./live/eventEvidence";
-import { analysisClip, analysisHealth, analysisPreview, analyzeUpload, cam04Calibration, releaseActiveAnalysisJobs, releaseAnalysis, type UploadProgress } from "./live/backendAnalysis";
+import { AnalysisConnectionError, analysisClip, analysisHealth, analysisPreview, analyzeUpload, cam04Calibration, downloadAnalysisClip, releaseActiveAnalysisJobs, releaseAnalysis, type AnalysisConfig, type UploadProgress } from "./live/backendAnalysis";
 import { CAM04_OVERRIDE_KEY, cameraOverride, parseCameraProfile } from './live/cameraCalibration';
 import { encodeMedia, releaseSource, stageSource, uploadEventClip } from "./live/media";
 import { recordMarkedVideo, seekVideo } from "./live/videoPlayback";
@@ -272,8 +272,10 @@ export function Evaluation({ state }: { state: State }) {
   const analysisIdRef = useRef<string | null>(null);
   const keepReviewClipsRef = useRef(false);
   const [backendJobActive, setBackendJobActive] = useState(false);
+  const [recovery, setRecovery] = useState<{ id: string; config: AnalysisConfig } | null>(null);
   const dismissBackendJob = useCallback(async () => {
     keepReviewClipsRef.current = false;
+    setRecovery(null);
     const id = analysisIdRef.current;
     if (!id) {
       setBackendJobActive(false);
@@ -432,6 +434,7 @@ export function Evaluation({ state }: { state: State }) {
     }
     eventSaveRef.current = null;
     setEventSaveError("");
+    await dismissBackendJob();
     const prev = mediaSourceRef.current;
     mediaSourceRef.current = null;
     if (prev) await releaseSource(prev);
@@ -643,9 +646,7 @@ export function Evaluation({ state }: { state: State }) {
         if (!clip) {
           const job = analysisIdRef.current;
           if (!job || !save.sources[index]) throw new Error("The backend event video is unavailable.");
-          const response = await fetch(analysisClip(job, save.sources[index]!), { signal: AbortSignal.timeout(60000) });
-          if (!response.ok) throw new Error("The backend event video could not be downloaded.");
-          clip = await response.blob();
+          clip = await downloadAnalysisClip(job, save.sources[index]!, setClipRecordLabel);
           save.clips.set(clipKey, clip);
         }
         await uploadEventClip(id, clip);
@@ -694,7 +695,7 @@ export function Evaluation({ state }: { state: State }) {
       return;
     }
     runLockRef.current = true;
-    liveRunKeyRef.current = randomId();
+    if (!recovery) liveRunKeyRef.current = randomId();
     eventSaveRef.current = null;
     setEventSaveBlocking(false);
     setEventSaveError("");
@@ -705,7 +706,8 @@ export function Evaluation({ state }: { state: State }) {
       toast("Load a video first.");
       return;
     }
-    await dismissBackendJob();
+    if (!recovery) await dismissBackendJob();
+    setRecovery(null);
     stopRef.current = false;
     setProcessing(true);
     setProgress(null);
@@ -720,26 +722,31 @@ export function Evaluation({ state }: { state: State }) {
     let completed = false;
     const controller = new AbortController();
     runAbortRef.current = controller;
-    const zones = readyZones(calibRef.current);
-    runSlotsRef.current = savedSlotBoxes;
-    runZonesRef.current = zones;
-    runFpsRef.current = sampleFps;
+    const config = recovery?.config ?? {
+      sampleFps, graceSeconds: grace, holdSeconds: hold, rackFull: full, confidence: rackConf,
+      skipUnchanged, personDetail, zones: readyZones(calibRef.current), slotBoxes: savedSlotBoxes,
+      emptyReferences: savedSlotBoxes?.map(box => emptyRefs[referenceKey(box)] ?? null),
+    };
+    runSlotsRef.current = config.slotBoxes;
+    runZonesRef.current = config.zones ?? null;
+    runFpsRef.current = config.sampleFps;
     const { w, h } = videoMeta;
     let previewActive = true;
+    let previewInFlight = false;
     let lastPreviewDrawn = 0;
     try {
       video.pause();
-      const { id, result: out } = await analyzeUpload(file, {
-        sampleFps, graceSeconds: grace, holdSeconds: hold, rackFull: full, confidence: rackConf, skipUnchanged, personDetail, zones, slotBoxes: savedSlotBoxes,
-        emptyReferences: savedSlotBoxes?.map(box => emptyRefs[referenceKey(box)] ?? null),
-      }, controller.signal, async ({ frame, done, total, skipped, elapsedSeconds }, jobId) => {
+      const { id, result: out } = await analyzeUpload(file, config, controller.signal, async ({ frame, done, total, skipped, elapsedSeconds }, jobId) => {
         const pace = elapsedSeconds / done;
         paceRef.current = pace;
-        setRunNote(`Python analysis · ${sampleFps} fps`);
+        setRunNote(`Python analysis · ${config.sampleFps} fps`);
         setProgress({ done, total, t: frame.t, skipped, perFrameSec: Math.round(pace*10)/10,
           etaSec: Math.round(pace*(total-done)) });
+        if (previewInFlight) return;
+        previewInFlight = true;
         try {
-          const response = await analysisPreview(jobId, done, controller.signal);
+          const response = await analysisPreview(jobId, done,
+            AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]));
           if (!response) return;
           const bitmap = await createImageBitmap(await response.blob());
           try {
@@ -760,11 +767,13 @@ export function Evaluation({ state }: { state: State }) {
             bitmap.close();
           }
         } catch (error) {
-          if (previewActive && !controller.signal.aborted && done > lastPreviewDrawn) {
+          if (previewActive && !controller.signal.aborted && done < total && done > lastPreviewDrawn) {
             setRunNote(error instanceof Error ? `Preview unavailable: ${error.message}` : "Preview unavailable.");
           }
+        } finally {
+          previewInFlight = false;
         }
-      }, { retainJob: true, onUploadProgress: (upload) => {
+      }, { retainJob: true, resumeJobId: recovery?.id, onStage: setRunNote, onUploadProgress: (upload) => {
         setUploadProgress(upload);
         setRunNote(upload.uploadedBytes === upload.totalBytes
           ? "Upload complete. Python is preparing the first sample…"
@@ -808,7 +817,8 @@ export function Evaluation({ state }: { state: State }) {
       saveLive.mutate({
         runKey,
         sourceName: `Live Lab · ${videoName} · ${fmtClock(0)}–${fmtClock(out.duration)}`,
-        videoName, rackFull: full, holdSeconds: hold, graceSeconds: grace,
+        videoName, rackFull: config.rackFull ?? full, holdSeconds: config.holdSeconds ?? hold,
+        graceSeconds: config.graceSeconds ?? grace,
         sampleCount: out.frames.length, durationSec: Math.round(out.duration * 10) / 10,
         rawTransitions: out.rawTransitions, heldTransitions: out.heldTransitions,
         scoredPlus: out.scoredPlus, scoredMinus: out.scoredMinus,
@@ -821,6 +831,17 @@ export function Evaluation({ state }: { state: State }) {
       // These remain pending until an operator verifies the footage.
       if (keepJobForEvidence) pushLive.mutate(out);
     } catch (e) {
+      if (e instanceof AnalysisConnectionError && !stopRef.current) {
+        analysisIdRef.current = e.jobId;
+        setBackendJobActive(true);
+        setRecovery({ id: e.jobId, config });
+        setRunNote(e.message);
+        return;
+      }
+      if (recovery) {
+        analysisIdRef.current = null;
+        setBackendJobActive(false);
+      }
       if (stopRef.current) {
         setRunNote("Stopped by operator. No partial results were saved.");
         return;
@@ -1304,7 +1325,7 @@ export function Evaluation({ state }: { state: State }) {
                   <div style={{ display: "flex", gap: 9, marginTop: 12, flexWrap: "wrap" }}>
                     <button className="btn" disabled={!canRun} onClick={() => void runInference()}>
                       <svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5-13-7.5z" /></svg>
-                      {processing ? "Running…" : "Run Live Inference"}
+                      {processing ? "Running…" : recovery ? "Resume analysis" : "Run Live Inference"}
                     </button>
                     {processing && <button className="btn red" onClick={() => { stopRef.current = true; runAbortRef.current?.abort(); }}>Stop run</button>}
                     {backendJobActive && !processing && (
@@ -1315,7 +1336,8 @@ export function Evaluation({ state }: { state: State }) {
                   </div>
                   {backendJobActive && !processing && (
                     <p style={{ fontSize: 12, color: "var(--muted)", marginTop: 8 }}>
-                      Run complete. Review clips stay available while this run is open. Starting another run, leaving this page or pressing <b>Delete server analysis</b> removes the server copy.
+                      {recovery ? "Keep this video open. Resume analysis reconnects to the existing job."
+                        : <>Run complete. Review clips stay available while this run is open. Starting another run, leaving this page or pressing <b>Delete server analysis</b> removes the server copy.</>}
                     </p>
                   )}
                   {!videoMeta && <p style={{ fontSize: 12, color: "var(--muted)", marginTop: 8 }}>Reading video metadata…</p>}

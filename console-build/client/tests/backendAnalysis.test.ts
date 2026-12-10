@@ -153,6 +153,7 @@ test("upload timeout gives a restart instruction without retrying the uncertain 
   globalThis.fetch = async (_input, init) => {
     if (init?.method === "POST") return Response.json({ id: "f".repeat(32) });
     if (init?.method === "DELETE") return new Response(null, { status: 204 });
+    if (init?.method === undefined) return Response.json({ status: "uploading" });
     puts++;
     init?.signal?.throwIfAborted();
     throw new Error("Upload should have timed out");
@@ -162,6 +163,86 @@ test("upload timeout gives a restart instruction without retrying the uncertain 
       new AbortController().signal, () => {})).rejects.toThrow("timed out after 3 minutes");
     expect(puts).toBe(1);
   } finally { globalThis.fetch = originalFetch; timeout.mockRestore(); }
+});
+
+test("a lost final upload response keeps the job when the server received the video", async () => {
+  const original = globalThis.fetch;
+  const id = "1".repeat(32);
+  let puts = 0;
+  globalThis.fetch = async (input, init) => {
+    if (init?.method === "POST") return Response.json({ id });
+    if (init?.method === "PUT") {
+      puts++;
+      throw new TypeError("Connection reset");
+    }
+    if (String(input).endsWith("/result")) return Response.json({ frames: [1] });
+    if (String(input).endsWith(id)) return Response.json({ status: "done" });
+    throw new Error(`Unexpected request: ${input}`);
+  };
+  try {
+    const result = await analyzeUpload(new File(["video"], "test.webm"), { sampleFps: 1 }, new AbortController().signal,
+      () => {}, { retainJob: true });
+    expect(result.id).toBe(id);
+    expect(puts).toBe(1);
+  } finally { globalThis.fetch = original; }
+});
+
+test("progress and a timed-out result body are retried without deleting the job", async () => {
+  const original = globalThis.fetch;
+  const id = "2".repeat(32);
+  let polls = 0;
+  let reads = 0;
+  const stages: string[] = [];
+  globalThis.fetch = async (input, init) => {
+    if (init?.method === "POST") return Response.json({ id });
+    if (init?.method === "PUT") return Response.json({ status: "running" });
+    if (String(input).endsWith("/result")) {
+      reads++;
+      if (reads === 1) return new Response(new ReadableStream({ start(stream) {
+        stream.error(new DOMException("Signal timed out during body read", "TimeoutError"));
+      } }));
+      return Response.json({ frames: [1] });
+    }
+    if (String(input).endsWith(id) && init?.method !== "DELETE") {
+      return ++polls === 1 ? new Response(null, { status: 502 }) : Response.json({ status: "done" });
+    }
+    throw new Error(`Unexpected ${init?.method} ${input}`);
+  };
+  try {
+    const output = await analyzeUpload(new File(["video"], "test.webm"), { sampleFps: 1 }, new AbortController().signal,
+      () => {}, { retainJob: true, onStage: message => stages.push(message) });
+    expect(output.result.frames).toEqual([1]);
+    expect(polls).toBe(2);
+    expect(reads).toBe(2);
+    expect(stages.filter(stage => stage.includes("Reconnecting"))).toHaveLength(2);
+  } finally { globalThis.fetch = original; }
+});
+
+test("after retries are exhausted Resume downloads the same job without reupload", async () => {
+  const original = globalThis.fetch;
+  const id = "3".repeat(32);
+  const methods: string[] = [];
+  let reachable = false;
+  globalThis.fetch = async (input, init) => {
+    methods.push(init?.method ?? "GET");
+    if (init?.method === "POST") return Response.json({ id });
+    if (init?.method === "PUT") return Response.json({ status: "running" });
+    if (String(input).endsWith("/result")) {
+      return reachable ? Response.json({ frames: [1] }) : new Response(null, { status: 504 });
+    }
+    if (String(input).endsWith(id)) return Response.json({ status: "done" });
+    throw new Error(`Unexpected request: ${input}`);
+  };
+  try {
+    const file = new File(["video"], "test.webm");
+    const signal = new AbortController().signal;
+    await expect(analyzeUpload(file, { sampleFps: 1 }, signal, () => {}, { retainJob: true }))
+      .rejects.toThrow("Resume analysis to reconnect");
+    reachable = true;
+    const output = await analyzeUpload(file, { sampleFps: 1 }, signal, () => {}, { retainJob: true, resumeJobId: id });
+    expect(output.result.frames).toEqual([1]);
+    expect(methods.filter(method => method !== "GET")).toEqual(["POST", "PUT"]);
+  } finally { globalThis.fetch = original; }
 });
 
 

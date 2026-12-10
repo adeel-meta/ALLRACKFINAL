@@ -11,6 +11,20 @@ toast,
 type State,
 } from "./shared";
 
+const appliedPoints = (event: State["events"][number]) => event.status === "confirmed" ? event.pts : null;
+
+export function auditLedgerCsv(events: State["events"]) {
+  return [
+    "event_id,time,member,zone,equipment,type,status,points,confidence,duration",
+    ...events.map((event) =>
+      [event.id, event.timeLabel, event.memberName, event.zone, event.equip, event.type, event.status,
+        appliedPoints(event) ?? "", event.conf, event.dur]
+        .map((value) => `"${String(value).replace(/"/g, '""')}"`)
+        .join(","),
+    ),
+  ].join("\n");
+}
+
 function Kpi({ label, tag, num, foot, tone }: { label: string; tag: string; num: string; foot: React.ReactNode; tone?: string }) {
   return (
     <div className="card kpi">
@@ -23,6 +37,7 @@ function Kpi({ label, tag, num, foot, tone }: { label: string; tag: string; num:
 
 export function Dashboard({ state }: { state: State }) {
   const { total, pending, escalated: openEsc, plus, minus, zones } = state.ledger;
+  const scored = plus + minus;
   const [exporting, setExporting] = useState(false);
 
   const exportReport = async () => {
@@ -34,16 +49,8 @@ export function Dashboard({ state }: { state: State }) {
         events.push(...page.events);
         if (!page.events.length || events.length >= page.matched) break;
       }
-    const rows = [
-      "event_id,time,member,zone,equipment,type,status,points,confidence,duration",
-      ...events.map((e) =>
-        [e.id, e.timeLabel, e.memberName, e.zone, e.equip, e.type, e.status, e.pts, e.conf, e.dur]
-          .map((v) => `"${String(v).replace(/"/g, '""')}"`)
-          .join(","),
-      ),
-    ];
-    downloadFile("all-rack-daily-report.csv", rows.join("\n"));
-    toast("Daily compliance report exported as CSV.");
+      downloadFile("all-rack-daily-report.csv", auditLedgerCsv(events));
+      toast("Daily compliance report exported as CSV.");
     } catch (error) {
       toast(error instanceof Error ? error.message : "Could not export the event ledger.");
     } finally {
@@ -56,7 +63,7 @@ export function Dashboard({ state }: { state: State }) {
       <div className="page-head">
         <div>
           <h1>Compliance Report</h1>
-          <p className="sub">{total ? `${total} events in the ledger` : "No events in the ledger yet"} · CAM 04 dumbbell rack</p>
+          <p className="sub">CAM 04 dumbbell rack · all ledger dates</p>
         </div>
         <button className="btn" disabled={exporting} onClick={() => void exportReport()}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v12M7 10l5 5 5-5" /><path d="M4 21h16" /></svg>
@@ -65,14 +72,15 @@ export function Dashboard({ state }: { state: State }) {
       </div>
 
       <div className="kpis">
-        <Kpi label="Total Events Logged" tag="LEDGER" num={String(total)}
-          foot={<>From the <b>events</b> table</>} />
-        <Kpi label="Compliant Returns" tag="+1 PTS" num={String(plus)} tone="green"
-          foot={<><b>{total ? ((plus / total) * 100).toFixed(1) : "0"}%</b> of ledger events</>} />
-        <Kpi label="Missed Re-racks" tag="−1 PTS" num={String(minus)} tone="red"
-          foot={<>Scored <b>−1</b> in the ledger</>} />
-        <Kpi label="Open Escalations" tag="REVIEW" num={String(openEsc)}
-          foot={<><b>{pending}</b> awaiting confirmation</>} />
+        <Kpi label="Total Events Logged" tag="ALL STATUSES" num={String(total)}
+          foot="Includes events awaiting review" />
+        <Kpi label="Approved Returns" tag="CONFIRMED" num={String(plus)} tone="green"
+          foot={scored ? <><b>{((plus / scored) * 100).toFixed(1)}%</b> of approved scoring events</>
+            : "No approved scores yet"} />
+        <Kpi label="Approved Missed Re-racks" tag="CONFIRMED" num={String(minus)} tone="red"
+          foot="Missed re-racks with an applied penalty" />
+        <Kpi label="Needs Review" tag="OPEN" num={String(pending + openEsc)}
+          foot={<><b>{pending}</b> pending · <b>{openEsc}</b> escalated</>} />
       </div>
 
       <p className="micro" style={{ margin: "2px 0 10px" }}>Equipment Zones</p>
@@ -94,23 +102,28 @@ export function Dashboard({ state }: { state: State }) {
 
       <div className="card">
         <div className="card-head">
-          <div><h3>Audit Ledger</h3><p className="sub">Recent ledger events, newest first</p></div>
+          <div><h3>Audit Ledger</h3><p className="sub">Recent events. Points appear after approval.</p></div>
           <span className="chip gray">{total} events</span>
         </div>
         <div className="rows-head ledger-head">
-          <span>Time</span><span>Zone / Equipment</span><span>Member</span><span>Status</span><span className="col-num">Points</span>
+          <span>Time</span><span>Zone / Equipment</span><span>Member</span><span>Status</span><span className="col-num">Applied points</span>
         </div>
         <div>
-          {state.events.map((e) => (
-            <div className="lrow ledger-row" key={e.id}>
-              <span className="mono">{e.timeLabel}</span>
-              <span><b style={{ display: "block", fontSize: 13 }}>{e.zone}</b><span style={{ color: "var(--muted)", fontSize: 12 }}>{e.equip}</span></span>
-              <span className="who"><Avatar name={e.memberName} color={memberColor(state, e.memberName)} size={28}
-                src={memberPhotoUrl(state.members.find((m) => m.id === e.verifiedMemberId))} /><span>{e.memberName}</span></span>
-              <span>{statusChip(e.status)}</span>
-              <span className={`pts col-num ${e.pts >= 0 ? "pos" : "neg"}`}>{e.pts >= 0 ? "+" : ""}{e.pts}</span>
-            </div>
-          ))}
+          {state.events.map((e) => {
+            const points = appliedPoints(e);
+            return (
+              <div className="lrow ledger-row" key={e.id}>
+                <span className="mono">{e.timeLabel}</span>
+                <span><b style={{ display: "block", fontSize: 13 }}>{e.zone}</b><span style={{ color: "var(--muted)", fontSize: 12 }}>{e.equip}</span></span>
+                <span className="who"><Avatar name={e.memberName} color={memberColor(state, e.memberName)} size={28}
+                  src={memberPhotoUrl(state.members.find((m) => m.id === e.verifiedMemberId))} /><span>{e.memberName}</span></span>
+                <span>{statusChip(e.status)}</span>
+                {points === null
+                  ? <span className="col-num" aria-label="No applied points">—</span>
+                  : <span className={`pts col-num ${points > 0 ? "pos" : points < 0 ? "neg" : ""}`}>{points > 0 ? "+" : ""}{points}</span>}
+              </div>
+            );
+          })}
           {state.events.length === 0 && <p className="sub" style={{ padding: "14px 18px" }}>No events yet.</p>}
         </div>
       </div>

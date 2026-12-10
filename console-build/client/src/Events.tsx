@@ -178,7 +178,10 @@ export function Events({ state }: { state: State }) {
                   src={memberPhotoUrl(state.members.find((m) => m.id === e.verifiedMemberId))} /><span>{e.memberName}</span></span>
                 <span>{typeChip(e)}</span>
                 <span>{statusChip(e.status)}</span>
-                <span className={`pts col-num ${e.pts >= 0 ? "pos" : "neg"}`}>{e.pts >= 0 ? "+" : ""}{e.pts}</span>
+                <span className={`pts col-num ${e.status === "confirmed" ? (e.pts > 0 ? "pos" : e.pts < 0 ? "neg" : "") : "sub"}`}
+                  aria-label={`${e.status === "confirmed" ? "Applied" : "Proposed"} points ${e.pts}`}>
+                  {e.pts > 0 ? "+" : ""}{e.pts}
+                </span>
               </button>
             ))}
             {listing.isPending && <p className="sub" style={{ padding: "16px 18px" }}>Loading events…</p>}
@@ -255,8 +258,9 @@ export function Events({ state }: { state: State }) {
                         : "Choose the member you verified in the footage."}</p>
                     )}
                   </div>
-                  <span className={`pts ${selected.pts >= 0 ? "pos" : "neg"}`} style={{ marginLeft: "auto", fontSize: 16 }}>
-                    {selected.pts > 0 ? "+" : ""}{selected.pts} PTS
+                  <span className={`pts ${selected.status === "confirmed" ? (selected.pts > 0 ? "pos" : selected.pts < 0 ? "neg" : "") : "sub"}`}
+                    style={{ marginLeft: "auto", fontSize: 16 }}>
+                    {selected.pts > 0 ? "+" : ""}{selected.pts} {selected.status === "confirmed" ? "PTS" : "PROPOSED PTS"}
                   </span>
                 </div>
                 <div className="kv">
@@ -271,7 +275,7 @@ export function Events({ state }: { state: State }) {
                   {selected.type === "take"
                     ? "Proposed pickup. No points are awarded for a TAKE. Review the video to verify it."
                     : selected.type === "missing"
-                    ? "The grace period expired with the equipment still off the rack. Confirm to let the −1 stand, or escalate so floor staff can locate and restore it."
+                      ? "The grace period expired with the equipment still off the rack. Confirm to apply −1, or escalate for floor-staff review."
                     : selected.type === "restored"
                       ? "Equipment was put back after staff intervention. Confirming closes the loop on the original take."
                       : selected.pts === 0 ? "The placement has no verified pickup match. Confirming records the review at 0 points."
