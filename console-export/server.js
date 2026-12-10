@@ -10576,7 +10576,7 @@ var Actions = {
         }
         return { videoName: payload.videoName, windows };
       }
-      const legacyName = /^Live Lab output, pending frame verification \u00B7 (.+?)(?: \u00B7 carrying | \u00B7 Source excerpts | \u00B7 Matching pickup unresolved|$)/.exec(event.source)?.[1];
+      const legacyName = /^Live Lab output, pending frame verification \u00B7 (.+?)(?: \u00B7 Take #| \u00B7 carrying | \u00B7 Source excerpts | \u00B7 Matching pickup unresolved|$)/.exec(event.source)?.[1];
       if (legacyName && event.clipStart != null && event.clipEnd != null && event.clipStart >= 0 && event.clipEnd > event.clipStart) {
         return { videoName: legacyName, windows: [{ start: event.clipStart, end: event.clipEnd }] };
       }
@@ -11849,6 +11849,49 @@ async function handleClipPost(req, url) {
   } catch {
     return Response.json({ error: "video upload interrupted" }, { status: 400 });
   }
+  return storeEventClip(id, buf);
+}
+async function handleAnalysisClipCopy(req, url, id) {
+  if (!sameOrigin(req, url))
+    return new Response("Forbidden", { status: 403 });
+  const size = Number(req.headers.get("content-length"));
+  if (!Number.isSafeInteger(size) || size < 1 || size > 512) {
+    return Response.json({ error: "Invalid event clip request." }, { status: 400 });
+  }
+  const { jobId, clip } = await req.json().catch(() => null) ?? {};
+  if (typeof jobId !== "string" || !/^[a-f0-9]{32}$/.test(jobId) || typeof clip !== "string" || !/^event-\d+\.mp4$/.test(clip)) {
+    return Response.json({ error: "Invalid analysis clip reference." }, { status: 400 });
+  }
+  const [event] = await db.select({ clip: events.clip }).from(events).where(eq(events.id, id)).limit(1);
+  if (!event)
+    return Response.json({ error: "Event not found." }, { status: 404 });
+  if (event.clip === `${id}.mp4` || event.clip === `${id}.webm`) {
+    const file = Bun.file(resolve3(CLIPS_DIR, event.clip));
+    if (await file.exists() && file.size > 0) {
+      return Response.json({ ok: true, clip: event.clip, bytes: file.size });
+    }
+  }
+  const source = new URL(`/api/video-analysis/jobs/${jobId}/clips/${clip}`, url);
+  const response = await localApi(new Request(source, { signal: AbortSignal.timeout(180000) }), source);
+  if (response?.status === 404) {
+    return Response.json({ error: "This analysis video expired. In Events, use Attach original video to recover the clip." }, { status: 410 });
+  }
+  if (!response?.ok) {
+    return Response.json({ error: "Could not retrieve the analysis video. Retry saving the event videos." }, { status: 502 });
+  }
+  const bytes = Number(response.headers.get("content-length"));
+  if (bytes > MAX_CLIP_BYTES) {
+    await response.body?.cancel().catch(() => {
+      return;
+    });
+    return Response.json({ error: "Clip exceeds the event video size limit." }, { status: 413 });
+  }
+  const buffer = await response.arrayBuffer().catch(() => null);
+  if (!buffer)
+    return Response.json({ error: "Analysis video transfer was interrupted. Retry saving the event videos." }, { status: 502 });
+  return storeEventClip(id, buffer);
+}
+async function storeEventClip(id, buf) {
   if (buf.byteLength > MAX_CLIP_BYTES)
     return Response.json({ error: "clip too large" }, { status: 413 });
   const magic = new Uint8Array(buf, 0, Math.min(12, buf.byteLength));
@@ -11964,6 +12007,9 @@ try {
         return apiResponse;
       if (req.method === "POST" && url.pathname.startsWith("/clips/")) {
         server.timeout(req, 0);
+        const analysisEventId = clipEventId(url.pathname, "/analysis");
+        if (analysisEventId)
+          return handleAnalysisClipCopy(req, url, analysisEventId);
         return handleClipPost(req, url);
       }
       if ((req.method === "GET" || req.method === "HEAD") && url.pathname.startsWith("/clips/")) {

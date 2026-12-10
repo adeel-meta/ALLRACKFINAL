@@ -132,83 +132,121 @@ export function createLivePreviewPainter(video: HTMLVideoElement, canvas: HTMLCa
   };
 }
 
-export async function recordClipAt(
-  video: HTMLVideoElement,
-  vw: number,
-  vh: number,
-  start: number,
-  end: number,
-): Promise<Blob> {
-  if (!Number.isFinite(end) || end <= start || vw <= 0 || vh <= 0) {
-    throw new Error("The event is outside the loaded video's timeline.");
-  }
-  if (document.hidden) throw new Error("Keep this tab visible while recording video.");
-  if (typeof MediaRecorder === "undefined") throw new Error("This browser cannot record event videos.");
-  video.pause();
-  await seekVideo(video, start);
-  await waitReady(video);
-  if (video.seeking || video.readyState < 2 || Math.abs(video.currentTime - start) > 0.15) {
-    throw new Error("Could not reach the event's video frame. Retry saving the video.");
-  }
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.min(960, vw);
-  canvas.height = Math.round(vh * canvas.width / vw);
-  const context = canvas.getContext("2d");
-  if (!context) throw new Error("Could not create the event video.");
-  context.drawImage(video, 0, 0, canvas.width, canvas.height);
-  const stream = canvas.captureStream(20);
-  const mime = ["video/webm;codecs=vp8", "video/webm"].find((type) => MediaRecorder.isTypeSupported(type));
-  if (!mime) {
-    stream.getTracks().forEach((track) => track.stop());
-    throw new Error("This browser cannot record WebM. Use Chrome or Edge.");
-  }
-  const muted = video.muted;
-  const rate = video.playbackRate;
+type EvidenceWindow = { start: number; end: number };
+
+function drawSourceWindow(video: HTMLVideoElement, context: CanvasRenderingContext2D, end: number, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const { width, height } = context.canvas;
+  let previous = video.currentTime;
+  return new Promise<void>((resolve, reject) => {
+    let frameId = 0;
+    const finish = (error?: unknown) => {
+      cancelAnimationFrame(frameId);
+      signal.removeEventListener("abort", abort);
+      video.pause();
+      if (error) reject(error);
+      else resolve();
+    };
+    const abort = () => finish(signal.reason);
+    const draw = () => {
+      const t = video.currentTime;
+      if (t - previous > 0.4) {
+        finish(new Error("The browser skipped source frames. Keep the tab visible and retry."));
+        return;
+      }
+      previous = t;
+      try {
+        context.drawImage(video, 0, 0, width, height);
+      } catch (error) {
+        finish(error);
+        return;
+      }
+      if (t >= end - .04) finish();
+      else if (video.ended || video.error) finish(new Error("The original video ended before the recorded excerpt."));
+      else frameId = requestAnimationFrame(draw);
+    };
+    signal.addEventListener("abort", abort, { once: true });
+    void video.play().then(() => {
+      if (!signal.aborted) frameId = requestAnimationFrame(draw);
+    }).catch(finish);
+  });
+}
+
+/** Capture the saved excerpt windows from a local file without uploading the whole recording. */
+export async function recordEventVideo(file: File, windows: EvidenceWindow[]): Promise<Blob> {
+  if (document.hidden) throw new Error("Keep this tab visible to restore the event video.");
+  if (typeof MediaRecorder === "undefined") throw new Error("This browser cannot record event videos. Use Chrome or Edge.");
+  const windowsValid = windows.length > 0 && windows.length <= 2 &&
+    windows.every(({ start, end }) => Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end > start);
+  if (!windowsValid) throw new Error("The event has no usable source excerpts.");
+  const mime = ["video/webm;codecs=vp8", "video/webm"].find(type => MediaRecorder.isTypeSupported(type));
+  if (!mime) throw new Error("This browser cannot record WebM. Use Chrome or Edge.");
+
+  const video = document.createElement("video");
+  video.muted = true;
+  video.playsInline = true;
+  video.preload = "auto";
+  const source = URL.createObjectURL(file);
+  const controller = new AbortController();
+  const { signal } = controller;
   let recorder: MediaRecorder | undefined;
-  let frameId = 0;
+  let stream: MediaStream | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let onVisibility: (() => void) | undefined;
-  let previousTime = video.currentTime;
+  const onVisibility = () => {
+    if (document.hidden) controller.abort(new Error("The event video was interrupted because the tab was hidden."));
+  };
+  document.addEventListener("visibilitychange", onVisibility);
   try {
-    video.muted = true;
-    video.playbackRate = 1;
+    video.src = source;
+    await waitReady(video, signal);
+    if (!Number.isFinite(video.duration) || windows.some(window => window.end > video.duration + .1)) {
+      throw new Error("The selected file does not cover the saved event excerpts.");
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.min(960, video.videoWidth);
+    canvas.height = Math.round(video.videoHeight * canvas.width / video.videoWidth);
+    const context = canvas.getContext("2d");
+    if (!context || !canvas.width || !canvas.height) throw new Error("Could not decode the source video.");
+    await seekVideo(video, windows[0]!.start, signal);
+    context.drawImage(video, 0, 0, canvas.width, canvas.height);
+    stream = canvas.captureStream(20);
     const active = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 2_500_000 });
     recorder = active;
     const chunks: Blob[] = [];
-    active.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
+    active.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
+    const duration = windows.reduce((total, window) => total + window.end - window.start, 0);
     const blob = await new Promise<Blob>((resolve, reject) => {
-      onVisibility = () => { if (document.hidden) reject(new Error("Video recording interrupted because the tab was hidden.")); };
-      document.addEventListener("visibilitychange", onVisibility);
-      active.onerror = () => reject(new Error("Event video recording failed. Retry saving it."));
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      active.onerror = () => controller.abort(new Error("Event video recording failed. Retry saving it."));
       active.onstop = () => resolve(new Blob(chunks, { type: "video/webm" }));
-      timer = setTimeout(() => reject(new Error("Event video recording timed out. Keep the Lab open and retry.")), (end - start) * 1000 + 15000);
-      const draw = () => {
-        try {
-          if (video.currentTime - previousTime > 0.4) throw new Error("Event recording skipped source footage. Retry with the local media service.");
-          previousTime = video.currentTime;
-          context.drawImage(video, 0, 0, canvas.width, canvas.height);
-          if (video.currentTime >= end - 0.04 || video.ended) {
-            video.pause();
-            active.stop();
-          } else {
-            frameId = requestAnimationFrame(draw);
+      timer = setTimeout(() => controller.abort(new Error("Event video recording timed out. Keep this tab open and retry.")),
+        duration * 1000 + windows.length * 15000);
+      void (async () => {
+        active.start(250);
+        for (const [index, window] of windows.entries()) {
+          if (index > 0) {
+            active.pause();
+            await seekVideo(video, window.start, signal);
+            context.drawImage(video, 0, 0, canvas.width, canvas.height);
+            active.resume();
           }
-        } catch (error) { reject(error); }
-      };
-      active.start(250);
-      void video.play().then(() => { frameId = requestAnimationFrame(draw); }).catch(reject);
+          await drawSourceWindow(video, context, Math.min(window.end, video.duration), signal);
+        }
+        active.stop();
+      })().catch(error => controller.abort(error));
     });
-    if (blob.size < 4) throw new Error("The event video is empty. Retry saving it.");
+    if (blob.size < 4) throw new Error("The event video was empty. Retry saving it.");
     return blob;
   } finally {
-    if (onVisibility) document.removeEventListener("visibilitychange", onVisibility);
-    if (timer) clearTimeout(timer);
-    cancelAnimationFrame(frameId);
+    clearTimeout(timer);
+    document.removeEventListener("visibilitychange", onVisibility);
+    controller.abort();
     video.pause();
     if (recorder && recorder.state !== "inactive") recorder.stop();
-    stream.getTracks().forEach((track) => track.stop());
-    video.muted = muted;
-    video.playbackRate = rate;
+    stream?.getTracks().forEach(track => track.stop());
+    video.removeAttribute("src");
+    video.load();
+    URL.revokeObjectURL(source);
   }
 }
 

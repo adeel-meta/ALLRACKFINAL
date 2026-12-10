@@ -97,15 +97,30 @@ export async function encodeMedia(id: string, mode: "marked" | "clip" | "equipme
 
 export async function uploadEventClip(id: string, clip: Blob) {
   const mime = clip.type.startsWith("video/mp4") ? "video/mp4" : "video/webm";
-  const extension = mime.split("/")[1];
   const response = await fetch(`./clips/${id}`, {
     method: "POST", body: clip, headers: { "Content-Type": mime },
     signal: AbortSignal.timeout(180000),
   }).catch(() => { throw new Error("The event video upload was interrupted. Retry saving the event videos."); });
+  await verifyEventClip(id, response);
+}
+
+export class ExpiredAnalysisVideo extends Error {}
+
+export async function saveAnalysisClip(id: string, jobId: string, clip: string) {
+  const response = await fetch(`./clips/${id}/analysis`, {
+    method: "POST", body: JSON.stringify({ jobId, clip }), headers: { "Content-Type": "application/json" },
+    signal: AbortSignal.timeout(210_000),
+  }).catch(() => { throw new Error("Saving the event video was interrupted. Retry saving the event videos."); });
+  if (response.status === 410) throw new ExpiredAnalysisVideo((await mediaError(response)).message);
+  await verifyEventClip(id, response);
+}
+
+async function verifyEventClip(id: string, response: Response) {
   if (!response.ok) throw await mediaError(response);
   const receipt = await response.json();
-  if (receipt.ok !== true || receipt.clip !== `${id}.${extension}`) throw new Error(`Video save for ${id} was not acknowledged.`);
-  const stored = await fetch(`./clips/${id}.${extension}`, {
+  const mime = receipt.clip === `${id}.mp4` ? "video/mp4" : receipt.clip === `${id}.webm` ? "video/webm" : null;
+  if (receipt.ok !== true || !mime) throw new Error(`Video save for ${id} was not acknowledged.`);
+  const stored = await fetch(`./clips/${receipt.clip}`, {
     method: "HEAD", cache: "no-store", signal: AbortSignal.timeout(10000),
   });
   if (!stored.ok || !stored.headers.get("content-type")?.startsWith(mime)) {

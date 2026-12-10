@@ -156,16 +156,6 @@ async function jobRead<T>(url: string, id: string, stage: string, signal: AbortS
   throw new AnalysisConnectionError(id, stage);
 }
 
-export function downloadAnalysisClip(id: string, name: string, onStage?: (message: string) => void) {
-  return jobRead(analysisClip(id, name), id, "downloading an event video", new AbortController().signal, 180_000,
-    onStage, response => response.blob()).catch(error => {
-    if (error instanceof AnalysisConnectionError) {
-      throw new Error("Could not download the event video. Retry saving the event videos to continue.");
-    }
-    throw error;
-  });
-}
-
 function formatGiB(bytes: number) {
   return `${(bytes / 1024 ** 3).toFixed(2)} GiB`;
 }

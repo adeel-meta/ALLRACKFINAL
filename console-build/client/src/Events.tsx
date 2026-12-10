@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
 import { encodeMedia, releaseSource, stageSource, uploadEventClip } from "./live/media";
+import { recordEventVideo } from "./live/videoPlayback";
 import {
 Avatar,
 fmtClock,
@@ -88,8 +89,9 @@ export function Events({ state }: { state: State }) {
       let source: string | null = null;
       try {
         source = await stageSource(file, AbortSignal.timeout(600000));
-        if (!source) throw new Error("The local video service is unavailable. Start the console with start-console.sh.");
-        const clip = await encodeMedia(source, "clip", AbortSignal.timeout(600000), { windows: metadata.windows });
+        const clip = source
+          ? await encodeMedia(source, "clip", AbortSignal.timeout(600000), { windows: metadata.windows })
+          : await recordEventVideo(file, metadata.windows);
         await uploadEventClip(eventId, clip);
       } finally {
         if (source) await releaseSource(source);
@@ -237,6 +239,7 @@ export function Events({ state }: { state: State }) {
                         recoveryTarget.current = selected.id;
                         sourcePicker.current?.click();
                       }}>{restoreClip.isPending ? "Saving event video…" : "Attach original video"}</button>
+                      {restoreClip.isPending && <p className="sub">Keep this tab visible while the excerpts are prepared.</p>}
                       <input ref={sourcePicker} className="hidden" type="file" accept="video/*,.mkv,.webm" aria-label="Choose original event source video" onChange={event => {
                         const file = event.target.files?.[0];
                         const eventId = recoveryTarget.current;

@@ -3,9 +3,9 @@ import { buildMarkedAss } from "./live/markedAss";
 import { readReferences, referenceKey, slotPatch, type EmptyReferences } from "./live/slotVisibility";
 import { scaleSlotBoxes, validSlotBoxes, type SlotBox } from "./live/physicalSlots";
 import { canSaveEvent, hasReviewClip, isReviewCue } from "./live/eventEvidence";
-import { AnalysisConnectionError, analysisClip, analysisHealth, analysisPreview, analyzeUpload, cam04Calibration, downloadAnalysisClip, releaseActiveAnalysisJobs, releaseAnalysis, type AnalysisConfig, type UploadProgress } from "./live/backendAnalysis";
+import { AnalysisConnectionError, analysisClip, analysisHealth, analysisPreview, analyzeUpload, cam04Calibration, releaseActiveAnalysisJobs, releaseAnalysis, type AnalysisConfig, type UploadProgress } from "./live/backendAnalysis";
 import { CAM04_OVERRIDE_KEY, cameraOverride, parseCameraProfile } from './live/cameraCalibration';
-import { encodeMedia, releaseSource, stageSource, uploadEventClip } from "./live/media";
+import { encodeMedia, ExpiredAnalysisVideo, releaseSource, saveAnalysisClip, stageSource } from "./live/media";
 import { recordMarkedVideo, seekVideo } from "./live/videoPlayback";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -22,7 +22,6 @@ type EventSave = {
   payloadKey?: string;
   ids: string[] | null;
   uploaded: Set<string>;
-  clips: Map<string, Blob>;
   sources: string[];
 };
 
@@ -625,7 +624,7 @@ export function Evaluation({ state }: { state: State }) {
         eventSaveRef.current = {
           request: { requestId, videoName, events },
           payloadKey,
-          ids: null, uploaded: new Set(), clips: new Map(), sources,
+          ids: null, uploaded: new Set(), sources,
         };
       }
       const save = eventSaveRef.current;
@@ -641,21 +640,12 @@ export function Evaluation({ state }: { state: State }) {
         if (!id || !event) throw new Error("The event and video records do not match.");
         if (save.uploaded.has(id)) continue;
         setClipRecordLabel(`Saving event video ${index + 1}/${save.ids.length} — keep this tab open`);
-        const clipKey = JSON.stringify(event.windows);
-        let clip = save.clips.get(clipKey);
-        if (!clip) {
-          const job = analysisIdRef.current;
-          if (!job || !save.sources[index]) throw new Error("The backend event video is unavailable.");
-          clip = await downloadAnalysisClip(job, save.sources[index]!, setClipRecordLabel);
-          save.clips.set(clipKey, clip);
-        }
-        await uploadEventClip(id, clip);
+        const job = analysisIdRef.current;
+        const clip = save.sources[index];
+        if (!job || !clip) throw new Error("The backend event video is unavailable.");
+        await saveAnalysisClip(id, job, clip);
         void queryClient.invalidateQueries({ queryKey: ["state"] });
         save.uploaded.add(id);
-        if (!save.request.events.slice(index + 1).some(other =>
-          JSON.stringify(other.windows) === clipKey)) {
-          save.clips.delete(clipKey);
-        }
       }
       return { created: save.ids.length };
     },
@@ -675,7 +665,8 @@ export function Evaluation({ state }: { state: State }) {
       setEventSaveError(message);
       toast(message);
       const partial = Boolean(eventSaveRef.current?.ids?.length);
-      setEventSaveBlocking(partial);
+      setEventSaveBlocking(partial && !(error instanceof ExpiredAnalysisVideo));
+      if (error instanceof ExpiredAnalysisVideo) void dismissBackendJob();
       if (!partial) eventSaveRef.current = null;
     },
     onSettled: () => {

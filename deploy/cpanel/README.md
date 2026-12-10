@@ -155,6 +155,7 @@ docker compose --profile postgres up -d --build
 | 502 from subdomain | Apache proxy target must be `127.0.0.1:18082`; `docker compose ps` |
 | Video analysis fails | `docker compose logs backend`; need RAM; first run downloads Torch CPU wheels inside image |
 | Browser loses the connection while analysis is running or results are downloading | Keep the video open and use **Resume analysis** when offered. This reconnects to the same server job. Check `docker compose logs --since 20m backend frontend caddy` for a Python failure, proxy timeout, or container restart. |
+| An Event Log video is missing after its analysis job expires | Open the event and use **Attach original video** with the same source file. Keep the tab visible. The browser restores the saved excerpts and uploads the event clip. |
 | Upload too large | Use `package-for-upload.sh`; upload via `scp`/SFTP instead of File Manager |
 
 ## Non-Docker fallback (advanced)

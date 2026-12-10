@@ -370,7 +370,7 @@ export const Actions = {
         }
         return { videoName: payload.videoName, windows };
       }
-      const legacyName = /^Live Lab output, pending frame verification · (.+?)(?: · carrying | · Source excerpts | · Matching pickup unresolved|$)/.exec(event.source)?.[1];
+      const legacyName = /^Live Lab output, pending frame verification · (.+?)(?: · Take #| · carrying | · Source excerpts | · Matching pickup unresolved|$)/.exec(event.source)?.[1];
       if (legacyName && event.clipStart != null && event.clipEnd != null && event.clipStart >= 0 && event.clipEnd > event.clipStart) {
         return { videoName: legacyName, windows: [{ start: event.clipStart, end: event.clipEnd }] };
       }
