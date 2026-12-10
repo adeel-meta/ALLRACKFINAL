@@ -56,6 +56,10 @@ export async function analysisHealth(signal?: AbortSignal) {
   await checked(await fetch(`${path}/health`, { signal, cache: "no-store" }));
 }
 
+export async function cam04Calibration(signal?: AbortSignal): Promise<unknown> {
+  return (await checked(await fetch(`${path}/calibration/cam04`, { signal, cache: 'no-store' }))).json();
+}
+
 const ACTIVE_JOB_STORAGE_KEY = "all-rack-video-analysis-job";
 
 export function rememberAnalysisJobId(id: string | null) {

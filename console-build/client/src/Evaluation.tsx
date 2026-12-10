@@ -2,8 +2,9 @@ import { EquipmentVideo } from "./EquipmentVideo";
 import { buildMarkedAss } from "./live/markedAss";
 import { readReferences, referenceKey, slotPatch, type EmptyReferences } from "./live/slotVisibility";
 import { scaleSlotBoxes, validSlotBoxes, type SlotBox } from "./live/physicalSlots";
-import { canSaveEvent } from "./live/eventEvidence";
-import { analysisClip, analysisHealth, analysisPreview, analyzeUpload, releaseActiveAnalysisJobs, releaseAnalysis, type UploadProgress } from "./live/backendAnalysis";
+import { canSaveEvent, hasReviewClip, isReviewCue } from "./live/eventEvidence";
+import { analysisClip, analysisHealth, analysisPreview, analyzeUpload, cam04Calibration, releaseActiveAnalysisJobs, releaseAnalysis, type UploadProgress } from "./live/backendAnalysis";
+import { CAM04_OVERRIDE_KEY, cameraOverride, parseCameraProfile } from './live/cameraCalibration';
 import { encodeMedia, releaseSource, stageSource, uploadEventClip } from "./live/media";
 import { recordMarkedVideo, seekVideo } from "./live/videoPlayback";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -26,6 +27,7 @@ type EventSave = {
 };
 
 function eventChip(e: LiveEvent) {
+  if (isReviewCue(e)) return <span className="chip amber">Possible {e.suggestedKind} · review</span>;
   if (e.kind === "RETURN") return e.scored ? <span className="chip green">RETURN · re-racked</span> : <span className="chip amber">RETURN · review</span>;
   if (e.kind === "MISSING") return <span className="chip red">MISSING · grace expired</span>;
   if (e.kind === "TAKE") return <span className="chip blue">TAKE · confirmed</span>;
@@ -226,13 +228,52 @@ function readyZones(zones: LabZones): LabZones {
   };
 }
 
+function RackTracks({ output }: { output: PipelineOutput }) {
+  const eventTracks = new Set(output.events.filter((event) => canSaveEvent(event))
+    .map((event) => event.trackId));
+  const tracks = [
+    ...output.identities.map((group) => ({ ...group, label: group.identity })),
+    ...output.tracks.filter((track) => track.frames > 0 && !output.trackIdentity[track.trackId])
+      .map((track) => ({ ...track, label: `Track ${track.trackId}`, trackIds: [track.trackId] })),
+  ];
+  const relevant = tracks.filter((track) => track.trackIds.some((id) => eventTracks.has(id)));
+  const others = tracks.filter((track) => track.trackIds.every((id) => !eventTracks.has(id)));
+  const row = (track: (typeof tracks)[number]) => (
+    <div className="lrow" key={track.label} style={{ gridTemplateColumns: "auto 1fr auto" }}>
+      <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+        <i style={{ width: 12, height: 12, borderRadius: 4, background: trackColor(track.trackIds[0] ?? 1) }} />
+        <b>{track.label}</b>
+      </span>
+      <span className="sub">
+        {track.trackIds.length > 1 ? `Tracks ${track.trackIds.join(", ")} · ` : track.label.startsWith("P") ? `Track ${track.trackIds[0]} · ` : ""}
+        {fmtClock(track.firstT)}–{fmtClock(track.lastT)} · {track.frames} frames · {track.carryingFrames} carrying
+      </span>
+      <span className={`pts ${track.score > 0 ? "pos" : track.score < 0 ? "neg" : ""}`}>{track.score > 0 ? "+" : ""}{track.score} pts</span>
+    </div>
+  );
+  return (
+    <div className="card">
+      <div className="card-head"><div><h3>Rack Event Tracks</h3><p className="sub">P labels group tracks by estimated appearance. Member attribution is confirmed in the Event Log.</p></div></div>
+      {relevant.length ? relevant.map(row) : <p className="sub" style={{ padding: "0 18px 12px" }}>No rack event could be linked to a person track.</p>}
+      {others.length > 0 && (
+        <details style={{ padding: "0 18px 12px" }}>
+          <summary style={{ cursor: "pointer" }}>Other tracks and appearance groups ({others.length})</summary>
+          {others.map(row)}
+        </details>
+      )}
+    </div>
+  );
+}
+
 export function Evaluation({ state }: { state: State }) {
   const queryClient = useQueryClient();
   const [rackStatus, setRackStatus] = useState<ModelStatus>("idle");
   const [rackInfo, setRackInfo] = useState("Checking the Python analysis service…");
   const analysisIdRef = useRef<string | null>(null);
+  const keepReviewClipsRef = useRef(false);
   const [backendJobActive, setBackendJobActive] = useState(false);
   const dismissBackendJob = useCallback(async () => {
+    keepReviewClipsRef.current = false;
     const id = analysisIdRef.current;
     if (!id) {
       setBackendJobActive(false);
@@ -285,10 +326,37 @@ export function Evaluation({ state }: { state: State }) {
   const [slotDraft, setSlotDraft] = useState<SlotBox | null>(null);
   const slotAnchor = useRef<Pt | null>(null);
   const [calib, setCalib] = useState<LabZones>(loadCalibration);
+  const [profileState, setProfileState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [profileNote, setProfileNote] = useState('Loading saved CAM 04 zones…');
+  const [profileAttempt, setProfileAttempt] = useState(0);
+  const profileSignature = useRef<string | null>(null);
+  const profileZones = useRef<LabZones | null>(null);
   const [editing, setEditing] = useState(false);
   const [activeZone, setActiveZone] = useState<ZoneId>("rackMain");
   const calibRef = useRef(calib);
   calibRef.current = calib;
+  useEffect(() => {
+    const controller = new AbortController();
+    const initial = calibRef.current;
+    setProfileState('loading');
+    void cam04Calibration(AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]))
+      .then(parseCameraProfile).then(profile => {
+        if (controller.signal.aborted) return;
+        profileSignature.current = profile.signature;
+        profileZones.current = profile.zones;
+        let saved: LabZones | null = null;
+        try { saved = cameraOverride(localStorage.getItem(CAM04_OVERRIDE_KEY), profile.signature); } catch { /* server profile still works */ }
+        if (calibRef.current === initial) setCalib(saved ?? profile.zones);
+        setProfileState('ready');
+        setProfileNote(calibRef.current !== initial ? 'CAM 04 profile loaded; your current zone edits are kept.'
+          : saved ? 'CAM 04 zones · saved browser override.' : 'CAM 04 zones · saved camera profile. Physical slots are separate.');
+      }).catch(error => {
+        if (controller.signal.aborted) return;
+        setProfileState('error');
+        setProfileNote(`CAM 04 zones could not load: ${error instanceof Error ? error.message : String(error)} Retry after the Python service is available.`);
+      });
+    return () => controller.abort();
+  }, [profileAttempt]);
   const dragRef = useRef<{ zone: ZoneId; index: number } | null>(null);
   // Live pixels come from the backend's exact analyzed frame.
   const full = state.settings?.rackFull ?? 32, hold = state.settings?.holdSeconds ?? 10;
@@ -327,6 +395,8 @@ export function Evaluation({ state }: { state: State }) {
   const [showZones, setShowZones] = useState(true);
   const [savedRunId, setSavedRunId] = useState<number | null>(null);
   const [pushedLive, setPushedLive] = useState(false);
+  /** Blocks a new run while event videos are partially saved in the DB (not just in a ref). */
+  const [eventSaveBlocking, setEventSaveBlocking] = useState(false);
   const [clipRecordLabel, setClipRecordLabel] = useState("");
   const [eventSaveError, setEventSaveError] = useState("");
   const [exporting, setExporting] = useState(false);
@@ -356,7 +426,7 @@ export function Evaluation({ state }: { state: State }) {
 
   const onVideo = async (f: File | undefined) => {
     if (!f) return;
-    if (processing || equipmentBusy || exporting || pushLive.isPending || (eventSaveRef.current && !pushedLive)) {
+    if (processing || equipmentBusy || exporting || pushLive.isPending || (eventSaveBlocking && !pushedLive)) {
       toast("Finish saving the current event videos before loading another video.");
       return;
     }
@@ -533,6 +603,8 @@ export function Evaluation({ state }: { state: State }) {
             return {
               t: event.t, kind: event.kind as "TAKE" | "RETURN" | "MISSING",
               trackId: event.trackId, identity: event.identity ?? null,
+              suggestedMemberId: event.suggestedMemberId,
+              takeId: event.takeId ?? undefined,
               durationSec: event.durationSec, points: event.points,
               slot: event.slot, carryTime: event.carryTime,
               clipStart: windows[0]!.start, clipEnd: windows[windows.length - 1]!.end, windows, equipment: "dumbbell" as const,
@@ -540,7 +612,7 @@ export function Evaluation({ state }: { state: State }) {
           });
         if (!events.length) throw new Error("No TAKE, RETURN or MISSING events to save.");
         const payloadKey = `all-rack-live-event-batch:${videoName}:${events.map((e) =>
-          `${e.kind}@${e.t.toFixed(2)}:${e.trackId ?? "x"}:${e.slot ?? "x"}`).join("|")}`;
+          `${e.kind}@${e.t.toFixed(2)}:${e.trackId ?? "x"}:${e.slot ?? "x"}${e.takeId === undefined ? "" : `:${e.takeId}`}`).join("|")}`;
         let requestId: string = randomId();
         try {
           const stored = sessionStorage.getItem(payloadKey);
@@ -588,18 +660,22 @@ export function Evaluation({ state }: { state: State }) {
     },
     onSuccess: (result) => {
       setPushedLive(true);
+      setEventSaveBlocking(false);
       setEventSaveError("");
       try {
         const key = eventSaveRef.current?.payloadKey;
         if (key) sessionStorage.removeItem(key);
       } catch { /* ignore */ }
       toast(`${result.created} event(s) saved with video. Review them in the Event Log.`);
-      void dismissBackendJob();
+      if (!keepReviewClipsRef.current) void dismissBackendJob();
     },
     onError: (error) => {
       const message = error instanceof Error ? error.message : "Could not save event videos.";
       setEventSaveError(message);
       toast(message);
+      const partial = Boolean(eventSaveRef.current?.ids?.length);
+      setEventSaveBlocking(partial);
+      if (!partial) eventSaveRef.current = null;
     },
     onSettled: () => {
       savingEvidenceRef.current = false;
@@ -611,14 +687,16 @@ export function Evaluation({ state }: { state: State }) {
 
   const runInference = async () => {
     if (runLockRef.current || processing) return;
+    if (profileState !== 'ready') { toast('Load the saved CAM 04 zones before starting analysis.'); return; }
     if (equipmentBusy) { toast("Finish the plates video analysis first."); return; }
-    if (pushLive.isPending || (eventSaveRef.current && !pushedLive)) {
+    if (pushLive.isPending || (eventSaveBlocking && !pushedLive)) {
       toast("Finish saving the event videos before starting another run.");
       return;
     }
     runLockRef.current = true;
     liveRunKeyRef.current = randomId();
     eventSaveRef.current = null;
+    setEventSaveBlocking(false);
     setEventSaveError("");
     const video = videoRef.current;
     const file = sourceFileRef.current;
@@ -697,10 +775,12 @@ export function Evaluation({ state }: { state: State }) {
       const proposed = out.events.filter(canSaveEvent);
       const evidenceReady = proposed.every(event => !!event.clip && !!event.windows?.length);
       const keepJobForEvidence = proposed.length > 0 && evidenceReady && out.skipped === 0;
+      const keepJobForReview = out.events.some(hasReviewClip);
+      keepReviewClipsRef.current = keepJobForReview;
       if (!evidenceReady) {
         setEventSaveError("An event video could not be created. The analysis report is available, but no incomplete event was added to the Event Log.");
       }
-      if (keepJobForEvidence && id) {
+      if ((keepJobForEvidence || keepJobForReview) && id) {
         analysisIdRef.current = id;
         setBackendJobActive(true);
       } else {
@@ -717,7 +797,9 @@ export function Evaluation({ state }: { state: State }) {
         void seekVideo(video, first.t).then(() => drawOverlay(first, w, h, buildIdMap(out))).catch(() => drawOverlay(null,w,h));
       }
       setRunNote(
-        keepJobForEvidence
+        keepJobForReview
+          ? `Python analysis finished · ${out.frames.length} samples in ${out.elapsedSeconds.toFixed(1)}s. Possible take/return clips are available below for review only; no points were awarded for those cues.`
+          : keepJobForEvidence
           ? `Python analysis finished · ${out.frames.length} samples in ${out.elapsedSeconds.toFixed(1)}s. Save event videos when ready, then delete the server copy.`
           : `Python analysis finished · ${out.frames.length} samples in ${out.elapsedSeconds.toFixed(1)}s. Server copy removed.`,
       );
@@ -853,20 +935,17 @@ export function Evaluation({ state }: { state: State }) {
     return eligible.some(event => !event.clip || !event.windows?.length) ? 0 : eligible.length;
   }, [output, verdicts]);
 
-  // Detection funnel — shown when a run scores nothing, the exact
-  // situation behind "the video has lots of events, why is it not
-  // detecting them". An event must pass three stages (a slot's
-  // occupancy changes → the change survives the per-slot hold →
-  // carrying confirms it); these reasons name the stage that
-  // stopped this run, in the run's own numbers, instead of leaving
-  // a bare zero to guess from.
   const funnel = useMemo(() => {
     if (!output || output.scoredPlus + output.scoredMinus > 0) return null;
     const d = output.diagnostics;
     const takes = output.events.filter((e) => e.kind === "TAKE").length;
     const orphanReturns = output.events.filter(e => e.kind === "RETURN" && !e.scored).length;
     const reasons: string[] = [];
-    if (!output.physicalSlots) {
+    if (d.cam04SlotAppearance?.visibleSamples) {
+      if (!d.cam04SlotAppearance.changes) {
+        reasons.push("No lasting occupancy change was found at the calibrated CAM 04 rack positions.");
+      }
+    } else if (!output.physicalSlots) {
       reasons.push("Pickup and return detection is active. Calibrate the physical slots to label equipment positions.");
     } else if (!output.heldTransitions) {
       reasons.push(`No slot changed with ${hold}s of continuous visible evidence. Hidden or ambiguous slots are grey in the inspector.`);
@@ -876,14 +955,15 @@ export function Evaluation({ state }: { state: State }) {
     }
     const pending = output.events.filter(event => event.kind === "PENDING").length;
     if (takes > 0 && pending > 0) {
-      reasons.push(`${pending} confirmed pickup(s) remained open when the clip ended. The ${grace}s grace applies before a missed re-rack can score.`);
+      reasons.push(`${pending} confirmed pickup(s) remained open. A missed re-rack needs proof that the pickup slot was still empty when the ${grace}s grace expired.`);
     }
     if (orphanReturns > 0) reasons.push(`${orphanReturns} return(s) need a matching take before they can score.`);
     return { d, reasons };
   }, [output, hold, grace]);
 
   const sel = processing ? liveFrame : output?.frames[selFrame] ?? liveFrame;
-  const canRun = rackStatus === "ready" && !!videoMeta && !equipmentBusy && !editingSlots && !processing && !exporting && !pushLive.isPending && !(eventSaveRef.current && !pushedLive);
+  const rackAppearance = output?.diagnostics.cam04SlotAppearance;
+  const canRun = rackStatus === "ready" && profileState === 'ready' && !!videoMeta && !equipmentBusy && !editingSlots && !processing && !exporting && !pushLive.isPending && !(eventSaveBlocking && !pushedLive);
 
   const pointerNative = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const c = e.currentTarget;
@@ -1001,6 +1081,7 @@ export function Evaluation({ state }: { state: State }) {
     }
     if (!validMachines(calib.machines ?? [])) { toast("Each machine zone needs a name and at least 3 corners."); return; }
     localStorage.setItem(CALIB_KEY, JSON.stringify(calib));
+    if (profileSignature.current) localStorage.setItem(CAM04_OVERRIDE_KEY, JSON.stringify({ profile: profileSignature.current, zones: calib }));
     downloadFile("calibration.json", JSON.stringify({ native: { w: NATIVE_W, h: NATIVE_H }, ...calib }, null, 2), "application/json");
     toast("Calibration saved in this browser. calibration.json was downloaded — the next run uses these zones.");
   };
@@ -1066,6 +1147,8 @@ export function Evaluation({ state }: { state: State }) {
             </div>
             <div style={{ padding: "0 18px 16px" }}>
               <p className="sub">{rackInfo}</p>
+              <p className="sub" role={profileState === 'error' ? 'alert' : undefined}>{profileNote}</p>
+              {profileState === 'error' && <button type="button" className="btn ghost sm" onClick={() => setProfileAttempt(n => n+1)}>Retry CAM 04 zones</button>}
               <button className="btn ghost sm" disabled={rackStatus === "loading"} onClick={() => void checkService()}>Check service</button>
             </div>
           </div>
@@ -1212,7 +1295,7 @@ export function Evaluation({ state }: { state: State }) {
                           }}>Remove zone</button>}
                           <button type="button" className="btn ghost sm" onClick={() => setCalib((c) => withPoints(c, activeZone, zonePoints(c, activeZone).slice(0, -1)))}>Undo point</button>
                           <button type="button" className="btn ghost sm" onClick={() => setCalib((c) => withPoints(c, activeZone, []))}>Clear {typeof activeZone === "number" ? calib.machines?.[activeZone]?.name : ZONE_LABEL[activeZone]}</button>
-                          <button type="button" className="btn ghost sm" onClick={() => { setActiveZone("rackMain"); setCalib(defaultCalibration()); }}>Reset to built-in</button>
+                          <button type="button" className="btn ghost sm" disabled={profileState !== 'ready'} onClick={() => { setActiveZone("rackMain"); setCalib(profileZones.current ?? defaultCalibration()); }}>Reset to camera profile</button>
                           <button type="button" className="btn sm" onClick={saveCalibration}>Save calibration</button>
                         </div>
                       </>
@@ -1232,7 +1315,7 @@ export function Evaluation({ state }: { state: State }) {
                   </div>
                   {backendJobActive && !processing && (
                     <p style={{ fontSize: 12, color: "var(--muted)", marginTop: 8 }}>
-                      Run complete. The Python service still holds this video until you save event clips or press <b>Delete server analysis</b>.
+                      Run complete. Review clips stay available while this run is open. Starting another run, leaving this page or pressing <b>Delete server analysis</b> removes the server copy.
                     </p>
                   )}
                   {!videoMeta && <p style={{ fontSize: 12, color: "var(--muted)", marginTop: 8 }}>Reading video metadata…</p>}
@@ -1316,16 +1399,24 @@ export function Evaluation({ state }: { state: State }) {
       {output && (
         <div>
           <div className="kpis">
-            <div className="card kpi"><div className="micro">{output.physicalSlots ? "Slot Transitions" : "Projection Bin Changes"} <span>{output.physicalSlots ? "CONFIRMED FLIPS" : "REVIEW ONLY"}</span></div><div className="num">{output.heldTransitions}</div><div className="foot"><b>{output.rawTransitions}</b> raw slot change(s) · per-slot hold {hold}s · slots {output.diagnostics.minSlots}–{output.diagnostics.maxSlots}/32 occupied</div></div>
-            <div className="card kpi"><div className="micro">Scored Returns <span>+1</span></div><div className="num green">{output.scoredPlus}</div><div className="foot">To <b>whoever re-racks</b> · confirmed by carrying · <b>no time limit</b></div></div>
-            <div className="card kpi"><div className="micro">Missed Re-racks <span>−1</span></div><div className="num red">{output.scoredMinus}</div><div className="foot">To the <b>taker</b> at {grace}s grace expiry · <b>{output.unconfirmedCount}</b> change(s) rejected as noise</div></div>
+            {rackAppearance?.visibleSamples ? (
+              <div className="card kpi">
+                <div className="micro">Rack Interactions <span>CALIBRATED POSITIONS</span></div>
+                <div className="num">{rackAppearance.supportedInteractions}</div>
+                <div className="foot">{rackAppearance.changes} held change(s) · {rackAppearance.ambiguousInteractions} unresolved · partial rack coverage</div>
+              </div>
+            ) : (
+              <div className="card kpi"><div className="micro">{output.physicalSlots ? "Slot Transitions" : "Projection Bin Changes"} <span>{output.physicalSlots ? "CONFIRMED FLIPS" : "REVIEW ONLY"}</span></div><div className="num">{output.heldTransitions}</div><div className="foot"><b>{output.rawTransitions}</b> raw slot change(s) · per-slot hold {hold}s · slots {output.diagnostics.minSlots}–{output.diagnostics.maxSlots}/32 occupied</div></div>
+            )}
+            <div className="card kpi"><div className="micro">Scored Returns <span>+1</span></div><div className="num green">{output.scoredPlus}</div><div className="foot">To whoever re-racks when the return matches a verified pickup.</div></div>
+            <div className="card kpi"><div className="micro">Missed Re-racks <span>−1</span></div><div className="num red">{output.scoredMinus}</div><div className="foot">To the taker if the pickup slot is visibly empty when the {grace}s grace expires.</div></div>
             <div className="card kpi"><div className="micro">Needs Your Eyes <span>REVIEW</span></div><div className="num">{output.unconfirmedCount + output.inconclusiveCount + output.pendingCount}</div><div className="foot">Unconfirmed / inconclusive / pending · net <b>{output.netPoints > 0 ? "+" : ""}{output.netPoints} pts</b></div></div>
           </div>
 
           <div className="grid-2">
             <div style={{ display: "grid", gap: 14 }}>
               <div className="card">
-                <div className="card-head"><div><h3>Occupied Slots Over Time</h3><p className="sub">The bold line shows confirmed occupied slots. Tap the chart to inspect a frame.</p></div></div>
+                <div className="card-head"><div><h3>{output.physicalSlots ? "Occupied Slots Over Time" : "Projection Bins Over Time"}</h3><p className="sub">{output.physicalSlots ? "The bold line shows confirmed occupied slots." : "The bold line shows estimated occupancy from projection bins."} Tap the chart to inspect a frame.</p></div></div>
                 <div style={{ padding: "2px 18px 8px" }}>
                   <Timeline output={output} rackFull={full} onPick={inspectFrame} />
                 </div>
@@ -1343,7 +1434,7 @@ export function Evaluation({ state }: { state: State }) {
                   {sel && (
                     <>
                       <div style={{ display: "flex", gap: 16, flexWrap: "wrap", fontSize: 13 }}>
-                        <span>Slots occupied: <b>{sel.slotsOccupied} / 32</b>{sel.slotPending.some(Boolean) ? ` · flip pending on slot ${sel.slotPending.findIndex(Boolean) + 1}` : ""}</span>
+                        <span>{output.physicalSlots ? "Slots occupied" : "Projection bins occupied"} · <b>{sel.slotsOccupied} / 32</b>{sel.slotPending.some(Boolean) ? ` · change pending at ${output.physicalSlots ? "slot" : "bin"} ${sel.slotPending.findIndex(Boolean) + 1}` : ""}</span>
                         <span>Persistent rack boxes: <b>{sel.rackPersistentCount ?? "warming up"}</b> · rack state confirms a box after 3 samples</span>
                         <span>Model rack count: <b>{sel.rackRaw}</b> (smooth {sel.rackSmooth} · held {sel.rackHeld})</span>
                         <span>Raw detections before clamp: <b>{sel.rackDetected}</b>{sel.rackDetected > full ? " — above rack capacity; inspect slot and carrying evidence" : ""}</span>
@@ -1380,44 +1471,22 @@ export function Evaluation({ state }: { state: State }) {
                 </div>
               </div>
 
-              <div className="card">
-                <div className="card-head"><div><h3>Tracks</h3><p className="sub">{output.frames[0]?.carrierMode === "person" ? "P labels are estimated appearance groups. Confirmed track IDs are retained for 60 seconds. Gap recovery reuses the same ID when ReID cosine ≥0.55. Tracks seen together cannot merge." : "No person detections. Scoring requires a visible carrier."}</p></div></div>
-                <div>
-                  {output.identities.map((idn) => (
-                    <div className="lrow" key={idn.identity} style={{ gridTemplateColumns: "auto 1fr auto" }}>
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-                        <i style={{ width: 12, height: 12, borderRadius: 4, background: trackColor(idn.trackIds[0] ?? 1), display: "inline-block" }} />
-                        <b>{idn.identity}</b>
-                      </span>
-                      <span style={{ color: "var(--muted)", fontSize: 12.5 }}>
-                        {idn.trackIds.length > 1 ? `merged from Track ${idn.trackIds.join(" + Track ")}` : `Track ${idn.trackIds[0] ?? "—"}`} · {idn.frames} frames · {fmtClock(idn.firstT)}–{fmtClock(idn.lastT)} · carrying in {idn.carryingFrames} frames{idn.bestCosine !== null ? ` · merge cosine ${idn.bestCosine.toFixed(2)}` : ""}
-                      </span>
-                      <span className={`pts ${idn.score > 0 ? "pos" : idn.score < 0 ? "neg" : ""}`}>{idn.score > 0 ? "+" : ""}{idn.score} pts</span>
-                    </div>
-                  ))}
-                  {output.tracks.filter((tr) => !output.trackIdentity[tr.trackId]).map((tr) => (
-                    <div className="lrow" key={tr.trackId} style={{ gridTemplateColumns: "auto 1fr auto" }}>
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-                        <i style={{ width: 12, height: 12, borderRadius: 4, background: trackColor(tr.trackId), display: "inline-block" }} />
-                        <b>Track {tr.trackId}</b>
-                      </span>
-                      <span style={{ color: "var(--muted)", fontSize: 12.5 }}>{tr.frames} frames · {fmtClock(tr.firstT)}–{fmtClock(tr.lastT)} · carrying in {tr.carryingFrames} frames{output.identities.length > 0 ? " · no identity — too short, or no ReID match strong enough to merge" : ""}</span>
-                      <span className={`pts ${tr.score > 0 ? "pos" : tr.score < 0 ? "neg" : ""}`}>{tr.score > 0 ? "+" : ""}{tr.score} pts</span>
-                    </div>
-                  ))}
-                  {output.tracks.length === 0 && <p className="sub" style={{ padding: "0 18px 16px" }}>No confirmed person tracks in this video.</p>}
-                </div>
-              </div>
+              <RackTracks output={output} />
             </div>
 
             <div style={{ display: "grid", gap: 14 }}>
               {funnel && (
                 <div className="card">
-                  <div className="card-head"><div><h3>Detection Funnel — why nothing scored</h3><p className="sub">Pickup and return detection uses carrying at the rack. Slot changes help identify equipment.</p></div></div>
+                  <div className="card-head"><div><h3>Detection Funnel</h3><p className="sub">A verified return scores when it links to a pickup.</p></div></div>
                   <div style={{ padding: "0 18px 16px", display: "grid", gap: 9 }}>
                     <p className="mono" style={{ fontSize: 12, lineHeight: 1.7 }}>
-                      {funnel.d.samples} samples · slots {funnel.d.minSlots}–{funnel.d.maxSlots}/32 occupied (start {funnel.d.startSlots} → end {funnel.d.endSlots}) · {output.rawTransitions} raw slot change(s) → {output.heldTransitions} confirmed flip(s) · {funnel.d.carryStarts} carry start(s) / {funnel.d.carryStops} stop(s) · {output.events.length} event(s) · total count (diagnostics): detected {funnel.d.minDetected}–{funnel.d.maxDetected}, counted {funnel.d.minCounted}–{funnel.d.maxCounted}
+                      {funnel.d.samples} detector samples · {output.physicalSlots ? "Physical slots" : "Projection bins"} {funnel.d.minSlots}–{funnel.d.maxSlots}/32 occupied · {output.rawTransitions} raw change(s), {output.heldTransitions} held · {funnel.d.carryStarts} carry start(s) / {funnel.d.carryStops} stop(s) · {output.events.length} event(s)
                     </p>
+                    {rackAppearance?.visibleSamples ? (
+                      <p className="mono" style={{ fontSize: 12, lineHeight: 1.7 }}>
+                        Calibrated positions · {rackAppearance.visibleSamples} visible samples at {rackAppearance.sampleFps.toFixed(2)} fps · {rackAppearance.changes} held change(s) · {rackAppearance.supportedInteractions} supported · {rackAppearance.ambiguousInteractions} unresolved
+                      </p>
+                    ) : null}
                     {funnel.reasons.map((r, i) => (
                       <p key={i} style={{ fontSize: 12.5, color: "var(--ink2)", lineHeight: 1.65 }}>{r}</p>
                     ))}
@@ -1426,17 +1495,41 @@ export function Evaluation({ state }: { state: State }) {
               )}
 
               <div className="card">
-                <div className="card-head"><div><h3>Events awaiting review</h3><p className="sub">Tap an event to inspect its frame. Review the saved video in the Event Log before confirming any points.</p></div></div>
+                <div className="card-head"><div><h3>Events awaiting review</h3><p className="sub">Tap an event to inspect its frame. Possible TAKE/RETURN cues are for review only: no points and no Event Log entry.</p></div></div>
                 <div>
-                  {output.events.map((e, i) => (
+                  {output.events.map((e, i) => {
+                    const suggestion = state.members.find(member => member.id === e.suggestedMemberId
+                      && member.faceEnrolled && member.trackAcross && member.scoringEnabled);
+                    return (
                     <div key={i} style={{ borderTop: "1px solid var(--line)", padding: "11px 18px", display: "grid", gap: 7 }}>
                       <div style={{ display: "flex", gap: 9, alignItems: "center", flexWrap: "wrap" }}>
                         <button className="mono" style={{ background: "none", border: "none", color: "var(--blue)", fontWeight: 700, padding: 0 }} onClick={() => seekToEvent(e)} aria-label={`Jump video to event at ${fmtClock(e.t)}`}>{fmtClock(e.t)}</button>
                         {eventChip(e)}
-                        <span style={{ fontSize: 12.5, color: "var(--muted)" }}>{e.slot !== null ? `slot ${e.slot + 1} · ` : ""}slots occupied {e.from} → {e.to}{e.trackId !== null ? ` · ${e.identity ? `${e.identity} (Track ${e.trackId})` : `Track ${e.trackId}`}` : ""}{e.durationSec !== null ? ` · ${e.durationSec}s out` : ""}</span>
-                        <span className={`pts ${e.points > 0 ? "pos" : e.points < 0 ? "neg" : ""}`} style={{ marginLeft: "auto" }}>{e.scored ? `${e.points > 0 ? "+" : ""}${e.points}` : "—"}</span>
+                        <span style={{ fontSize: 12.5, color: "var(--muted)" }}>
+                          {e.referencePockets ? (e.referencePockets === 2 ? "Calibrated rack pair" : "Calibrated rack position")
+                            : `${e.slot !== null ? `Slot ${e.slot + 1} · ` : ""}${output.physicalSlots ? "Occupied slots" : "Projection bins"} ${e.from} → ${e.to}`}
+                          {e.takeId !== null ? ` · Take #${e.takeId}` : ""}
+                          {e.trackId !== null ? ` · ${e.identity ? `${e.identity} (Track ${e.trackId})` : `Track ${e.trackId}`}` : ""}
+                          {suggestion ? ` · Suggested member: ${suggestion.name}` : ""}
+                          {e.confirmed && e.trackId === null ? " · Person track needs review" : ""}
+                          {e.durationSec !== null ? ` · ${e.durationSec}s out` : ""}
+                        </span>
+                        <span className={`pts ${e.points > 0 ? "pos" : e.points < 0 ? "neg" : ""}`} style={{ marginLeft: "auto" }}>{e.points > 0 ? "+" : ""}{e.points}</span>
                       </div>
                       <p style={{ fontSize: 12.5, color: "var(--muted)", lineHeight: 1.6 }}>{e.note}</p>
+                      {isReviewCue(e) && (
+                        <div style={{ display: "grid", gap: 7 }}>
+                          <p className="sub">Possible {e.suggestedKind} · unconfirmed · 0 points. This cue is not saved to the Event Log.</p>
+                          {hasReviewClip(e) && backendJobActive && analysisIdRef.current ? (
+                            <details>
+                              <summary style={{ cursor: "pointer" }}>Watch possible {e.suggestedKind} clip</summary>
+                              <video controls playsInline preload="none" aria-label={`Possible ${e.suggestedKind} review clip at ${fmtClock(e.t)}`}
+                                style={{ width: "100%", maxWidth: 640, marginTop: 8 }} src={analysisClip(analysisIdRef.current, e.clip!)} />
+                              <p className="sub">Temporary review clip — available until you leave this page, start another run or delete the server analysis.</p>
+                            </details>
+                          ) : <p className="sub">{e.clip ? "The server copy was removed. Run the analysis again to reopen this review clip." : "No clip was produced for this cue. Tap its timestamp to inspect the source video."}</p>}
+                        </div>
+                      )}
                       {e.scored && !eventSaveRef.current && (
                         <div style={{ display: "flex", gap: 7, flexWrap: "wrap" }} role="group" aria-label={`Your verdict on event at ${fmtClock(e.t)}`}>
                           {(["accepted", "check", "rejected"] as Verdict[]).map((vd) => (
@@ -1449,8 +1542,9 @@ export function Evaluation({ state }: { state: State }) {
                         </div>
                       )}
                     </div>
-                  ))}
-                  {output.events.length === 0 && <p className="sub" style={{ padding: "14px 18px" }}>No events in this video. The Detection Funnel card above shows exactly which stage stopped them — slot occupancy, hold, or carrying — with this run&apos;s numbers, and the Run Log tells the same story.</p>}
+                    );
+                  })}
+                  {output.events.length === 0 && <p className="sub" style={{ padding: "14px 18px" }}>No events detected. The Detection Funnel shows the evidence gathered in this run.</p>}
                 </div>
               </div>
 
@@ -1460,7 +1554,7 @@ export function Evaluation({ state }: { state: State }) {
                   <p style={{ fontSize: 12.5, color: "var(--muted)", lineHeight: 1.6 }}>
                     {savedRunId ? `This run is saved as evaluation run #${savedRunId} (see Previous Runs). ` : "Saving this run to the console… "}
                     TAKE evidence shows the carrying start and a second excerpt at re-rack, grace expiry, or the video end while still open. RETURN clips start at the return. If no TAKE was detected, its pickup footage cannot be linked automatically. Available source footage determines each excerpt’s length.
-                    Source clips save automatically when analysis finishes. Keep this tab open until saving finishes. Lab output is pending frame verification.
+                    Confirmed event proposals save with source clips automatically when analysis finishes. Possible TAKE/RETURN review cues stay in the review list above and are not added to the Event Log. Keep this tab open until saving finishes. Lab output is pending frame verification.
                     A proposed +1 becomes final only after an operator confirms the return.
                     Download marked video saves the source with timestamped detections and event labels, plus the results CSV.
                   </p>

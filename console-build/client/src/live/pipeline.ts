@@ -75,7 +75,11 @@ export interface LiveEvent {
   windows?: Array<{ start: number; end: number }>;
   t: number;
   confirmedAt?: number;
-  evidence?: "carrying" | "carrying-and-slot-crossing";
+  /** A review suggestion is not a confirmed pickup or return. */
+  suggestedKind?: "TAKE" | "RETURN";
+  evidence?: "carrying" | "carrying-and-slot-crossing" | "rack-boundary-crossing"
+    | "clip-start-observation" | "rack-departure-after-gap" | "slot-appearance-and-wrist"
+    | "slot-appearance-only";
   holderTrackId?: number | null;
   pickupGroup?: number;
   kind: "TAKE" | "RETURN" | "MISSING" | "PENDING" | "UNCONFIRMED" | "INCONCLUSIVE";
@@ -85,11 +89,13 @@ export interface LiveEvent {
   to: number;
   /** Physical slot index (0–31), or null when unknown. */
   slot: number | null;
+  referencePockets?: number;
   trackId: number | null;
   /** Identity ("P1", "P2", …) this event's track was merged into
    *  by the post-run ReID merge; null when the track got no
    *  identity. Assigned after the run, never used by scoring. */
   identity?: string | null;
+  suggestedMemberId?: number;
   takeId: number | null;
   durationSec: number | null;
   points: number;
@@ -184,6 +190,18 @@ export interface RunDiagnostics {
   endSlots: number;
   /** Slot flips that survived the per-slot hold (= heldTransitions). */
   slotFlips: number;
+  cam04SlotAppearance?: {
+    visibleSamples: number;
+    sampleFps: number;
+    changes: number;
+    supportedInteractions: number;
+    ambiguousInteractions: number;
+  };
+  memberRecognition?: {
+    status: "ready" | "no-portraits" | "no-usable-portraits" | "models-unavailable";
+    enrolledProfiles: number;
+    suggestedEvents: number;
+  };
 }
 
 export interface PipelineOutput {

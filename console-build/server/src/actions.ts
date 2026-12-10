@@ -10,7 +10,7 @@ z,
 type ActionsModule,
 type Ctx,
 } from "@hatch/space-sdk";
-import { and, asc, count, desc, eq, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, sql } from "drizzle-orm";
 import type { BunSQLDatabase } from "drizzle-orm/bun-sql";
 import * as schema from "./schema";
 import { runEngine, type Sample } from "./engine";
@@ -59,6 +59,7 @@ const eventShape = z.object({
   id: z.string(),
   timeLabel: z.string(),
   verifiedMemberId: z.number().nullable(),
+  suggestedMemberId: z.number().nullable(),
   memberName: z.string(),
   zone: z.string(),
   equip: z.string(),
@@ -172,6 +173,7 @@ function eventView(e: typeof schema.events.$inferSelect) {
       id: e.id,
       timeLabel: e.timeLabel,
       verifiedMemberId: e.verifiedMemberId ?? null,
+      suggestedMemberId: e.suggestedMemberId ?? null,
       memberName: e.memberName,
       zone: e.zone,
       equip: e.equip,
@@ -473,6 +475,27 @@ export const Actions = {
     },
   }),
 
+  setMemberRecognition: defineAction({
+    description: "Updates whether a member's enrolled portraits can suggest an identity across visits.",
+    request: z.object({ id: z.number().int().positive(), enabled: z.boolean() }),
+    response: okResponse,
+    async handler(ctx, { id, enabled }) {
+      const db = ctx.db<BunSQLDatabase<typeof schema>>();
+      await db.transaction(async tx => {
+        const [member] = await tx.update(schema.members).set({ trackAcross: enabled })
+          .where(eq(schema.members.id, id)).returning({ id: schema.members.id });
+        if (!member) throw new Error("Member not found.");
+        if (!enabled) {
+          await tx.update(schema.events).set({ suggestedMemberId: null }).where(and(
+            eq(schema.events.suggestedMemberId, id), eq(schema.events.status, "pending"),
+          ));
+        }
+      });
+      ctx.invalidateQueries();
+      return { ok: true as const };
+    },
+  }),
+
   deleteMember: defineAction({
     description: "Removes a member from scoring and deletes their stored portraits. Past events keep the member name but no longer link to this profile.",
     request: z.object({ id: z.number().int().positive() }),
@@ -484,6 +507,9 @@ export const Actions = {
       await db.update(schema.events)
         .set({ verifiedMemberId: null })
         .where(eq(schema.events.verifiedMemberId, id));
+      await db.update(schema.events)
+        .set({ suggestedMemberId: null })
+        .where(eq(schema.events.suggestedMemberId, id));
       await db.delete(schema.members).where(eq(schema.members.id, id));
       removeMemberPhotos(ctx.spaceDir, id);
       ctx.invalidateQueries();
@@ -513,21 +539,16 @@ export const Actions = {
           throw new Error("Review the saved video before confirming.");
         }
         const memberId = confirm ? args.memberId ?? event.verifiedMemberId : event.verifiedMemberId;
-        const [settingsRow] = await tx.select().from(schema.settings).where(eq(schema.settings.id, 1)).limit(1);
-        const ptsPlus = settingsRow?.ptsPlus ?? 1;
-        const needsVerifiedMember = confirm && event.source.startsWith("Live Lab") && (
-          event.pts !== 0 || event.type === "return" || event.type === "missing"
-        );
+        const needsVerifiedMember = confirm && event.source.startsWith("Live Lab") && event.pts !== 0;
         if (needsVerifiedMember && !memberId) {
           throw new Error("Select the member you verified on the footage, or escalate for review.");
         }
-        let ledgerPts = event.pts;
-        if (confirm && event.source.startsWith("Live Lab") && event.type === "return" && ledgerPts === 0 && memberId) {
-          ledgerPts = ptsPlus;
-        }
+        const ledgerPts = event.pts;
+        let verifiedName: string | undefined;
         if (memberId && (confirm || event.status === "confirmed")) {
           const [member] = await tx.select().from(schema.members).where(eq(schema.members.id, memberId)).limit(1).for("update");
           if (!member || (confirm && !member.scoringEnabled)) throw new Error("This member is unavailable for scoring.");
+          if (confirm) verifiedName = member.name;
           const direction = confirm ? 1 : -1;
           const returns = member.returns + (ledgerPts > 0 ? direction : 0);
           const missed = member.missed + (ledgerPts < 0 ? direction : 0);
@@ -538,7 +559,7 @@ export const Actions = {
         const [changed] = await tx.update(schema.events).set({
           status: args.status,
           verifiedMemberId: memberId,
-          ...(confirm && ledgerPts !== event.pts ? { pts: ledgerPts } : {}),
+          memberName: verifiedName,
         }).where(and(eq(schema.events.id, args.eventId), eq(schema.events.status, event.status)))
           .returning({ id: schema.events.id });
         if (!changed) throw new Error("This event was updated elsewhere. Refresh the Event Log.");
@@ -836,6 +857,8 @@ export const Actions = {
         kind: z.enum(["TAKE", "RETURN", "MISSING"]),
         trackId: z.number().int().nullable(),
         identity: z.string().trim().max(12).nullable().default(null),
+        suggestedMemberId: z.number().int().positive().optional(),
+        takeId: z.number().int().positive().optional(),
         durationSec: z.number().nullable(),
         points: z.number().int().min(-10).max(10),
         slot: z.number().int().min(0).max(31).nullable().optional(),
@@ -849,14 +872,36 @@ export const Actions = {
     response: z.object({ created: z.number(), ids: z.array(z.string()) }),
     async handler(ctx, args) {
       const db = ctx.db<BunSQLDatabase<typeof schema>>();
-      const payload = JSON.stringify({ videoName: args.videoName, events: args.events });
+      const payload = JSON.stringify({
+        videoName: args.videoName, events: args.events.map(({ suggestedMemberId, ...event }) => event),
+      });
       const ids = await db.transaction(async (tx) => {
         await tx.execute(sql`select pg_advisory_xact_lock(842019)`);
+        const candidates = [...new Set(args.events.flatMap(event => event.suggestedMemberId ? [event.suggestedMemberId] : []))];
+        const enrolled = candidates.length ? await tx.select().from(schema.members).where(and(
+          inArray(schema.members.id, candidates), eq(schema.members.faceEnrolled, true),
+          eq(schema.members.trackAcross, true), eq(schema.members.scoringEnabled, true),
+        )).for("share") : [];
+        const allowed = new Set(enrolled.filter(m => m.photoFront || m.photoRight || m.photoLeft).map(m => m.id));
+        const suggestionFor = (index: number) => {
+          const member = args.events[index]?.suggestedMemberId;
+          return member && allowed.has(member) && args.events[index]?.trackId !== null ? member : null;
+        };
+        const saveSuggestions = async (saved: string[]) => {
+          for (const [index, id] of saved.entries()) {
+            const suggestedMemberId = suggestionFor(index);
+            if (suggestedMemberId !== null) {
+              await tx.update(schema.events).set({ suggestedMemberId })
+                .where(and(eq(schema.events.id, id), eq(schema.events.status, "pending")));
+            }
+          }
+          return saved;
+        };
         const [byId] = await tx.select().from(schema.liveEventBatches)
           .where(eq(schema.liveEventBatches.requestId, args.requestId)).limit(1);
         if (byId) {
           if (byId.payload !== payload) throw new Error("This save request belongs to different events.");
-          return JSON.parse(byId.idsJson) as string[];
+          return saveSuggestions(JSON.parse(byId.idsJson) as string[]);
         }
         const [byPayload] = await tx.select().from(schema.liveEventBatches)
           .where(eq(schema.liveEventBatches.payload, payload)).limit(1);
@@ -864,7 +909,7 @@ export const Actions = {
           await tx.insert(schema.liveEventBatches).values({
             requestId: args.requestId, payload, idsJson: byPayload.idsJson,
           });
-          return JSON.parse(byPayload.idsJson) as string[];
+          return saveSuggestions(JSON.parse(byPayload.idsJson) as string[]);
         }
         const existing = await tx.select({ id: schema.events.id }).from(schema.events);
         let maxNum = 2481;
@@ -873,13 +918,14 @@ export const Actions = {
           if (Number.isFinite(number)) maxNum = Math.max(maxNum, number);
         }
         const savedIds: string[] = [];
-        for (const event of args.events) {
+        for (const [index, event] of args.events.entries()) {
           const id = `EV-${++maxNum}`;
           const clock = (time: number) => `${String(Math.floor(time / 60)).padStart(2, "0")}:${String(Math.floor(time % 60)).padStart(2, "0")}`;
           await tx.insert(schema.events).values({
             id,
+            suggestedMemberId: suggestionFor(index),
             timeLabel: clock(event.t),
-            memberName: event.trackId === null ? "Unattributed (live lab)"
+            memberName: event.trackId === null ? "Person needs review · Live Lab"
               : `${event.identity ? event.identity + " · " : ""}Track ${event.trackId} · Live Lab`,
             zone: "Dumbbell Rack Area",
             equip: `${event.equipment ?? "Equipment"} · CAM 04 · Slot ${event.slot != null ? event.slot + 1 : "unknown"}`,
@@ -894,7 +940,7 @@ export const Actions = {
             clip: "",
             clipStart: event.clipStart ?? null,
             clipEnd: event.clipEnd ?? null,
-            source: `Live Lab output, pending frame verification · ${args.videoName}${event.carryTime != null ? ` · carrying ${event.kind === "RETURN" ? "STOP" : "START"} at ${clock(event.carryTime)}` : ""}${event.windows ? " · Source excerpts " + event.windows.map(w => clock(w.start) + "–" + clock(w.end)).join(", ") : ""}${event.kind === "RETURN" && event.points === 0 ? " · Matching pickup unresolved" : ""}`,
+            source: `Live Lab output, pending frame verification · ${args.videoName}${event.takeId ? ` · Take #${event.takeId} in this run` : ""}${event.carryTime != null ? ` · carrying ${event.kind === "RETURN" ? "STOP" : "START"} at ${clock(event.carryTime)}` : ""}${event.windows ? " · Source excerpts " + event.windows.map(w => clock(w.start) + "–" + clock(w.end)).join(", ") : ""}${event.kind === "RETURN" && event.points === 0 ? " · Matching pickup unresolved" : ""}`,
             createdAt: new Date(Date.now() + savedIds.length),
           });
           savedIds.push(id);

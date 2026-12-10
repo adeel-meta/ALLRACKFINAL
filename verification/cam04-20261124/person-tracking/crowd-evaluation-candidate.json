@@ -1,0 +1,32 @@
+{
+  "events": [],
+  "scoredPlus": 0,
+  "scoredMinus": 0,
+  "netPoints": 0,
+  "elapsedSeconds": 32.393,
+  "diagnostics": {
+    "samples": 42,
+    "minDetected": 35,
+    "maxDetected": 36,
+    "overFullFrames": 33,
+    "detectedTransitions": 10,
+    "heldExcluded": 55,
+    "dupesDropped": 66,
+    "minCounted": 22,
+    "maxCounted": 35,
+    "detectedMode": 35,
+    "carryStarts": 0,
+    "carryStops": 0,
+    "carrierMode": "person",
+    "trackCount": 14,
+    "identityCount": 8,
+    "personRecoveryCalls": 0,
+    "personRecoveryAdded": 0,
+    "mergedGroups": 1,
+    "minSlots": 19,
+    "maxSlots": 32,
+    "startSlots": 32,
+    "endSlots": 19,
+    "slotFlips": 0
+  }
+}

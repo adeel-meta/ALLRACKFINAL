@@ -1,0 +1,21 @@
+{
+  "camera": "CAM 04",
+  "source": "CAM04-20261124-last30min-0952-1022.mp4",
+  "annotationStatus": "partial: only the two operator-verified actions are labelled",
+  "events": [
+    {
+      "kind": "TAKE",
+      "timeSeconds": 0,
+      "reviewWindow": [0, 3],
+      "subject": "man in grey-blue hoodie and cap",
+      "note": "Pickup begins at the clip boundary; full source has pre-roll."
+    },
+    {
+      "kind": "RETURN",
+      "timeSeconds": 87,
+      "reviewWindow": [82, 91],
+      "subject": "same man",
+      "note": "Physical placement is visible near 1:27."
+    }
+  ]
+}

@@ -1,0 +1,41 @@
+import { expect, test } from "bun:test";
+import { canSaveEvent, hasReviewClip, isReviewCue } from "../src/live/eventEvidence";
+import type { LiveEvent } from "../src/live/pipeline";
+
+function cue(suggestedKind: "TAKE" | "RETURN", extra: Partial<LiveEvent> = {}): LiveEvent {
+  return { t: 12, kind: "INCONCLUSIVE", suggestedKind, label: `Possible ${suggestedKind}`,
+    from: 32, to: 32, slot: null, trackId: 4, takeId: null, durationSec: null,
+    points: 0, scored: false, confirmed: false, carryTime: 12, note: "Review carrying evidence", ...extra };
+}
+
+test("possible TAKE and RETURN clips remain reviewable without becoming ledger proposals", () => {
+  const events = [cue("TAKE", { clip: "possible-take.mp4", windows: [{ start: 8, end: 16 }] }),
+    cue("RETURN", { clip: "possible-return.mp4", windows: [{ start: 10, end: 18 }] })];
+  expect(events.every(isReviewCue)).toBe(true);
+  expect(events.some(hasReviewClip)).toBe(true);
+  expect(events.filter(canSaveEvent)).toEqual([]);
+  expect(events.reduce((sum, event) => sum + event.points, 0)).toBe(0);
+});
+
+test("a cue without a clip stays unconfirmed without retaining an unusable job", () => {
+  const event = cue("TAKE");
+  expect(isReviewCue(event)).toBe(true);
+  expect(hasReviewClip(event)).toBe(false);
+  expect(canSaveEvent(event)).toBe(false);
+});
+
+test("mixed runs keep review clips separate from confirmed event proposals", () => {
+  const review = cue("RETURN", { clip: "review.mp4" });
+  const confirmed = cue("TAKE", { kind: "TAKE", suggestedKind: undefined, confirmed: true, clip: "take.mp4" });
+  const events = [confirmed, review];
+  expect(events.filter(canSaveEvent)).toEqual([confirmed]);
+  expect(events.filter(hasReviewClip)).toEqual([review]);
+  expect(hasReviewClip(confirmed)).toBe(false);
+});
+
+test("generic inconclusive events are not mislabeled as possible actions", () => {
+  const generic = cue("TAKE", { suggestedKind: undefined, clip: "diagnostic.mp4" });
+  expect(isReviewCue(generic)).toBe(false);
+  expect(hasReviewClip(generic)).toBe(false);
+  expect(canSaveEvent(generic)).toBe(false);
+});

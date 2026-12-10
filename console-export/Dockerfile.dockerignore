@@ -19,5 +19,6 @@
 !console-build/client/index.html
 !console-build/client/src/
 !console-build/client/src/**
-console-build/client/src/assets/models/cam04cctv-v1.onnx
+console-build/client/src/assets/models/
+console-build/client/src/assets/ort/
 !model-manifest.json

@@ -29,6 +29,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from native_infer import router as native_infer_router
 from video_pipeline_api import router as video_router
+from member_capture_api import router as member_capture_router
 
 BASE = Path(__file__).resolve().parent.parent  # ~/workspace/all-rack
 BACKEND = Path(__file__).resolve().parent
@@ -206,6 +207,7 @@ SAMPLE_MEMBERS = [
 app = FastAPI(title="ALL Rack — Operator Console", version="1.4.2")
 app.include_router(native_infer_router)
 app.include_router(video_router)
+app.include_router(member_capture_router)
 
 
 def _auth(request: Request) -> bool:

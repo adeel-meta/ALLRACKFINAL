@@ -1,0 +1,197 @@
+{
+  "cliOriginal": {
+    "sourceWindow": [
+      3018,
+      3140
+    ],
+    "samples": 122,
+    "sampleFps": 1.0,
+    "events": [
+      {
+        "t": 3028.0,
+        "kind": "TAKE",
+        "confirmedAt": 3038.0,
+        "trackId": 74,
+        "slot": null,
+        "carryTime": null,
+        "takeId": 1,
+        "durationSec": null,
+        "points": 0,
+        "scored": false,
+        "confirmed": true,
+        "evidence": "slot-appearance-and-wrist",
+        "referenceBox": [
+          2009,
+          541,
+          2037,
+          556
+        ],
+        "interactionStart": 3025.0,
+        "from": 19,
+        "to": 19,
+        "pickupGroup": 1,
+        "holderTrackId": null,
+        "label": "Take \u00b7 calibrated rack position",
+        "note": "Track 74 reached the rack position before it became visibly empty.",
+        "identity": null,
+        "windows": [
+          {
+            "start": 3024.0,
+            "end": 3038.0
+          },
+          {
+            "start": 3114.0,
+            "end": 3127.0
+          }
+        ],
+        "clip": "event-0.mp4"
+      },
+      {
+        "t": 3117.0,
+        "kind": "RETURN",
+        "confirmedAt": 3127.0,
+        "trackId": 75,
+        "slot": null,
+        "carryTime": null,
+        "takeId": 1,
+        "durationSec": 89,
+        "points": 1,
+        "scored": true,
+        "confirmed": true,
+        "evidence": "slot-appearance-and-wrist",
+        "referenceBox": [
+          2009,
+          541,
+          2037,
+          556
+        ],
+        "interactionStart": 3115.0,
+        "from": 19,
+        "to": 19,
+        "label": "Return \u00b7 calibrated rack position",
+        "note": "Rack placement linked to take #1 by verified slot vacancy.",
+        "identity": null,
+        "windows": [
+          {
+            "start": 3114.0,
+            "end": 3127.0
+          }
+        ],
+        "clip": "event-1.mp4"
+      }
+    ],
+    "netPoints": 1,
+    "appearance": {
+      "visibleSamples": 119,
+      "changes": 2,
+      "supportedInteractions": 2,
+      "ambiguousInteractions": 0
+    },
+    "elapsedSeconds": 452.027
+  },
+  "cliA20Control": {
+    "sourceWindow": [
+      2710,
+      2725
+    ],
+    "samples": 45,
+    "sampleFps": 3.0,
+    "events": [],
+    "netPoints": 0,
+    "appearance": {
+      "visibleSamples": 45,
+      "changes": 0,
+      "supportedInteractions": 0,
+      "ambiguousInteractions": 0
+    },
+    "elapsedSeconds": 70.182
+  },
+  "apiExcerpt": {
+    "samples": 366,
+    "events": [
+      {
+        "t": 11.666666666666666,
+        "kind": "TAKE",
+        "confirmedAt": 21.666666666666668,
+        "trackId": 100,
+        "slot": null,
+        "carryTime": null,
+        "takeId": 1,
+        "durationSec": null,
+        "points": 0,
+        "scored": false,
+        "confirmed": true,
+        "evidence": "slot-appearance-and-wrist",
+        "referenceBox": [
+          2009,
+          541,
+          2037,
+          556
+        ],
+        "interactionStart": 9.666666666666666,
+        "from": 19,
+        "to": 19,
+        "pickupGroup": 1,
+        "holderTrackId": null,
+        "label": "Take \u00b7 calibrated rack position",
+        "note": "Track 100 reached the rack position before it became visibly empty.",
+        "identity": null,
+        "windows": [
+          {
+            "start": 8.666666666666666,
+            "end": 21.666666666666664
+          },
+          {
+            "start": 98.0,
+            "end": 110.66666666666667
+          }
+        ],
+        "clip": "event-0.mp4"
+      },
+      {
+        "t": 100.66666666666667,
+        "kind": "RETURN",
+        "confirmedAt": 110.66666666666667,
+        "trackId": 101,
+        "slot": null,
+        "carryTime": null,
+        "takeId": 1,
+        "durationSec": 89,
+        "points": 1,
+        "scored": true,
+        "confirmed": true,
+        "evidence": "slot-appearance-and-wrist",
+        "referenceBox": [
+          2009,
+          541,
+          2037,
+          556
+        ],
+        "interactionStart": 99.0,
+        "from": 19,
+        "to": 19,
+        "label": "Return \u00b7 calibrated rack position",
+        "note": "Rack placement linked to take #1 by verified slot vacancy.",
+        "identity": null,
+        "windows": [
+          {
+            "start": 98.0,
+            "end": 110.66666666666667
+          }
+        ],
+        "clip": "event-1.mp4"
+      }
+    ],
+    "score": 1,
+    "appearance": {
+      "visibleSamples": 357,
+      "changes": 2,
+      "supportedInteractions": 2,
+      "ambiguousInteractions": 0
+    },
+    "source": "Stream-copy excerpt of CAM04 original, original lead-in preserved",
+    "analysisSampleFps": 3,
+    "verifiedEvidenceDownloads": 2,
+    "elapsedSeconds": 518.685
+  }
+}

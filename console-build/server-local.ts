@@ -5,7 +5,7 @@
 import { chmodSync, existsSync, mkdirSync, renameSync, unlinkSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import { openConsoleDatabase } from "./server/src/postgres";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { Actions } from "./server/src/actions";
 import * as schema from "./server/src/schema";
 import { clipsDir } from "./server/src/dbMaintenance";
@@ -123,6 +123,34 @@ async function syncAllMemberPortraitsFromDisk() {
   for (const member of await db.select().from(schema.members)) {
     await syncMemberPortraits(member);
   }
+}
+
+async function startVideoAnalysis(req: Request, url: URL) {
+  const size = Number(req.headers.get("content-length"));
+  if (!Number.isSafeInteger(size) || size < 1 || size > 1024 * 1024) {
+    return Response.json({ error: "Invalid analysis configuration size." }, { status: 400 });
+  }
+  const config = await req.json().catch(() => null);
+  if (!config || typeof config !== "object" || Array.isArray(config)) {
+    return Response.json({ error: "Invalid analysis configuration." }, { status: 400 });
+  }
+  const gallery = [];
+  if (config.equipmentOnly !== true) {
+    const eligible = await db.select().from(schema.members)
+      .where(and(eq(schema.members.faceEnrolled, true), eq(schema.members.trackAcross, true)));
+    for (const member of eligible) {
+      const files = (["front", "right", "left"] as const)
+        .map(pose => findMemberPortrait(MEMBER_PHOTOS_DIR, member, pose))
+        .filter(name => name !== null);
+      if (files.length) gallery.push({ id: member.id, files });
+    }
+  }
+  const headers = new Headers(req.headers);
+  headers.delete("content-length");
+  const forwarded = new Request(req.url, {
+    method: "POST", headers, body: JSON.stringify({ ...config, memberGallery: gallery }), signal: req.signal,
+  });
+  return localApi(forwarded, url);
 }
 
 async function handleMemberPhotos(req: Request, url: URL): Promise<Response> {
@@ -317,7 +345,9 @@ try {
       if (url.pathname.startsWith("/api/video-analysis/")) {
         if (!(fromLocal || trustedLocalProxy) || !sameOrigin(req, url)) return new Response("Forbidden", { status: 403 });
         server.timeout(req, 0);
-        return (await localApi(req, url)) ?? new Response("Backend unavailable", { status: 502 });
+        const response = url.pathname === "/api/video-analysis/jobs" && req.method === "POST"
+          ? await startVideoAnalysis(req, url) : await localApi(req, url);
+        return response ?? new Response("Backend unavailable", { status: 502 });
       }
       if (Number(req.headers.get("content-length")) > MAX_CLIP_BYTES) {
         return new Response("Request too large", { status: 413 });

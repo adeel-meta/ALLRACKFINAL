@@ -27,6 +27,7 @@ PREVIEW_HISTORY = 32
 class Job:
     directory: Path
     config: object
+    member_gallery: dict = field(default_factory=dict)
     created: float = field(default_factory=time.monotonic)
     status: str = 'created'
     cancelled: Event = field(default_factory=Event)
@@ -77,8 +78,16 @@ async def health():
     return {'ok': True, 'engine': 'python-botsort'}
 
 
+@router.get('/calibration/cam04')
+async def cam04_calibration():
+    from backend.pipeline.all_rack_pipeline import camera_calibration
+    return camera_calibration()
+
+
 @router.post('/jobs', status_code=201)
 async def create(request: Request):
+    from backend.pipeline.member_recognition import gallery_files
+
     Config = config_type()
     body = bytearray()
     async for part in request.stream():
@@ -86,9 +95,17 @@ async def create(request: Request):
         if len(body) > 1024 * 1024:
             raise HTTPException(413, 'Analysis configuration exceeds 1 MiB.')
     try:
-        config = Config(**json.loads(body))
+        document = json.loads(body)
+        if not isinstance(document, dict):
+            raise ValueError('Expected an analysis configuration.')
+        gallery = gallery_files(document.pop('memberGallery', []))
+        config = Config(**document)
     except (ValueError, TypeError, KeyError) as error:
         raise HTTPException(422, 'Invalid analysis configuration.') from error
+    if config.personRecovery and not config.equipmentOnly:
+        from backend.pipeline.all_rack_pipeline import MODEL_PATHS, ROOT
+        if not (ROOT / MODEL_PATHS[3]).is_file():
+            raise HTTPException(503, 'Person detail model is missing on the analysis server.')
     with lock:
         for key, job in list(jobs.items()):
             if job.status in FINISHED:
@@ -110,7 +127,7 @@ async def create(request: Request):
             _, key, job = min(eligible)
             discard(key, job)
         key = uuid4().hex
-        jobs[key] = Job(Path(tempfile.mkdtemp(prefix='allrack-video-')), config)
+        jobs[key] = Job(Path(tempfile.mkdtemp(prefix='allrack-video-')), config, gallery)
     return {'id': key}
 
 
@@ -125,6 +142,7 @@ def remember_preview(job, done, jpeg):
 
 def run(job):
     from backend.pipeline.all_rack_pipeline import process_video
+    from backend.pipeline.member_recognition import MemberRecognition
 
     def check_cancel():
         if job.cancelled.is_set():
@@ -137,8 +155,9 @@ def run(job):
         remember_preview(job, done, jpeg)
 
     try:
+        recognition = None if job.config.equipmentOnly else MemberRecognition(job.member_gallery)
         result = process_video(job.directory/'source',job.config,clip_dir=job.directory/'clips',
-                               progress=progress,preview=preview,check_cancel=check_cancel)
+                               progress=progress,preview=preview,check_cancel=check_cancel,member_recognition=recognition)
         check_cancel()
         with (job.directory/'result.json').open('x') as file:
             json.dump(result,file,separators=(',',':'),allow_nan=False)

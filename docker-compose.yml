@@ -30,6 +30,9 @@ services:
       - ./scripts:/srv/all-rack/scripts:ro
       - ./weights:/srv/all-rack/weights:ro
       - ./models/yolo26n-reid.onnx:/srv/all-rack/models/yolo26n-reid.onnx:ro
+      - ./models/face_detection_yunet_2023mar.onnx:/srv/all-rack/models/face_detection_yunet_2023mar.onnx:ro
+      - ./models/face_recognition_sface_2021dec.onnx:/srv/all-rack/models/face_recognition_sface_2021dec.onnx:ro
+      - ./console-export/data/member-photos:/srv/all-rack/console-export/data/member-photos:ro
       - ./yolov8n.pt:/srv/all-rack/yolov8n.pt:ro
 
   frontend:

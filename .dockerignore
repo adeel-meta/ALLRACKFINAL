@@ -14,8 +14,8 @@ console-build/.bun-cache
 
 # Runtime data (mounted as volumes in compose)
 outputs
-console-export/data/console.db
-console-export/data/console.db-*
+console-export/data
+console-export/runtime
 
 # Large or local-only trees (not needed inside images; weights/models mounted in compose)
 cctv-train
@@ -25,13 +25,16 @@ cam04cctv-v2-held
 verification
 investigate-20261202
 bench-ft
+kaggle-dataset*
 training_pack.zip
-weights/clip
+weights
+models
+yolo26n-reid.onnx
+yolov8n*.pt
+!yolov8n-pose.pt
 
 # Heavy media (optional clips mounted read-only in compose)
-test-clips/*.mkv
-test-clips/*.mp4
-test-clips/*.webm
+test-clips
 
 # Noise at repo root
 logs-*.log

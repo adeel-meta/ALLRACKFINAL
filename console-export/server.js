@@ -26,8 +26,8 @@ __export(exports_schema, {
 });
 
 // server-local.ts
-import { chmodSync, existsSync as existsSync2, mkdirSync, readdirSync as readdirSync2, renameSync, unlinkSync as unlinkSync2 } from "fs";
-import { resolve as resolve2, sep } from "path";
+import { chmodSync, existsSync as existsSync2, mkdirSync, renameSync, unlinkSync as unlinkSync2 } from "fs";
+import { resolve as resolve3, sep } from "path";
 
 // server/src/postgres.ts
 var {SQL: SQL3 } = globalThis.Bun;
@@ -5447,6 +5447,7 @@ var events = consoleSchema.table("events", {
   id: text("id").primaryKey(),
   timeLabel: text("time_label").notNull(),
   verifiedMemberId: integer("verified_member_id"),
+  suggestedMemberId: integer("suggested_member_id"),
   memberName: text("member_name").notNull(),
   zone: text("zone").notNull(),
   equip: text("equip").notNull(),
@@ -5599,6 +5600,7 @@ CREATE TABLE IF NOT EXISTS operator_console.live_event_batches (
 
 ALTER TABLE operator_console.settings ADD COLUMN IF NOT EXISTS led_show_misses INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE operator_console.events ADD COLUMN IF NOT EXISTS verified_member_id INTEGER;
+ALTER TABLE operator_console.events ADD COLUMN IF NOT EXISTS suggested_member_id INTEGER;
 ALTER TABLE operator_console.events ADD COLUMN IF NOT EXISTS clip TEXT NOT NULL DEFAULT '';
 ALTER TABLE operator_console.events ADD COLUMN IF NOT EXISTS clip_start DOUBLE PRECISION;
 ALTER TABLE operator_console.events ADD COLUMN IF NOT EXISTS clip_end DOUBLE PRECISION;
@@ -10267,6 +10269,7 @@ var eventShape = object({
   id: string2(),
   timeLabel: string2(),
   verifiedMemberId: number2().nullable(),
+  suggestedMemberId: number2().nullable(),
   memberName: string2(),
   zone: string2(),
   equip: string2(),
@@ -10372,6 +10375,7 @@ function eventView(e) {
     id: e.id,
     timeLabel: e.timeLabel,
     verifiedMemberId: e.verifiedMemberId ?? null,
+    suggestedMemberId: e.suggestedMemberId ?? null,
     memberName: e.memberName,
     zone: e.zone,
     equip: e.equip,
@@ -10664,6 +10668,24 @@ var Actions = {
       return { id: row.id, name: args.name };
     }
   }),
+  setMemberRecognition: defineAction({
+    description: "Updates whether a member's enrolled portraits can suggest an identity across visits.",
+    request: object({ id: number2().int().positive(), enabled: boolean3() }),
+    response: okResponse,
+    async handler(ctx, { id, enabled }) {
+      const db = ctx.db();
+      await db.transaction(async (tx) => {
+        const [member] = await tx.update(members).set({ trackAcross: enabled }).where(eq(members.id, id)).returning({ id: members.id });
+        if (!member)
+          throw new Error("Member not found.");
+        if (!enabled) {
+          await tx.update(events).set({ suggestedMemberId: null }).where(and(eq(events.suggestedMemberId, id), eq(events.status, "pending")));
+        }
+      });
+      ctx.invalidateQueries();
+      return { ok: true };
+    }
+  }),
   deleteMember: defineAction({
     description: "Removes a member from scoring and deletes their stored portraits. Past events keep the member name but no longer link to this profile.",
     request: object({ id: number2().int().positive() }),
@@ -10674,6 +10696,7 @@ var Actions = {
       if (!member)
         throw new Error("Member not found.");
       await db.update(events).set({ verifiedMemberId: null }).where(eq(events.verifiedMemberId, id));
+      await db.update(events).set({ suggestedMemberId: null }).where(eq(events.suggestedMemberId, id));
       await db.delete(members).where(eq(members.id, id));
       removeMemberPhotos(ctx.spaceDir, id);
       ctx.invalidateQueries();
@@ -10704,20 +10727,18 @@ var Actions = {
           throw new Error("Review the saved video before confirming.");
         }
         const memberId = confirm ? args.memberId ?? event.verifiedMemberId : event.verifiedMemberId;
-        const [settingsRow] = await tx.select().from(settings).where(eq(settings.id, 1)).limit(1);
-        const ptsPlus = settingsRow?.ptsPlus ?? 1;
-        const needsVerifiedMember = confirm && event.source.startsWith("Live Lab") && (event.pts !== 0 || event.type === "return" || event.type === "missing");
+        const needsVerifiedMember = confirm && event.source.startsWith("Live Lab") && event.pts !== 0;
         if (needsVerifiedMember && !memberId) {
           throw new Error("Select the member you verified on the footage, or escalate for review.");
         }
-        let ledgerPts = event.pts;
-        if (confirm && event.source.startsWith("Live Lab") && event.type === "return" && ledgerPts === 0 && memberId) {
-          ledgerPts = ptsPlus;
-        }
+        const ledgerPts = event.pts;
+        let verifiedName;
         if (memberId && (confirm || event.status === "confirmed")) {
           const [member] = await tx.select().from(members).where(eq(members.id, memberId)).limit(1).for("update");
           if (!member || confirm && !member.scoringEnabled)
             throw new Error("This member is unavailable for scoring.");
+          if (confirm)
+            verifiedName = member.name;
           const direction = confirm ? 1 : -1;
           const returns = member.returns + (ledgerPts > 0 ? direction : 0);
           const missed = member.missed + (ledgerPts < 0 ? direction : 0);
@@ -10731,7 +10752,7 @@ var Actions = {
         const [changed] = await tx.update(events).set({
           status: args.status,
           verifiedMemberId: memberId,
-          ...confirm && ledgerPts !== event.pts ? { pts: ledgerPts } : {}
+          memberName: verifiedName
         }).where(and(eq(events.id, args.eventId), eq(events.status, event.status))).returning({ id: events.id });
         if (!changed)
           throw new Error("This event was updated elsewhere. Refresh the Event Log.");
@@ -10999,6 +11020,8 @@ var Actions = {
         kind: _enum(["TAKE", "RETURN", "MISSING"]),
         trackId: number2().int().nullable(),
         identity: string2().trim().max(12).nullable().default(null),
+        suggestedMemberId: number2().int().positive().optional(),
+        takeId: number2().int().positive().optional(),
         durationSec: number2().nullable(),
         points: number2().int().min(-10).max(10),
         slot: number2().int().min(0).max(31).nullable().optional(),
@@ -11012,14 +11035,33 @@ var Actions = {
     response: object({ created: number2(), ids: array(string2()) }),
     async handler(ctx, args) {
       const db = ctx.db();
-      const payload = JSON.stringify({ videoName: args.videoName, events: args.events });
+      const payload = JSON.stringify({
+        videoName: args.videoName,
+        events: args.events.map(({ suggestedMemberId, ...event }) => event)
+      });
       const ids = await db.transaction(async (tx) => {
         await tx.execute(sql`select pg_advisory_xact_lock(842019)`);
+        const candidates = [...new Set(args.events.flatMap((event) => event.suggestedMemberId ? [event.suggestedMemberId] : []))];
+        const enrolled = candidates.length ? await tx.select().from(members).where(and(inArray(members.id, candidates), eq(members.faceEnrolled, true), eq(members.trackAcross, true), eq(members.scoringEnabled, true))).for("share") : [];
+        const allowed = new Set(enrolled.filter((m) => m.photoFront || m.photoRight || m.photoLeft).map((m) => m.id));
+        const suggestionFor = (index) => {
+          const member = args.events[index]?.suggestedMemberId;
+          return member && allowed.has(member) && args.events[index]?.trackId !== null ? member : null;
+        };
+        const saveSuggestions = async (saved) => {
+          for (const [index, id] of saved.entries()) {
+            const suggestedMemberId = suggestionFor(index);
+            if (suggestedMemberId !== null) {
+              await tx.update(events).set({ suggestedMemberId }).where(and(eq(events.id, id), eq(events.status, "pending")));
+            }
+          }
+          return saved;
+        };
         const [byId] = await tx.select().from(liveEventBatches).where(eq(liveEventBatches.requestId, args.requestId)).limit(1);
         if (byId) {
           if (byId.payload !== payload)
             throw new Error("This save request belongs to different events.");
-          return JSON.parse(byId.idsJson);
+          return saveSuggestions(JSON.parse(byId.idsJson));
         }
         const [byPayload] = await tx.select().from(liveEventBatches).where(eq(liveEventBatches.payload, payload)).limit(1);
         if (byPayload) {
@@ -11028,7 +11070,7 @@ var Actions = {
             payload,
             idsJson: byPayload.idsJson
           });
-          return JSON.parse(byPayload.idsJson);
+          return saveSuggestions(JSON.parse(byPayload.idsJson));
         }
         const existing = await tx.select({ id: events.id }).from(events);
         let maxNum = 2481;
@@ -11038,13 +11080,14 @@ var Actions = {
             maxNum = Math.max(maxNum, number);
         }
         const savedIds = [];
-        for (const event of args.events) {
+        for (const [index, event] of args.events.entries()) {
           const id = `EV-${++maxNum}`;
           const clock = (time) => `${String(Math.floor(time / 60)).padStart(2, "0")}:${String(Math.floor(time % 60)).padStart(2, "0")}`;
           await tx.insert(events).values({
             id,
+            suggestedMemberId: suggestionFor(index),
             timeLabel: clock(event.t),
-            memberName: event.trackId === null ? "Unattributed (live lab)" : `${event.identity ? event.identity + " \xB7 " : ""}Track ${event.trackId} \xB7 Live Lab`,
+            memberName: event.trackId === null ? "Person needs review \xB7 Live Lab" : `${event.identity ? event.identity + " \xB7 " : ""}Track ${event.trackId} \xB7 Live Lab`,
             zone: "Dumbbell Rack Area",
             equip: `${event.equipment ?? "Equipment"} \xB7 CAM 04 \xB7 Slot ${event.slot != null ? event.slot + 1 : "unknown"}`,
             type: event.kind === "TAKE" ? "take" : event.kind === "RETURN" ? "return" : "missing",
@@ -11056,7 +11099,7 @@ var Actions = {
             clip: "",
             clipStart: event.clipStart ?? null,
             clipEnd: event.clipEnd ?? null,
-            source: `Live Lab output, pending frame verification \xB7 ${args.videoName}${event.carryTime != null ? ` \xB7 carrying ${event.kind === "RETURN" ? "STOP" : "START"} at ${clock(event.carryTime)}` : ""}${event.windows ? " \xB7 Source excerpts " + event.windows.map((w) => clock(w.start) + "\u2013" + clock(w.end)).join(", ") : ""}${event.kind === "RETURN" && event.points === 0 ? " \xB7 Matching pickup unresolved" : ""}`,
+            source: `Live Lab output, pending frame verification \xB7 ${args.videoName}${event.takeId ? ` \xB7 Take #${event.takeId} in this run` : ""}${event.carryTime != null ? ` \xB7 carrying ${event.kind === "RETURN" ? "STOP" : "START"} at ${clock(event.carryTime)}` : ""}${event.windows ? " \xB7 Source excerpts " + event.windows.map((w) => clock(w.start) + "\u2013" + clock(w.end)).join(", ") : ""}${event.kind === "RETURN" && event.points === 0 ? " \xB7 Matching pickup unresolved" : ""}`,
             createdAt: new Date(Date.now() + savedIds.length)
           });
           savedIds.push(id);
@@ -11079,8 +11122,8 @@ import { createHash, timingSafeEqual } from "crypto";
 var COOKIE = "allrack_session";
 var MAX_AGE = 12 * 60 * 60;
 var sessions = new Map;
-var password = process.env.ALLRACK_OPERATOR_PASSWORD;
-var configuredEmail = process.env.ALLRACK_OPERATOR_EMAIL?.trim().toLowerCase();
+var password = process.env.ALLRACK_OPERATOR_PASSWORD?.trim() || undefined;
+var configuredEmail = process.env.ALLRACK_OPERATOR_EMAIL?.trim().toLowerCase() || undefined;
 var digest = (value) => createHash("sha256").update(value).digest();
 function isOperator(request) {
   const token = request.headers.get("cookie")?.split(";").map((value) => value.trim()).find((value) => value.startsWith(COOKIE + "="))?.slice(COOKIE.length + 1);
@@ -11497,6 +11540,58 @@ function portraitDimensions(bytes) {
   return null;
 }
 
+// server/src/memberPortraits.ts
+import { lstatSync, readdirSync as readdirSync2 } from "fs";
+import { resolve as resolve2 } from "path";
+var portraitColumn = (pose) => pose === "front" ? "photoFront" : pose === "right" ? "photoRight" : "photoLeft";
+var PORTRAIT_FILE = /^(front|right|left)-[a-f0-9-]{36}\.jpg$/;
+function portraitMtime(directory, filename, pose) {
+  if (!filename.startsWith(`${pose}-`) || !PORTRAIT_FILE.test(filename))
+    return null;
+  try {
+    const info = lstatSync(resolve2(directory, filename));
+    return info.isFile() ? info.mtimeMs : null;
+  } catch (error) {
+    if (["ENOENT", "ENOTDIR"].includes(error.code ?? ""))
+      return null;
+    throw error;
+  }
+}
+function findMemberPortrait(root, member, pose) {
+  const directory = resolve2(root, String(member.id));
+  const stored = member[portraitColumn(pose)];
+  if (portraitMtime(directory, stored, pose) !== null)
+    return stored;
+  let names;
+  try {
+    names = readdirSync2(directory);
+  } catch (error) {
+    if (["ENOENT", "ENOTDIR"].includes(error.code ?? ""))
+      return null;
+    throw error;
+  }
+  const candidates = names.flatMap((name) => {
+    const modified = portraitMtime(directory, name, pose);
+    return modified === null ? [] : [{ name, modified }];
+  });
+  candidates.sort((a, b) => b.modified - a.modified || a.name.localeCompare(b.name));
+  return candidates[0]?.name ?? null;
+}
+function memberPortraitUpdates(root, member) {
+  const updates = {};
+  let hasAny = false;
+  for (const pose of ["front", "right", "left"]) {
+    const column = portraitColumn(pose);
+    const filename = findMemberPortrait(root, member, pose) ?? "";
+    hasAny ||= Boolean(filename);
+    if (member[column] !== filename)
+      updates[column] = filename;
+  }
+  if (member.faceEnrolled !== hasAny)
+    updates.faceEnrolled = hasAny;
+  return updates;
+}
+
 // ../console-export/local-api.js
 var backend = process.env.BACKEND_INTERNAL_URL?.trim() || "http://127.0.0.1:8001";
 var bridge = Bun.file(new URL("./native-ort-bridge.js", import.meta.url));
@@ -11525,11 +11620,11 @@ async function localApi(request, url) {
 // server-local.ts
 var PORT = Number(process.env.CONSOLE_PORT ?? 8130);
 var ROOT = import.meta.dir;
-var EXPORT_DIR = existsSync2(resolve2(ROOT, "dist/index.html")) ? ROOT : resolve2(ROOT, "../console-export");
-var DIST_DIR = resolve2(EXPORT_DIR, "dist");
-var DATA_DIR = process.env.CONSOLE_DATA_DIR ? resolve2(ROOT, process.env.CONSOLE_DATA_DIR) : resolve2(EXPORT_DIR, "data");
+var EXPORT_DIR = existsSync2(resolve3(ROOT, "dist/index.html")) ? ROOT : resolve3(ROOT, "../console-export");
+var DIST_DIR = resolve3(EXPORT_DIR, "dist");
+var DATA_DIR = process.env.CONSOLE_DATA_DIR ? resolve3(ROOT, process.env.CONSOLE_DATA_DIR) : resolve3(EXPORT_DIR, "data");
 var CLIPS_DIR = clipsDir(DATA_DIR);
-var MEMBER_PHOTOS_DIR = resolve2(DATA_DIR, "member-photos");
+var MEMBER_PHOTOS_DIR = resolve3(DATA_DIR, "member-photos");
 var MAX_CLIP_BYTES = 80 * 1024 * 1024;
 var MAX_MEMBER_PHOTOS_BYTES = 6 * 1024 * 1024;
 mkdirSync(DATA_DIR, { recursive: true });
@@ -11591,32 +11686,54 @@ function clipEventId(pathname, suffix) {
   const m = pathname.match(new RegExp(`^/clips/(EV-\\d+)${suffix}$`));
   return m?.[1] ?? null;
 }
-var PORTRAIT_FILE = /^(front|right|left)-[a-f0-9-]{36}\.jpg$/;
-function latestPortraitOnDisk(memberId, pose) {
-  const directory = resolve2(MEMBER_PHOTOS_DIR, String(memberId));
-  if (!existsSync2(directory))
-    return null;
-  const matches = readdirSync2(directory).filter((name) => name.startsWith(`${pose}-`) && name.endsWith(".jpg"));
-  matches.sort();
-  const latest = matches.at(-1);
-  return latest && PORTRAIT_FILE.test(latest) ? latest : null;
-}
 async function resolvePortraitFilename(member, pose) {
-  const stored = pose === "front" ? member.photoFront : pose === "right" ? member.photoRight : member.photoLeft;
-  if (PORTRAIT_FILE.test(stored))
-    return stored;
-  const discovered = latestPortraitOnDisk(member.id, pose);
-  if (!discovered)
-    return null;
-  const patch = pose === "front" ? { photoFront: discovered } : pose === "right" ? { photoRight: discovered } : { photoLeft: discovered };
-  await db.update(members).set({ ...patch, faceEnrolled: true }).where(eq(members.id, member.id));
-  return discovered;
+  const filename = findMemberPortrait(MEMBER_PHOTOS_DIR, member, pose);
+  if (filename && (member[portraitColumn(pose)] !== filename || !member.faceEnrolled)) {
+    await db.update(members).set({
+      [portraitColumn(pose)]: filename,
+      faceEnrolled: true
+    }).where(eq(members.id, member.id));
+  }
+  return filename;
+}
+async function syncMemberPortraits(member) {
+  const updates = memberPortraitUpdates(MEMBER_PHOTOS_DIR, member);
+  if (Object.keys(updates).length) {
+    await db.update(members).set(updates).where(eq(members.id, member.id));
+  }
 }
 async function syncAllMemberPortraitsFromDisk() {
   for (const member of await db.select().from(members)) {
-    for (const pose of ["front", "right", "left"])
-      await resolvePortraitFilename(member, pose);
+    await syncMemberPortraits(member);
   }
+}
+async function startVideoAnalysis(req, url) {
+  const size = Number(req.headers.get("content-length"));
+  if (!Number.isSafeInteger(size) || size < 1 || size > 1024 * 1024) {
+    return Response.json({ error: "Invalid analysis configuration size." }, { status: 400 });
+  }
+  const config = await req.json().catch(() => null);
+  if (!config || typeof config !== "object" || Array.isArray(config)) {
+    return Response.json({ error: "Invalid analysis configuration." }, { status: 400 });
+  }
+  const gallery = [];
+  if (config.equipmentOnly !== true) {
+    const eligible = await db.select().from(members).where(and(eq(members.faceEnrolled, true), eq(members.trackAcross, true)));
+    for (const member of eligible) {
+      const files = ["front", "right", "left"].map((pose) => findMemberPortrait(MEMBER_PHOTOS_DIR, member, pose)).filter((name) => name !== null);
+      if (files.length)
+        gallery.push({ id: member.id, files });
+    }
+  }
+  const headers = new Headers(req.headers);
+  headers.delete("content-length");
+  const forwarded = new Request(req.url, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ ...config, memberGallery: gallery }),
+    signal: req.signal
+  });
+  return localApi(forwarded, url);
 }
 async function handleMemberPhotos(req, url) {
   if (url.pathname === "/member-photos/health") {
@@ -11634,7 +11751,7 @@ async function handleMemberPhotos(req, url) {
     const filename = await resolvePortraitFilename(member, pose);
     if (!filename)
       return new Response("Portrait unavailable", { status: 404 });
-    const file = Bun.file(resolve2(MEMBER_PHOTOS_DIR, String(id), filename));
+    const file = Bun.file(resolve3(MEMBER_PHOTOS_DIR, String(id), filename));
     if (!await file.exists())
       return new Response("Portrait unavailable", { status: 404 });
     const headers = { "Content-Type": "image/jpeg", "Content-Length": String(file.size), "Cache-Control": "private, no-store" };
@@ -11686,14 +11803,14 @@ async function handleMemberPhotos(req, url) {
       return Response.json({ error: `The ${key} portrait is not a valid high-resolution JPEG.` }, { status: 400 });
     images.push(bytes);
   }
-  const directory = resolve2(MEMBER_PHOTOS_DIR, String(id));
+  const directory = resolve3(MEMBER_PHOTOS_DIR, String(id));
   mkdirSync(directory, { recursive: true, mode: 448 });
   chmodSync(directory, 448);
   const filenames = poses.map((p) => `${p}-${crypto.randomUUID()}.jpg`);
   const written = [];
   try {
     for (let i = 0;i < poses.length; i++) {
-      const path = resolve2(directory, filenames[i]);
+      const path = resolve3(directory, filenames[i]);
       if (await Bun.write(path, images[i]) !== images[i].byteLength)
         throw new Error("Incomplete portrait write.");
       written.push(path);
@@ -11740,12 +11857,12 @@ async function handleClipPost(req, url) {
   if (!webm && !mp4)
     return Response.json({ error: "Invalid WebM or MP4 video" }, { status: 400 });
   const fname = `${id}.${mp4 ? "mp4" : "webm"}`;
-  const temporary = resolve2(CLIPS_DIR, `.${id}-${crypto.randomUUID()}.upload`);
+  const temporary = resolve3(CLIPS_DIR, `.${id}-${crypto.randomUUID()}.upload`);
   try {
     const written = await Bun.write(temporary, buf);
     if (written !== buf.byteLength)
       throw new Error("Incomplete video write");
-    renameSync(temporary, resolve2(CLIPS_DIR, fname));
+    renameSync(temporary, resolve3(CLIPS_DIR, fname));
     await db.update(events).set({ clip: fname }).where(eq(events.id, id));
     return Response.json({ ok: true, clip: fname, bytes: written });
   } catch {
@@ -11764,7 +11881,7 @@ async function handleClipGet(req, url) {
   const [event] = await db.select({ clip: events.clip }).from(events).where(eq(events.id, id)).limit(1);
   if (event?.clip !== name)
     return new Response("Event video is not available", { status: 404 });
-  return serveRangedFile(req, Bun.file(resolve2(CLIPS_DIR, name)), name.endsWith(".mp4") ? "video/mp4" : "video/webm");
+  return serveRangedFile(req, Bun.file(resolve3(CLIPS_DIR, name)), name.endsWith(".mp4") ? "video/mp4" : "video/webm");
 }
 async function serveRangedFile(req, file, type) {
   if (!await file.exists())
@@ -11799,7 +11916,7 @@ async function serveRangedFile(req, file, type) {
 }
 function serveStatic(pathname) {
   const rel = pathname === "/" ? "/index.html" : pathname;
-  const resolved = resolve2(DIST_DIR, `.${rel}`);
+  const resolved = resolve3(DIST_DIR, `.${rel}`);
   if (resolved !== DIST_DIR && !resolved.startsWith(DIST_DIR + sep)) {
     return null;
   }
@@ -11836,7 +11953,8 @@ try {
         if (!(fromLocal || trustedLocalProxy) || !sameOrigin(req, url))
           return new Response("Forbidden", { status: 403 });
         server.timeout(req, 0);
-        return await localApi(req, url) ?? new Response("Backend unavailable", { status: 502 });
+        const response = url.pathname === "/api/video-analysis/jobs" && req.method === "POST" ? await startVideoAnalysis(req, url) : await localApi(req, url);
+        return response ?? new Response("Backend unavailable", { status: 502 });
       }
       if (Number(req.headers.get("content-length")) > MAX_CLIP_BYTES) {
         return new Response("Request too large", { status: 413 });
@@ -11869,7 +11987,7 @@ try {
       if (file && await file.exists()) {
         return new Response(file);
       }
-      return new Response(Bun.file(resolve2(DIST_DIR, "index.html")));
+      return new Response(Bun.file(resolve3(DIST_DIR, "index.html")));
     }
   });
 } catch (err) {

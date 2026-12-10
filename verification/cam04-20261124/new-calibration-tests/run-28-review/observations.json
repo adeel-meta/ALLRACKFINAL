@@ -1,0 +1,175 @@
+{
+  "id": 28,
+  "video": "test.webm",
+  "samples": 679,
+  "seconds": 226.1,
+  "raw": 134,
+  "held": 0,
+  "inconclusive": 9,
+  "net": 0,
+  "events": [
+    {
+      "t": 17.333333333333332,
+      "kind": "inconclusive",
+      "label": "Possible take · review footage",
+      "from": 32,
+      "to": 32,
+      "durationSec": null,
+      "points": 0,
+      "scored": false,
+      "note": "Possible take: a moving dumbbell crossed the rack edge. Person and physical slot are not verified; review the source video before recording an event.",
+      "visualVerdict": "unsupported",
+      "visualObservation": "Grey-cap person stands near the rack and bench. No rack pickup is visible.",
+      "reviewedSourceSeconds": [
+        14,
+        22
+      ],
+      "contactSheet": "cue-01.jpg"
+    },
+    {
+      "t": 28,
+      "kind": "inconclusive",
+      "label": "Possible take · review footage",
+      "from": 32,
+      "to": 32,
+      "durationSec": null,
+      "points": 0,
+      "scored": false,
+      "note": "Possible take: a moving dumbbell crossed the rack edge. Person and physical slot are not verified; review the source video before recording an event.",
+      "visualVerdict": "supported",
+      "visualObservation": "Grey-cap person reaches onto the rack and leaves carrying the pair. Matches the known 26–28s pickup.",
+      "reviewedSourceSeconds": [
+        25,
+        33
+      ],
+      "contactSheet": "cue-02.jpg"
+    },
+    {
+      "t": 32.666666666666664,
+      "kind": "inconclusive",
+      "label": "Possible take · review footage",
+      "from": 32,
+      "to": 32,
+      "durationSec": null,
+      "points": 0,
+      "scored": false,
+      "note": "Possible take: a moving dumbbell crossed the rack edge. Person and physical slot are not verified; review the source video before recording an event.",
+      "visualVerdict": "unsupported",
+      "visualObservation": "Weights are being handed to the seated person by the bench after the pickup. No second rack pickup is visible.",
+      "reviewedSourceSeconds": [
+        29,
+        37
+      ],
+      "contactSheet": "cue-03.jpg"
+    },
+    {
+      "t": 37.333333333333336,
+      "kind": "inconclusive",
+      "label": "Possible return · review footage",
+      "from": 32,
+      "to": 32,
+      "durationSec": null,
+      "points": 0,
+      "scored": false,
+      "note": "Possible return: a moving dumbbell crossed the rack edge. Person and physical slot are not verified; review the source video before recording an event.",
+      "visualVerdict": "unsupported",
+      "visualObservation": "The pair remains with the seated person as the grey-cap person steps aside. No re-rack is visible.",
+      "reviewedSourceSeconds": [
+        34,
+        42
+      ],
+      "contactSheet": "cue-04.jpg"
+    },
+    {
+      "t": 40.666666666666664,
+      "kind": "inconclusive",
+      "label": "Possible take · review footage",
+      "from": 32,
+      "to": 32,
+      "durationSec": null,
+      "points": 0,
+      "scored": false,
+      "note": "Possible take: a moving dumbbell crossed the rack edge. Person and physical slot are not verified; review the source video before recording an event.",
+      "visualVerdict": "unsupported",
+      "visualObservation": "The seated person is handling the previously picked-up pair. No new rack pickup is visible.",
+      "reviewedSourceSeconds": [
+        37,
+        45
+      ],
+      "contactSheet": "cue-05.jpg"
+    },
+    {
+      "t": 45,
+      "kind": "inconclusive",
+      "label": "Possible return · review footage",
+      "from": 32,
+      "to": 32,
+      "durationSec": null,
+      "points": 0,
+      "scored": false,
+      "note": "Possible return: a moving dumbbell crossed the rack edge. Person and physical slot are not verified; review the source video before recording an event.",
+      "visualVerdict": "unsupported",
+      "visualObservation": "The seated person still has the weights. No rack placement is visible.",
+      "reviewedSourceSeconds": [
+        42,
+        50
+      ],
+      "contactSheet": "cue-06.jpg"
+    },
+    {
+      "t": 50.666666666666664,
+      "kind": "inconclusive",
+      "label": "Possible take · review footage",
+      "from": 32,
+      "to": 32,
+      "durationSec": null,
+      "points": 0,
+      "scored": false,
+      "note": "Possible take: a moving dumbbell crossed the rack edge. Person and physical slot are not verified; review the source video before recording an event.",
+      "visualVerdict": "unsupported",
+      "visualObservation": "The pair is still by the seated person. No new pickup from the rack is visible.",
+      "reviewedSourceSeconds": [
+        47,
+        55
+      ],
+      "contactSheet": "cue-07.jpg"
+    },
+    {
+      "t": 86,
+      "kind": "inconclusive",
+      "label": "Possible return · review footage",
+      "from": 32,
+      "to": 32,
+      "durationSec": null,
+      "points": 0,
+      "scored": false,
+      "note": "Possible return: a moving dumbbell crossed the rack edge. Person and physical slot are not verified; review the source video before recording an event.",
+      "visualVerdict": "unsupported",
+      "visualObservation": "Dumbbells are in use at the bench. A separate weight appears on the floor later in the window. No rack placement is visible at the cue.",
+      "reviewedSourceSeconds": [
+        83,
+        91
+      ],
+      "contactSheet": "cue-08.jpg"
+    },
+    {
+      "t": 144.33333333333334,
+      "kind": "inconclusive",
+      "label": "Possible return · review footage",
+      "from": 32,
+      "to": 32,
+      "durationSec": null,
+      "points": 0,
+      "scored": false,
+      "note": "Possible return: a moving dumbbell crossed the rack edge. Person and physical slot are not verified; review the source video before recording an event.",
+      "visualVerdict": "unsupported",
+      "visualObservation": "Weights are being used near the bench. No rack placement is visible.",
+      "reviewedSourceSeconds": [
+        141,
+        149
+      ],
+      "contactSheet": "cue-09.jpg"
+    }
+  ],
+  "method": "Read-only export of matching localhost PostgreSQL Evaluation run. Reviewed nine camera-cropped source frames at one-second intervals around each saved timestamp. Unsupported means no visible matching rack action in the reviewed window. The full clip was not exhaustively labelled."
+}

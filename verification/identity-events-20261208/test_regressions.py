@@ -55,6 +55,21 @@ class Regressions(unittest.TestCase):
         out=observe(tracker,[opposite],2)
         self.assertNotEqual(int(out[0,4]),old)
 
+    def test_recent_unambiguous_geometry_accepts_moderate_appearance_change(self):
+        tracker = RetainedBoTSORT(ARGS, 3)
+        original = int(observe(tracker, [A], 0)[0, 4])
+        turned = ((11, 11, 51, 131), (.5, np.sqrt(.75)))
+        output = observe(tracker, [turned], 1/3)
+        self.assertEqual(int(output[0, 4]), original)
+
+    def test_moderate_appearance_change_does_not_resolve_overlapping_detections(self):
+        tracker = RetainedBoTSORT(ARGS, 3)
+        original = int(observe(tracker, [A], 0)[0, 4])
+        left = ((9, 10, 49, 130), (.5, np.sqrt(.75)))
+        right = ((11, 10, 51, 130), (.5, -np.sqrt(.75)))
+        output = observe(tracker, [left, right], 1/3)
+        self.assertNotIn(original, output[:, 4] if len(output) else [])
+
     def test_sixty_seconds_uses_video_clock_not_update_count(self):
         tracker=RetainedBoTSORT(ARGS,5)
         old=int(observe(tracker,[A],0)[0,4]);observe(tracker,[],1)

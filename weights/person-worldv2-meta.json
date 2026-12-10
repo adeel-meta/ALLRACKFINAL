@@ -1,0 +1,9 @@
+{
+  "source": "models/yolov8s-worldv2.pt",
+  "export": "YOLOWorld(source).set_classes(['person']); export(format='onnx', imgsz=640, opset=12, simplify=True, device='cpu')",
+  "input": "RGB float32 NCHW 1x3x640x640, letterboxed with backend.pipeline.all_rack_pipeline.prepare",
+  "output": "1x5x8400, single person class",
+  "usage": "Optional person recovery during Person detail runs; CPUExecutionProvider",
+  "bytes": 50070575,
+  "sha256": "747d3990ae5eb086db403af2d11b536e166193d08ef1e8f7140b318c6f53a9c3"
+}

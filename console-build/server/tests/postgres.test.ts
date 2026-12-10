@@ -96,3 +96,77 @@ test("saved runs and concurrent evaluation pushes are idempotent", async () => {
   expect(rows).toHaveLength(2);
   await action("getState", {});
 });
+
+test("confirming a member for an unmatched return preserves zero points", async () => {
+  const member = await action("addMember", { name: "Unmatched return test", tier: "Standard", zone: "Dumbbell Rack Area" });
+  if (!("id" in member)) throw new Error("member missing");
+  const saved = await action("pushLiveEvents", { requestId: crypto.randomUUID(), videoName: "test.mp4", events: [
+    { t: 42, kind: "RETURN", trackId: 2, durationSec: null, points: 0 },
+  ] });
+  if (!("ids" in saved)) throw new Error("event missing");
+  const [eventId] = saved.ids;
+  await db.update(schema.events).set({ clip: "test.mp4" }).where(eq(schema.events.id, eventId!));
+  await action("setEventStatus", { eventId, memberId: member.id, status: "confirmed" });
+  const [event] = await db.select().from(schema.events).where(eq(schema.events.id, eventId!));
+  const [row] = await db.select().from(schema.members).where(eq(schema.members.id, member.id));
+  expect(event?.status).toBe("confirmed");
+  expect(event?.pts).toBe(0);
+  expect(row?.pts).toBe(0);
+  expect(row?.returns).toBe(0);
+});
+
+test("a missed pickup debits the taker and a late return credits its actual returner", async () => {
+  const taker = await action("addMember", { name: "Pickup member", tier: "Standard", zone: "Dumbbell Rack Area" });
+  const returner = await action("addMember", { name: "Return member", tier: "Standard", zone: "Dumbbell Rack Area" });
+  if (!("id" in taker && "id" in returner)) throw new Error("member missing");
+  const saved = await action("pushLiveEvents", { requestId: crypto.randomUUID(), videoName: "roles.mp4", events: [
+    { t: 302, kind: "MISSING", trackId: 7, takeId: 1, durationSec: 300, points: -1 },
+    { t: 322, kind: "RETURN", trackId: 8, takeId: 1, durationSec: 320, points: 1 },
+  ] });
+  if (!("ids" in saved)) throw new Error("events missing");
+  const [missingId, returnId] = saved.ids;
+  for (const [eventId, memberId] of [[missingId!, taker.id], [returnId!, returner.id]] as const) {
+    const [proposal] = await db.update(schema.events).set({ clip: "roles.mp4" })
+      .where(eq(schema.events.id, eventId)).returning();
+    expect(proposal?.source).toContain("Take #1 in this run");
+    await action("setEventStatus", { eventId, memberId, status: "confirmed" });
+  }
+  const [debited] = await db.select().from(schema.members).where(eq(schema.members.id, taker.id));
+  const [credited] = await db.select().from(schema.members).where(eq(schema.members.id, returner.id));
+  expect([debited?.pts, debited?.missed, debited?.returns]).toEqual([-1, 1, 0]);
+  expect([credited?.pts, credited?.missed, credited?.returns]).toEqual([1, 0, 1]);
+});
+
+test("a face suggestion survives a retry but needs explicit member verification", async () => {
+  const member = await action("addMember", { name: "Enrolled operator test", tier: "Standard", zone: "Dumbbell Rack Area" });
+  if (!("id" in member)) throw new Error("member missing");
+  await db.update(schema.members).set({ faceEnrolled: true, photoFront: "front-enrolled.jpg" })
+    .where(eq(schema.members.id, member.id));
+  const requestId = crypto.randomUUID();
+  const event = { t: 57, kind: "RETURN", trackId: 15, takeId: 1, durationSec: 20, points: 1 };
+  const original = await action("pushLiveEvents", { requestId, videoName: "suggestion.mp4", events: [event] });
+  const refreshed = await action("pushLiveEvents", { requestId, videoName: "suggestion.mp4",
+    events: [{ ...event, suggestedMemberId: member.id }] });
+  if (!("ids" in original && "ids" in refreshed)) throw new Error("event missing");
+  expect(refreshed.ids).toEqual(original.ids);
+  const eventId = original.ids[0]!;
+  const [pending] = await db.update(schema.events).set({ clip: "suggestion.mp4" })
+    .where(eq(schema.events.id, eventId)).returning();
+  expect(pending?.suggestedMemberId).toBe(member.id);
+  expect(pending?.verifiedMemberId).toBeNull();
+  await expect(action("setEventStatus", { eventId, status: "confirmed" })).rejects.toThrow("Select the member");
+  await action("setEventStatus", { eventId, memberId: member.id, status: "confirmed" });
+  const [confirmed] = await db.select().from(schema.events).where(eq(schema.events.id, eventId));
+  const [updated] = await db.select().from(schema.members).where(eq(schema.members.id, member.id));
+  expect(confirmed?.verifiedMemberId).toBe(member.id);
+  expect(confirmed?.memberName).toBe("Enrolled operator test");
+  expect(updated?.pts).toBe(1);
+  const later = await action("pushLiveEvents", { requestId: crypto.randomUUID(), videoName: "later.mp4",
+    events: [{ ...event, suggestedMemberId: member.id }] });
+  if (!("ids" in later)) throw new Error("event missing");
+  await action("setMemberRecognition", { id: member.id, enabled: false });
+  await action("pushLiveEvents", { requestId: crypto.randomUUID(), videoName: "later.mp4",
+    events: [{ ...event, suggestedMemberId: member.id }] });
+  const [withdrawn] = await db.select().from(schema.events).where(eq(schema.events.id, later.ids[0]!));
+  expect(withdrawn?.suggestedMemberId).toBeNull();
+});

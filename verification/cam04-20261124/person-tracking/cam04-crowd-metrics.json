@@ -1,0 +1,125 @@
+{
+  "samples": 294,
+  "labelledObservations": 39,
+  "baseline": {
+    "switches": 7,
+    "missingAssignments": 10,
+    "sharedIds": {
+      "92": [
+        "black-hoodie",
+        "blonde",
+        "blue-hoodie"
+      ]
+    },
+    "sequences": {
+      "sleeveless": [
+        60,
+        72,
+        null,
+        102,
+        102,
+        6,
+        6,
+        6,
+        6,
+        6,
+        6,
+        6
+      ],
+      "blonde": [
+        92,
+        92,
+        92,
+        17,
+        3,
+        null,
+        null,
+        null,
+        35,
+        null
+      ],
+      "blue-hoodie": [
+        92,
+        92,
+        null,
+        null,
+        110,
+        110,
+        110,
+        110
+      ],
+      "black-hoodie": [
+        null,
+        null,
+        null,
+        92,
+        92,
+        92,
+        92,
+        92,
+        92
+      ]
+    },
+    "elapsedSeconds": 67.232
+  },
+  "candidate": {
+    "switches": 2,
+    "missingAssignments": 7,
+    "sharedIds": {
+      "20": [
+        "blonde",
+        "blue-hoodie"
+      ]
+    },
+    "sequences": {
+      "sleeveless": [
+        1,
+        1,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15
+      ],
+      "blonde": [
+        20,
+        20,
+        20,
+        null,
+        3,
+        null,
+        null,
+        null,
+        3,
+        3
+      ],
+      "blue-hoodie": [
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20
+      ],
+      "black-hoodie": [
+        null,
+        null,
+        null,
+        58,
+        58,
+        58,
+        58,
+        58,
+        58
+      ]
+    },
+    "elapsedSeconds": 72.017
+  }
+}

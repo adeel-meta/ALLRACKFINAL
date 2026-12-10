@@ -98,6 +98,7 @@ CREATE TABLE IF NOT EXISTS operator_console.live_event_batches (
 
 ALTER TABLE operator_console.settings ADD COLUMN IF NOT EXISTS led_show_misses INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE operator_console.events ADD COLUMN IF NOT EXISTS verified_member_id INTEGER;
+ALTER TABLE operator_console.events ADD COLUMN IF NOT EXISTS suggested_member_id INTEGER;
 ALTER TABLE operator_console.events ADD COLUMN IF NOT EXISTS clip TEXT NOT NULL DEFAULT '';
 ALTER TABLE operator_console.events ADD COLUMN IF NOT EXISTS clip_start DOUBLE PRECISION;
 ALTER TABLE operator_console.events ADD COLUMN IF NOT EXISTS clip_end DOUBLE PRECISION;

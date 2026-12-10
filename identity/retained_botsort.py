@@ -10,6 +10,10 @@ from ultralytics.trackers.utils import matching
 RETENTION_SECONDS = 60.0
 REID_THRESHOLD = 0.55
 GALLERY_SIZE = 5
+CONTINUATION_IOU = 0.50
+CONTINUATION_MARGIN = 0.20
+CONTINUATION_COSINE = 0.40
+CONTINUATION_SECONDS = 1.0
 
 
 class RetainedBoTSORT(BOTSORT):
@@ -71,7 +75,32 @@ class RetainedBoTSORT(BOTSORT):
                 ambiguous = len(competitors) and competitors.min() <= cost + .04
                 if not ambiguous:
                     distances[row,column] = min(distances[row,column], cost)
+        self._keep_local_continuations(tracks, detections, similarities, distances)
         return distances
+
+    def _keep_local_continuations(self, tracks, detections, similarities, distances):
+        """Keep a clear short-range match when appearance changes moderately."""
+        if self.current_seconds is None or not tracks or not detections:
+            return
+        candidates = np.argwhere((similarities >= CONTINUATION_COSINE) & (similarities < REID_THRESHOLD))
+        if not candidates.size:
+            return
+        overlaps = 1.0 - matching.iou_distance(tracks, detections)
+        for row, column in candidates:
+            track = tracks[row]
+            last_seen = self.last_seen_seconds.get(track.track_id, -math.inf)
+            if (track.state != TrackState.Tracked or not track.is_activated or
+                    not 0 < self.current_seconds - last_seen <= CONTINUATION_SECONDS):
+                continue
+            overlap = overlaps[row, column]
+            if overlap < CONTINUATION_IOU:
+                continue
+            track_alternative = np.delete(overlaps[:, column], row).max(initial=0)
+            detection_alternative = np.delete(overlaps[row], column).max(initial=0)
+            if overlap - max(track_alternative, detection_alternative) < CONTINUATION_MARGIN:
+                continue
+            score = detections[column].score if self.args.fuse_score else 1.0
+            distances[row, column] = 1.0 - overlap * score
 
     def _first_association(self, strack_pool, detections, activated, refind):
         # Keep a currently visible identity before considering dormant IDs.

@@ -1,0 +1,847 @@
+{
+  "standardEvaluation": {
+    "testwebm": {
+      "netPoints": 0,
+      "scoredPlus": 0,
+      "scoredMinus": 0,
+      "events": [
+        {
+          "t": 28.0,
+          "kind": "TAKE",
+          "confirmedAt": 38.0,
+          "trackId": 20,
+          "slot": null,
+          "carryTime": null,
+          "takeId": 1,
+          "durationSec": null,
+          "points": 0,
+          "scored": false,
+          "confirmed": true,
+          "evidence": "slot-appearance-and-wrist",
+          "referenceBox": [
+            1300.3015625,
+            404.64722222222224,
+            1317.303125,
+            415.9972222222222
+          ],
+          "interactionStart": 26.0,
+          "referenceId": "upper-pair",
+          "referencePockets": 2,
+          "from": 27,
+          "to": 27,
+          "pickupGroup": 1,
+          "holderTrackId": 20,
+          "label": "Take · calibrated rack pair",
+          "note": "Track 20 reached the rack position before it became visibly empty.",
+          "identity": null,
+          "windows": [
+            {
+              "start": 25.0,
+              "end": 38.0
+            },
+            {
+              "start": 41,
+              "end": 51
+            }
+          ],
+          "clip": "event-0.mp4"
+        },
+        {
+          "t": 28.0,
+          "kind": "PENDING",
+          "confirmedAt": 38.0,
+          "trackId": 20,
+          "slot": null,
+          "carryTime": null,
+          "takeId": 1,
+          "durationSec": 23,
+          "points": 0,
+          "scored": false,
+          "confirmed": true,
+          "evidence": "slot-appearance-and-wrist",
+          "referenceBox": [
+            1300.3015625,
+            404.64722222222224,
+            1317.303125,
+            415.9972222222222
+          ],
+          "interactionStart": 26.0,
+          "referenceId": "upper-pair",
+          "referencePockets": 2,
+          "from": 27,
+          "to": 27,
+          "pickupGroup": 1,
+          "holderTrackId": 20,
+          "label": "Take still open",
+          "note": "The take remains open at the end of the clip.",
+          "identity": null
+        }
+      ],
+      "evidenceErrors": [],
+      "elapsedSeconds": 188.254,
+      "sourceWindow": [
+        20,
+        51
+      ],
+      "samples": 93,
+      "appearance": {
+        "visibleSamples": 88,
+        "changes": 1,
+        "supportedInteractions": 1,
+        "ambiguousInteractions": 0
+      },
+      "sampleFps": 3
+    },
+    "test2": {
+      "netPoints": 0,
+      "scoredPlus": 0,
+      "scoredMinus": 0,
+      "events": [
+        {
+          "t": 31.666666666666668,
+          "kind": "TAKE",
+          "confirmedAt": 41.66666666666667,
+          "trackId": 14,
+          "slot": null,
+          "carryTime": null,
+          "takeId": 1,
+          "durationSec": null,
+          "points": 0,
+          "scored": false,
+          "confirmed": true,
+          "evidence": "slot-appearance-and-wrist",
+          "referenceBox": [
+            1300.3015625,
+            404.64722222222224,
+            1317.303125,
+            415.9972222222222
+          ],
+          "interactionStart": 30.0,
+          "referenceId": "upper-pair",
+          "referencePockets": 2,
+          "from": 30,
+          "to": 30,
+          "pickupGroup": 1,
+          "holderTrackId": 14,
+          "label": "Take · calibrated rack pair",
+          "note": "Track 14 reached the rack position before it became visibly empty.",
+          "identity": null,
+          "windows": [
+            {
+              "start": 29.0,
+              "end": 41.66666666666667
+            },
+            {
+              "start": 47,
+              "end": 57
+            }
+          ],
+          "clip": "event-0.mp4"
+        },
+        {
+          "t": 31.666666666666668,
+          "kind": "PENDING",
+          "confirmedAt": 41.66666666666667,
+          "trackId": 14,
+          "slot": null,
+          "carryTime": null,
+          "takeId": 1,
+          "durationSec": 25,
+          "points": 0,
+          "scored": false,
+          "confirmed": true,
+          "evidence": "slot-appearance-and-wrist",
+          "referenceBox": [
+            1300.3015625,
+            404.64722222222224,
+            1317.303125,
+            415.9972222222222
+          ],
+          "interactionStart": 30.0,
+          "referenceId": "upper-pair",
+          "referencePockets": 2,
+          "from": 30,
+          "to": 30,
+          "pickupGroup": 1,
+          "holderTrackId": 14,
+          "label": "Take still open",
+          "note": "The take remains open at the end of the clip.",
+          "identity": null
+        }
+      ],
+      "evidenceErrors": [],
+      "elapsedSeconds": 186.355,
+      "sourceWindow": [
+        24,
+        57
+      ],
+      "samples": 99,
+      "appearance": {
+        "visibleSamples": 95,
+        "changes": 1,
+        "supportedInteractions": 1,
+        "ambiguousInteractions": 0
+      },
+      "sampleFps": 3
+    },
+    "bench-handoff": {
+      "netPoints": 0,
+      "scoredPlus": 0,
+      "scoredMinus": 0,
+      "events": [
+        {
+          "t": 36.0,
+          "kind": "INCONCLUSIVE",
+          "suggestedKind": "TAKE",
+          "confirmedAt": 36.0,
+          "trackId": null,
+          "identity": null,
+          "slot": null,
+          "to": 31,
+          "durationSec": null,
+          "points": 0,
+          "scored": false,
+          "confirmed": false,
+          "takeId": null,
+          "carryTime": null,
+          "label": "Possible take · review footage",
+          "note": "A dumbbell was visible just outside the rack at the analysis start. Review the source video to check where it came from.",
+          "evidence": "clip-start-observation",
+          "from": 31,
+          "windows": [
+            {
+              "start": 31.0,
+              "end": 46.0
+            }
+          ],
+          "clip": "event-0.mp4"
+        }
+      ],
+      "evidenceErrors": [],
+      "elapsedSeconds": 74.98,
+      "sourceWindow": [
+        35,
+        51
+      ],
+      "samples": 48,
+      "appearance": {
+        "visibleSamples": 48,
+        "changes": 0,
+        "supportedInteractions": 0,
+        "ambiguousInteractions": 0
+      },
+      "sampleFps": 3
+    },
+    "native-pair": {
+      "netPoints": 1,
+      "scoredPlus": 1,
+      "scoredMinus": 0,
+      "events": [
+        {
+          "t": 3028.0,
+          "kind": "TAKE",
+          "confirmedAt": 3038.0,
+          "trackId": 74,
+          "slot": null,
+          "carryTime": null,
+          "takeId": 1,
+          "durationSec": null,
+          "points": 0,
+          "scored": false,
+          "confirmed": true,
+          "evidence": "slot-appearance-and-wrist",
+          "referenceBox": [
+            2009.0,
+            541.0,
+            2037.0,
+            556.0
+          ],
+          "interactionStart": 3025.0,
+          "referenceId": "upper",
+          "referencePockets": 1,
+          "from": 19,
+          "to": 19,
+          "pickupGroup": 1,
+          "holderTrackId": null,
+          "label": "Take · calibrated rack position",
+          "note": "Track 74 reached the rack position before it became visibly empty.",
+          "identity": null,
+          "windows": [
+            {
+              "start": 3024.0,
+              "end": 3038.0
+            },
+            {
+              "start": 3114.0,
+              "end": 3127.0
+            }
+          ],
+          "clip": "event-0.mp4"
+        },
+        {
+          "t": 3117.0,
+          "kind": "RETURN",
+          "confirmedAt": 3127.0,
+          "trackId": 75,
+          "slot": null,
+          "carryTime": null,
+          "takeId": 1,
+          "durationSec": 89,
+          "points": 1,
+          "scored": true,
+          "confirmed": true,
+          "evidence": "slot-appearance-and-wrist",
+          "referenceBox": [
+            2009.0,
+            541.0,
+            2037.0,
+            556.0
+          ],
+          "interactionStart": 3115.0,
+          "referenceId": "upper",
+          "referencePockets": 1,
+          "from": 19,
+          "to": 19,
+          "label": "Return · calibrated rack position",
+          "note": "Rack placement linked to take #1 by verified slot vacancy.",
+          "identity": null,
+          "windows": [
+            {
+              "start": 3114.0,
+              "end": 3127.0
+            }
+          ],
+          "clip": "event-1.mp4"
+        },
+        {
+          "t": 3121.0,
+          "kind": "TAKE",
+          "confirmedAt": 3131.0,
+          "trackId": 76,
+          "slot": null,
+          "carryTime": null,
+          "takeId": 2,
+          "durationSec": null,
+          "points": 0,
+          "scored": false,
+          "confirmed": true,
+          "evidence": "slot-appearance-and-wrist",
+          "referenceBox": [
+            1991.0,
+            620.0,
+            2019.0,
+            635.0
+          ],
+          "interactionStart": 3120.0,
+          "referenceId": "lower",
+          "referencePockets": 1,
+          "from": 19,
+          "to": 19,
+          "pickupGroup": 2,
+          "holderTrackId": 76,
+          "label": "Take · calibrated rack position",
+          "note": "Track 76 reached the rack position before it became visibly empty.",
+          "identity": null,
+          "windows": [
+            {
+              "start": 3119.0,
+              "end": 3140
+            }
+          ],
+          "clip": "event-2.mp4"
+        },
+        {
+          "t": 3121.0,
+          "kind": "PENDING",
+          "confirmedAt": 3131.0,
+          "trackId": 76,
+          "slot": null,
+          "carryTime": null,
+          "takeId": 2,
+          "durationSec": 18,
+          "points": 0,
+          "scored": false,
+          "confirmed": true,
+          "evidence": "slot-appearance-and-wrist",
+          "referenceBox": [
+            1991.0,
+            620.0,
+            2019.0,
+            635.0
+          ],
+          "interactionStart": 3120.0,
+          "referenceId": "lower",
+          "referencePockets": 1,
+          "from": 19,
+          "to": 19,
+          "pickupGroup": 2,
+          "holderTrackId": 76,
+          "label": "Take still open",
+          "note": "The take remains open at the end of the clip.",
+          "identity": null
+        }
+      ],
+      "evidenceErrors": [],
+      "elapsedSeconds": 490.012,
+      "sourceWindow": [
+        3018,
+        3140
+      ],
+      "samples": 122,
+      "appearance": {
+        "visibleSamples": 122,
+        "changes": 3,
+        "supportedInteractions": 3,
+        "ambiguousInteractions": 0
+      },
+      "sampleFps": 1
+    },
+    "native-lower": {
+      "netPoints": 0,
+      "scoredPlus": 0,
+      "scoredMinus": 0,
+      "events": [
+        {
+          "t": 94.0,
+          "kind": "TAKE",
+          "confirmedAt": 104.0,
+          "trackId": 29,
+          "slot": null,
+          "carryTime": null,
+          "takeId": 1,
+          "durationSec": null,
+          "points": 0,
+          "scored": false,
+          "confirmed": true,
+          "evidence": "slot-appearance-and-wrist",
+          "referenceBox": [
+            1991.0,
+            620.0,
+            2019.0,
+            635.0
+          ],
+          "interactionStart": 93.0,
+          "referenceId": "lower",
+          "referencePockets": 1,
+          "from": 19,
+          "to": 19,
+          "pickupGroup": 1,
+          "holderTrackId": 29,
+          "label": "Take · calibrated rack position",
+          "note": "Track 29 reached the rack position before it became visibly empty.",
+          "identity": null,
+          "windows": [
+            {
+              "start": 92.0,
+              "end": 110
+            }
+          ],
+          "clip": "event-0.mp4"
+        },
+        {
+          "t": 94.0,
+          "kind": "PENDING",
+          "confirmedAt": 104.0,
+          "trackId": 29,
+          "slot": null,
+          "carryTime": null,
+          "takeId": 1,
+          "durationSec": 16,
+          "points": 0,
+          "scored": false,
+          "confirmed": true,
+          "evidence": "slot-appearance-and-wrist",
+          "referenceBox": [
+            1991.0,
+            620.0,
+            2019.0,
+            635.0
+          ],
+          "interactionStart": 93.0,
+          "referenceId": "lower",
+          "referencePockets": 1,
+          "from": 19,
+          "to": 19,
+          "pickupGroup": 1,
+          "holderTrackId": 29,
+          "label": "Take still open",
+          "note": "The take remains open at the end of the clip.",
+          "identity": null
+        }
+      ],
+      "evidenceErrors": [],
+      "elapsedSeconds": 91.185,
+      "sourceWindow": [
+        89,
+        110
+      ],
+      "samples": 63,
+      "appearance": {
+        "visibleSamples": 63,
+        "changes": 1,
+        "supportedInteractions": 1,
+        "ambiguousInteractions": 0
+      },
+      "sampleFps": 3
+    },
+    "a20": {
+      "netPoints": 0,
+      "scoredPlus": 0,
+      "scoredMinus": 0,
+      "events": [],
+      "evidenceErrors": [],
+      "elapsedSeconds": 55.945,
+      "sourceWindow": [
+        2710,
+        2725
+      ],
+      "samples": 45,
+      "appearance": {
+        "visibleSamples": 45,
+        "changes": 0,
+        "supportedInteractions": 0,
+        "ambiguousInteractions": 0
+      },
+      "sampleFps": 3
+    },
+    "test2-late-only": {
+      "events": [
+        {
+          "t": 466.3333333333333,
+          "kind": "INCONCLUSIVE",
+          "suggestedKind": "TAKE",
+          "confirmedAt": 466.3333333333333,
+          "trackId": null,
+          "identity": null,
+          "slot": null,
+          "to": 29,
+          "durationSec": null,
+          "points": 0,
+          "scored": false,
+          "confirmed": false,
+          "takeId": null,
+          "carryTime": null,
+          "label": "Possible take · review footage",
+          "note": "A dumbbell was visible just outside the rack at the analysis start. Review the source video to check where it came from.",
+          "evidence": "clip-start-observation",
+          "from": 29,
+          "windows": [
+            {
+              "start": 461.3333333333333,
+              "end": 476.3333333333333
+            }
+          ],
+          "clip": "event-0.mp4"
+        }
+      ],
+      "netPoints": 0,
+      "elapsedSeconds": 121.247,
+      "evidenceErrors": [],
+      "samples": 69,
+      "sourceWindow": [
+        465,
+        488
+      ],
+      "sampleFps": 3,
+      "appearance": {
+        "visibleSamples": 57,
+        "changes": 0,
+        "supportedInteractions": 0,
+        "ambiguousInteractions": 0
+      }
+    },
+    "test2-late-standalone": {
+      "events": [
+        {
+          "t": 18.0,
+          "kind": "RETURN",
+          "confirmedAt": 32.0,
+          "trackId": 26,
+          "slot": null,
+          "carryTime": null,
+          "takeId": null,
+          "durationSec": null,
+          "points": 0,
+          "scored": false,
+          "confirmed": true,
+          "evidence": "slot-appearance-and-wrist",
+          "referenceBox": [
+            1266.3015625,
+            314.64722222222224,
+            1283.303125,
+            325.9972222222222
+          ],
+          "interactionStart": 14.0,
+          "referenceId": "upper-pair",
+          "referencePockets": 2,
+          "from": 20,
+          "to": 20,
+          "label": "Return · calibrated rack pair",
+          "note": "Rack placement has no continuous item track or verified vacancy linking it to a pickup.",
+          "observations": [
+            {
+              "item": null,
+              "point": [
+                1274.80234375,
+                320.3222222222222
+              ],
+              "confirmedAt": 32.0
+            }
+          ],
+          "identity": null,
+          "windows": [
+            {
+              "start": 13.0,
+              "end": 28.0
+            }
+          ],
+          "clip": "event-0.mp4"
+        }
+      ],
+      "netPoints": 0,
+      "elapsedSeconds": 71.559,
+      "evidenceErrors": [],
+      "sampleFps": 1,
+      "duration": 34.0,
+      "samples": 34,
+      "appearance": {
+        "visibleSamples": 29,
+        "changes": 1,
+        "supportedInteractions": 1,
+        "ambiguousInteractions": 0
+      },
+      "sourceWindow": [
+        454,
+        488
+      ]
+    }
+  },
+  "fullTest2ReferenceReplay": {
+    "samples": 1659,
+    "appearance": {
+      "visibleSamples": 1569,
+      "changes": 2,
+      "supportedInteractions": 2,
+      "ambiguousInteractions": 0
+    },
+    "states": {
+      "unknown": 90,
+      "occupied": 257,
+      "empty": 1312
+    },
+    "transitions": [
+      {
+        "kind": "TAKE",
+        "t": 31.666666666666668,
+        "confirmedAt": 41.666666666666664,
+        "slot": null,
+        "item": null,
+        "point": [
+          1308.80234375,
+          410.3222222222222
+        ],
+        "crossing": true,
+        "trackId": 1,
+        "evidence": "slot-appearance-and-wrist",
+        "vacancy": [
+          "cam04-appearance",
+          "upper-pair",
+          1
+        ],
+        "referenceBox": [
+          1300.3015625,
+          404.64722222222224,
+          1317.303125,
+          415.9972222222222
+        ],
+        "interactionStart": 30.0,
+        "referenceId": "upper-pair",
+        "referencePockets": 2
+      },
+      {
+        "kind": "RETURN",
+        "t": 471.3333333333333,
+        "confirmedAt": 485.0,
+        "slot": null,
+        "item": null,
+        "point": [
+          1308.80234375,
+          410.3222222222222
+        ],
+        "crossing": true,
+        "trackId": 2,
+        "evidence": "slot-appearance-and-wrist",
+        "vacancy": [
+          "cam04-appearance",
+          "upper-pair",
+          1
+        ],
+        "referenceBox": [
+          1300.3015625,
+          404.64722222222224,
+          1317.303125,
+          415.9972222222222
+        ],
+        "interactionStart": 468.6666666666667,
+        "referenceId": "upper-pair",
+        "referencePockets": 2
+      }
+    ],
+    "events": [
+      {
+        "t": 31.666666666666668,
+        "kind": "TAKE",
+        "confirmedAt": 41.666666666666664,
+        "trackId": 1,
+        "slot": null,
+        "carryTime": null,
+        "takeId": 1,
+        "durationSec": null,
+        "points": 0,
+        "scored": false,
+        "confirmed": true,
+        "evidence": "slot-appearance-and-wrist",
+        "referenceBox": [
+          1300.3015625,
+          404.64722222222224,
+          1317.303125,
+          415.9972222222222
+        ],
+        "interactionStart": 30.0,
+        "referenceId": "upper-pair",
+        "referencePockets": 2,
+        "pickupGroup": 1,
+        "holderTrackId": null,
+        "label": "Take · calibrated rack pair",
+        "note": "Track 1 reached the rack position before it became visibly empty."
+      },
+      {
+        "t": 471.3333333333333,
+        "kind": "RETURN",
+        "confirmedAt": 485.0,
+        "trackId": 2,
+        "slot": null,
+        "carryTime": null,
+        "takeId": 1,
+        "durationSec": 440,
+        "points": 1,
+        "scored": true,
+        "confirmed": true,
+        "evidence": "slot-appearance-and-wrist",
+        "referenceBox": [
+          1300.3015625,
+          404.64722222222224,
+          1317.303125,
+          415.9972222222222
+        ],
+        "interactionStart": 468.6666666666667,
+        "referenceId": "upper-pair",
+        "referencePockets": 2,
+        "label": "Return · calibrated rack pair",
+        "note": "Rack placement linked to take #1 by verified slot vacancy."
+      }
+    ],
+    "reviewCandidates": [],
+    "netPoints": 1,
+    "scope": "Registered pair observations from all real source samples, with wrist verification and the canonical scorer. No full-frame detector or rack-wide counts."
+  },
+  "fullTest2StandardEvaluation": {
+    "events": [
+      {
+        "t": 31.666666666666668,
+        "kind": "TAKE",
+        "confirmedAt": 41.666666666666664,
+        "trackId": 142,
+        "slot": null,
+        "carryTime": null,
+        "takeId": 1,
+        "durationSec": null,
+        "points": 0,
+        "scored": false,
+        "confirmed": true,
+        "evidence": "slot-appearance-and-wrist",
+        "referenceBox": [
+          1300.3015625,
+          404.64722222222224,
+          1317.303125,
+          415.9972222222222
+        ],
+        "interactionStart": 30.0,
+        "referenceId": "upper-pair",
+        "referencePockets": 2,
+        "from": 32,
+        "to": 32,
+        "pickupGroup": 1,
+        "holderTrackId": null,
+        "label": "Take · calibrated rack pair",
+        "note": "Track 142 reached the rack position before it became visibly empty.",
+        "identity": null,
+        "windows": [
+          {
+            "start": 29.0,
+            "end": 41.66666666666667
+          },
+          {
+            "start": 467.6666666666667,
+            "end": 484.0
+          }
+        ],
+        "clip": "event-0.mp4",
+        "evidenceDurationSec": 29.05
+      },
+      {
+        "t": 471.3333333333333,
+        "kind": "RETURN",
+        "confirmedAt": 484.0,
+        "trackId": 143,
+        "slot": null,
+        "carryTime": null,
+        "takeId": 1,
+        "durationSec": 440,
+        "points": 1,
+        "scored": true,
+        "confirmed": true,
+        "evidence": "slot-appearance-and-wrist",
+        "referenceBox": [
+          1300.3015625,
+          404.64722222222224,
+          1317.303125,
+          415.9972222222222
+        ],
+        "interactionStart": 468.6666666666667,
+        "referenceId": "upper-pair",
+        "referencePockets": 2,
+        "from": 32,
+        "to": 32,
+        "label": "Return · calibrated rack pair",
+        "note": "Rack placement linked to take #1 by verified slot vacancy.",
+        "identity": null,
+        "windows": [
+          {
+            "start": 467.6666666666667,
+            "end": 484.0
+          }
+        ],
+        "clip": "event-1.mp4",
+        "evidenceDurationSec": 16.35
+      }
+    ],
+    "netPoints": 1,
+    "elapsedSeconds": 1151.795,
+    "evidenceErrors": [],
+    "sampleFps": 0.5,
+    "samples": 277,
+    "sourceWindow": [
+      0,
+      552.926928
+    ],
+    "appearance": {
+      "visibleSamples": 1576,
+      "sampleFps": 3.0,
+      "changes": 2,
+      "supportedInteractions": 2,
+      "ambiguousInteractions": 0
+    },
+    "evidenceReencodedAfterWindowFix": true
+  }
+}

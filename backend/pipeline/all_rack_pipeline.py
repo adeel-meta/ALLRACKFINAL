@@ -17,6 +17,8 @@ import onnxruntime as ort
 from ultralytics.engine.results import Boxes
 
 from identity.retained_botsort import GALLERY_SIZE, REID_THRESHOLD, RetainedBoTSORT
+from .slot_appearance import (cam04_reference, cam04_view, observe_slot_changes, read_cam04_position,
+                              registered_cam04, verify_wrist_contact, visible_segments)
 
 ROOT = Path(__file__).resolve().parents[2]
 FULL, HOLD, GRACE, EMPTY = 32, 10, 300, 10
@@ -29,7 +31,18 @@ RAIL_EDGES = [0, .0896, .1413, .1902, .2310, .2678, .4552, .6399, .6696, .6924, 
               .8098, .8174, .8255, .8335, .8462, .8597, .8739, .8865, .8985, .9097, .9192, 1]
 FORMATS = 'matroska,webm,mov,mp4,m4a,3gp,3g2,mj2'
 INPUT = ['-protocol_whitelist', 'file', '-format_whitelist', FORMATS]
-MODEL_PATHS = ('weights/cam04cctv-v1.onnx', 'weights/yolov8n.onnx', 'models/yolo26n-reid.onnx')
+MODEL_PATHS = ('weights/cam04cctv-v1.onnx', 'weights/yolov8n.onnx',
+               'models/yolo26n-reid.onnx', 'weights/person-worldv2.onnx')
+
+
+def camera_calibration():
+    """Persistent CAM 04 zones, shipped with the same API and CLI pipeline."""
+    return json.loads((Path(__file__).parent/'calibrations'/'cam04.json').read_text())
+
+
+def camera_zones():
+    profile = camera_calibration()
+    return {key: profile[key] for key in ('rackMain','rackCenter','mirror')}
 
 
 @dataclass
@@ -43,14 +56,22 @@ class Config:
     end: float | None = None
     slotBoxes: list | None = None
     emptyReferences: list | None = None
-    zones: dict = field(default_factory=dict)
+    zones: dict = field(default_factory=camera_zones)
     skipUnchanged: bool = False
     personDetail: bool = False
+    personRecovery: bool | None = None
+    cam04SlotAppearance: bool = True
     equipmentOnly: bool = False
     equipmentZones: list = field(default_factory=list)
     evidence: bool = True
 
     def __post_init__(self):
+        if self.personRecovery is None:
+            self.personRecovery = self.personDetail
+        if type(self.personRecovery) is not bool or type(self.personDetail) is not bool:
+            raise ValueError('Invalid person detail setting.')
+        if type(self.cam04SlotAppearance) is not bool:
+            raise ValueError('Invalid CAM 04 slot evidence setting.')
         if not .5 <= self.sampleFps <= 5:
             raise ValueError('Invalid sampling rate.')
         for value, low, high in ((self.graceSeconds, 10, 900),
@@ -113,6 +134,57 @@ def centre(box):
     return ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
 
 
+def track_for_wrist_contact(contact, frames):
+    """Resolve the rack actor against actual full-video tracks in the same frames."""
+    from bisect import bisect_left, bisect_right
+
+    if not contact.bodies:
+        return None
+    def frame_time(frame):
+        return frame['t']
+
+    start = bisect_left(frames, contact.bodies[0][0] - .22, key=frame_time)
+    end = bisect_right(frames, contact.bodies[-1][0] + .22, key=frame_time)
+    left, top, right, bottom = contact.crop
+    runs = []
+    previous_match = None
+    for frame in frames[start:end]:
+        at, body = min(contact.bodies, key=lambda row: abs(row[0] - frame['t']))
+        if abs(at - frame['t']) > .22:
+            continue
+        matches = []
+        for person in frame.get('persons', []):
+            x0, y0, x1, y1 = person['box']
+            cropped = (max(left, x0), max(top, y0), min(right, x1), min(bottom, y1))
+            if cropped[0] >= cropped[2] or cropped[1] >= cropped[3]:
+                continue
+            overlap = iou(body, cropped)
+            if overlap >= .35:
+                matches.append((overlap, person))
+        if not matches:
+            continue
+        matches.sort(key=lambda row: row[0], reverse=True)
+        overlap, person = matches[0]
+        if overlap < .55 or person['weak']:
+            continue
+        if len(matches) > 1 and overlap - matches[1][0] < .15:
+            return None
+        tid = person['trackId']
+        if not runs or runs[-1][0] != tid:
+            # The full-video tracker can change IDs during a single pose
+            # track. Keep the ID at the end of the interaction only when two
+            # stable runs meet across a short gap with the same body geometry.
+            if previous_match is not None:
+                previous_time, previous_body = previous_match
+                if (len(runs) == 2 or frame['t'] - previous_time > .5
+                        or iou(previous_body, body) < .65):
+                    return None
+            runs.append((tid, 0))
+        runs[-1] = (tid, runs[-1][1] + 1)
+        previous_match = (frame['t'], body)
+    return runs[-1][0] if runs and all(count >= 2 for _, count in runs) else None
+
+
 def inside(box, point):
     return box[0] <= point[0] <= box[2] and box[1] <= point[1] <= box[3]
 
@@ -136,13 +208,16 @@ def probe(path):
     return width, height, duration
 
 
-@lru_cache(maxsize=3)
+@lru_cache(maxsize=4)
 def session(index):
+    model_path = ROOT / MODEL_PATHS[index]
+    if not model_path.is_file():
+        raise FileNotFoundError(f'Video analysis model is missing: {MODEL_PATHS[index]}')
     options = ort.SessionOptions()
     options.intra_op_num_threads = 2
     options.inter_op_num_threads = 1
     options.add_session_config_entry('session.intra_op.allow_spinning', '0')
-    return ort.InferenceSession(str(ROOT / MODEL_PATHS[index]), options, providers=['CPUExecutionProvider'])
+    return ort.InferenceSession(str(model_path), options, providers=['CPUExecutionProvider'])
 
 
 def infer(model, tensor):
@@ -172,6 +247,26 @@ def detect(model, frame, prepared, threshold, labels, person=False):
     return result
 
 
+def merge_person_detections(primary, recovery):
+    """Replace weak partial boxes without merging two overlapping people."""
+    merged = list(primary)
+    for candidate in recovery:
+        box, _, confidence = candidate
+        matches = []
+        for index, (old, _, old_confidence) in enumerate(merged):
+            overlap = intersection(box, old)
+            if iou(box, old) >= .45 or (overlap >= .8*min(area(box), area(old)) and
+                    math.dist(centre(box), centre(old)) <= .25*max(size(box), size(old))):
+                matches.append((iou(box, old), index, old_confidence))
+        if matches:
+            _, index, old_confidence = max(matches)
+            if confidence > old_confidence + .05:
+                merged[index] = candidate
+        else:
+            merged.append(candidate)
+    return merged
+
+
 def prepare(frame):
     h, w = frame.shape[:2]
     scale = min(640 / w, 640 / h)
@@ -193,30 +288,92 @@ def embedding(frame, box):
 
 
 class EquipmentTracks:
-    def __init__(self):
+    def __init__(self, step=1):
+        self.step = step
         self.tracks = {}
+        self.labels = {}
         self.next_id = 1
 
     def update(self, detections, t):
-        self.tracks = {key: old for key, old in self.tracks.items() if t - old[0] <= 4}
+        # Never use a track ID as item evidence across an unobserved sample.
+        self.tracks = {key: old for key, old in self.tracks.items() if t - old[0] <= self.step + 1e-6}
         candidates = []
-        for index, (box, _, _) in enumerate(detections):
+        by_detection, by_track = defaultdict(list), defaultdict(list)
+        for index, (box, label, _) in enumerate(detections):
             for key, (_, previous) in self.tracks.items():
+                if self.labels.get(key) != label:
+                    continue
                 overlap = iou(box, previous)
                 if overlap > .22:
                     candidates.append((-overlap, index, key))
-        assigned, used = {}, set()
-        for _, index, key in sorted(candidates):
-            if index not in assigned and key not in used:
+                    by_detection[index].append(overlap)
+                    by_track[key].append(overlap)
+        assigned = {}
+        for negative, index, key in sorted(candidates):
+            overlap = -negative
+            # Preserve the ID only when each endpoint prefers this match.
+            # A nearby second weight must not inherit an open pickup.
+            if any(sum(value >= overlap - .12 for value in scores) != 1
+                   for scores in (by_detection[index], by_track[key])):
+                continue
+            assigned[index] = key
+        # Handheld equipment can move farther than its own box between samples.
+        # Preserve a track only when both ends have one plausible remaining
+        # match. Crowded alternatives remain separate rather than stealing IDs.
+        nearby = []
+        for index, (box, label, _) in enumerate(detections):
+            if index in by_detection:
+                continue
+            for key, (seen, previous) in self.tracks.items():
+                if key in by_track or self.labels.get(key) != label or not 0 < t-seen <= 1:
+                    continue
+                ratio = area(box) / max(area(previous), 1e-6)
+                if .5 <= ratio <= 2 and math.dist(centre(box), centre(previous)) <= 3*max(size(box),size(previous)):
+                    nearby.append((index, key))
+        for index, key in nearby:
+            if sum(i == index for i, _ in nearby) == 1 and sum(k == key for _, k in nearby) == 1:
                 assigned[index] = key
-                used.add(key)
         for index, det in enumerate(detections):
             key = assigned.get(index)
             if key is None:
                 key = self.next_id
                 self.next_id += 1
             self.tracks[key] = (t, det[0])
+            self.labels[key] = det[1]
             yield key, det
+        self.labels = {key: self.labels[key] for key in self.tracks}
+
+
+class CarryOwnership:
+    """Conservative body/item motion association, not hand pose evidence."""
+    def __init__(self, step, scale):
+        self.step, self.scale = step, scale
+        self.items = {}
+
+    def update(self, key, box, people, t):
+        self.items = {k:v for k,v in self.items.items() if t-v['t'] <= 4}
+        point = centre(box)
+        covering = [p for p in people if inside(p['box'], point)]
+        if len(covering) != 1 or covering[0]['weak']:
+            self.items.pop(key, None)
+            return None
+        person = covering[0]
+        left, top, right, bottom = person['box']
+        height = bottom-top
+        # Exclude objects above the chest and at/below the feet.
+        if not top+.3*height <= point[1] <= bottom-.05*height:
+            self.items.pop(key, None)
+            return None
+        relative = ((point[0]-left)/max(right-left,1), (point[1]-top)/max(height,1))
+        old = self.items.get(key)
+        valid = old is not None and old['owner'] == person['trackId'] and \
+            0 < t-old['t'] <= min(3, 1.5*self.step) and math.dist(relative,old['relative']) <= .3
+        origin = old['origin'] if valid else point
+        hits = old['hits']+1 if valid else 1
+        moved = math.dist(origin, point) >= max(5*self.scale, .4*size(box))
+        self.items[key] = dict(t=t, owner=person['trackId'], relative=relative,
+                               origin=origin, hits=hits, moved=moved)
+        return person if hits >= 2 and moved else None
 
 
 class RackPersistence:
@@ -330,35 +487,39 @@ class CarryMotion:
         if gap:
             state.update(rest=None, samples=0, carry=None, drop=None)
         if owner is None and covered:
-            state.update(samples=0, drop=None)
+            # An overlapping person is not proof that a previous carry ended.
+            state['drop'] = None
             return
         carry = state['carry']
         if owner is not None:
-            state.update(samples=0, drop=None)
+            state['drop'] = None
             person_box = owner['box']
             person_centre = centre(person_box)
             reach = self.distance((person_box[2], person_centre[1])) <= 45 * self.scale or \
                 self.distance(person_centre) <= 75 * self.scale
-            if not carry or carry['owner']['trackId'] != owner['trackId'] or t - carry['last'][0] > 2.5 * self.step:
+            if not carry or carry['owner']['trackId'] != owner['trackId'] or t - carry['last'][0] > 1.5 * self.step:
                 rest = state['rest']
-                origin = rest if rest and t - rest[0] <= 2.5 * self.step else None
-                pickup = not state['held'] and had_visible_owner and reach and self.near(box) and \
+                origin = rest if rest and t - rest[0] <= min(3 * self.step, self.step + 1) else None
+                pickup = origin is not None and not state['held'] and had_visible_owner and reach and self.near(box) and \
                     not self.on_machine(centre(box)) and not self.on_machine(person_centre) and \
-                    (previous is None or (not gap and self.near(previous[1])))
-                carry = state['carry'] = dict(owner=owner, first=current, origin=origin, hits=0, moved=False, pickup=pickup)
+                    state['samples'] >= 2
+                carry = state['carry'] = dict(owner=owner, first=current, origin=origin, hits=0,
+                                              moved=False, pickup=pickup, outside=False)
+            state['samples'] = 0
             state['held'] = True
             origin = carry['origin'] or carry['first']
             carry.update(owner=owner, last=current, hits=carry['hits'] + 1,
-                         moved=carry['moved'] or self.moves(origin[1], box))
+                         moved=carry['moved'] or self.moves(origin[1], box),
+                         outside=carry['outside'] or not self.resting(box, slot))
             first = carry['first']
             if t - first[0] > 5:
                 carry['pickup'] = False
             if carry['pickup'] and carry['hits'] >= 2 and carry['moved']:
                 crossing = origin[2] is not None and slot != origin[2] and carry['origin'] is not None
                 outward = self.distance(centre(box)) > self.distance(centre(first[1])) + max(3*self.scale, size(box)*.18)
-                if outward or crossing or (not self.resting(box, slot) and not self.resting(first[1], first[2])):
+                if crossing or (outward and not self.resting(box, slot)):
                     carry['pickup'] = False
-                    self.emit('TAKE', first[0], t, owner, key, origin[2] if carry['origin'] else None, origin[1], crossing)
+                    self.emit('TAKE', first[0], t, owner, key, origin[2], origin[1], crossing)
             return
         if not self.resting(box, slot):
             state.update(samples=0, drop=None, carry=None, rest=None)
@@ -367,15 +528,15 @@ class CarryMotion:
             person_box = carry['owner']['box']
             if not self.on_machine(centre(person_box)) and self.near(carry['last'][1]) and \
                     centre(box)[1] < person_box[3] - min(size(box), .13 * (person_box[3] - person_box[1])):
-                state['drop'] = dict(first=current, last=current, hits=0, eligible=carry['hits'] >= 2 and
+                state['drop'] = dict(first=current, last=current, eligible=carry['hits'] >= 2 and carry['outside'] and
                                      (carry['moved'] or self.moves(carry['last'][1], box)))
         drop = state['drop']
         if drop:
             if t - drop['last'][0] > 1.5 * self.step or self.moves(drop['first'][1], box):
                 state.update(drop=None, carry=None)
             else:
-                drop.update(last=current, hits=drop['hits'] + 1)
-                if drop['hits'] >= self.settle and carry:
+                drop['last'] = current
+                if t - drop['first'][0] + 1e-6 >= 3 and carry:
                     if drop['eligible']:
                         self.emit('RETURN', drop['first'][0], t, carry['owner'], key, slot, box,
                                   slot is not None and carry['last'][2] != slot)
@@ -391,17 +552,189 @@ class CarryMotion:
                                 item=key, slot=slot, point=centre(box), crossing=crossing))
 
 
+class RackCrossingReview:
+    """Find moving weights crossing the rack edge when person/item tracks break.
+
+    These are review cues only: a crossing alone cannot identify the carrier,
+    the physical slot, or whether the weight stayed on the rack.
+    """
+    def __init__(self, rack, scale, start=0):
+        self.rack, self.scale, self.start = rack, scale, start
+        self.recent = deque()
+        self.candidates = []
+        self.start_cues = []
+        self.departure_cues = []
+        self.appearance_cues = []
+        self.contacts = deque()
+        self.sightings = deque()
+        self.observations = defaultdict(list)
+        self.by_time = defaultdict(list)
+
+    def cell(self, point):
+        return tuple(math.floor(value/(12*self.scale)) for value in point)
+
+    def record_contacts(self, people, t):
+        while self.contacts and t - self.contacts[0][0] > 5.75:
+            self.contacts.popleft()
+        for person in people:
+            if person['weak'] or person['carrying']:
+                continue
+            left, top, right, bottom = person['box']
+            y = top + .45 * (bottom - top)
+            reach = [cv2.pointPolygonTest(self.rack, (x, y), True) for x in (left, right)]
+            if max(reach) >= 15 * self.scale:
+                body = cv2.pointPolygonTest(self.rack, ((left + right) / 2, y), True)
+                self.contacts.append((t, person['trackId'], body))
+
+    def observe_departures(self, detections, people, t, on_machine):
+        # A review cue can use intermittent sightings. Scoring uses the more
+        # restrictive equipment tracker and never consumes these associations.
+        while self.sightings and t - self.sightings[0][0] > 2.25:
+            self.sightings.popleft()
+        for box, label, confidence in detections:
+            if label != 'dumbbell' or confidence < .25:
+                continue
+            point = centre(box)
+            distance = -cv2.pointPolygonTest(self.rack, point, True)
+            if not 40 * self.scale <= distance <= 145 * self.scale or on_machine(point):
+                continue
+            covering = [person for person in people if inside(person['box'], point)]
+            if (0 <= t - self.start <= 2 and 45 * self.scale < distance <= 100 * self.scale and
+                    confidence >= .5 and any(not person['weak'] for person in covering)):
+                self.start_cues.append(dict(kind='TAKE', t=t, confirmedAt=t, point=point,
+                    strength=0, start_only=True))
+            if len(covering) != 1 or covering[0]['weak']:
+                continue
+            owner = covering[0]
+            tid = owner['trackId']
+            left, top, right, bottom = owner['box']
+            relative = ((point[0] - left) / max(right - left, 1), (point[1] - top) / max(bottom - top, 1))
+            if not .3 <= relative[1] <= .95:
+                continue
+            body = cv2.pointPolygonTest(self.rack, ((left + right) / 2, top + .45 * (bottom - top)), True)
+            if confidence >= .45:
+                for first, person, previous_distance, previous_relative in self.sightings:
+                    if person != tid or t - first < .19 or distance - previous_distance < 10 * self.scale or \
+                            math.dist(relative, previous_relative) > .3:
+                        continue
+                    contacts = [(at, near) for at, contact_id, near in self.contacts if contact_id == tid
+                                and .1 <= first - at <= 3.5 and near - body >= 35 * self.scale]
+                    if len(contacts) < 2:
+                        continue
+                    contact, _ = max(contacts, key=lambda row: (row[1], row[0]))
+                    self.departure_cues.append(dict(kind='TAKE', t=contact, confirmedAt=t, point=point,
+                        strength=0, departure=True))
+                    break
+            self.sightings.append((t, tid, distance, relative))
+
+    def fixed_across(self, point, start, end):
+        x,y = self.cell(point)
+        times = [t for dx in (-1,0,1) for dy in (-1,0,1)
+                 for t, other in self.observations.get((x+dx,y+dy), [])
+                 if math.dist(point,other) <= 12*self.scale]
+        return any(start-2 <= t <= start-.5 for t in times) and \
+            any(end+.5 <= t <= end+2 for t in times)
+
+    def update(self, detections, t):
+        while self.recent and t - self.recent[0][0] > 2:
+            self.recent.popleft()
+        for box, label, confidence in detections:
+            if label != 'dumbbell' or confidence < .25:
+                continue
+            point = centre(box)
+            signed = cv2.pointPolygonTest(self.rack, point, True)
+            if not -180*self.scale <= signed <= 60*self.scale:
+                continue
+            self.observations[self.cell(point)].append((t,point))
+            self.by_time[t].append(point)
+            if 0 <= t-self.start <= 2 and -45*self.scale <= signed < 0 and confidence >= .45:
+                self.start_cues.append(dict(kind='TAKE', t=t, confirmedAt=t, point=point,
+                    strength=0, start_only=True))
+            for old_t, old_point, old_signed, old_conf in self.recent:
+                if old_signed * signed > 0 or min(confidence, old_conf) < .35:
+                    continue
+                gap = t - old_t
+                movement = math.dist(point, old_point)
+                change = signed - old_signed
+                if not (.2 <= gap <= 2 and 35*self.scale <= movement <= 175*self.scale and
+                        abs(change) >= 35*self.scale and 0 <= max(old_signed, signed) <= 60*self.scale):
+                    continue
+                self.candidates.append(dict(kind='TAKE' if change < 0 else 'RETURN',
+                    t=old_t, confirmedAt=t, point=point, origin=old_point,
+                    strength=min(confidence, old_conf)*abs(change)))
+            self.recent.append((t, point, signed, confidence))
+
+    def events(self, frames, confirmed):
+        selected = []
+        candidates = self.candidates + self.start_cues + self.departure_cues + self.appearance_cues
+        for candidate in sorted(candidates, key=lambda row: -row['strength']):
+            if 'origin' in candidate:
+                origin, target = candidate['origin'], candidate['point']
+                jump = math.dist(origin,target)
+                # A closer continuation at either end contradicts this pairing:
+                # two different carried weights can cross the polygon at once.
+                if any(math.dist(origin,p) < .5*jump for p in self.by_time[candidate['confirmedAt']]) or \
+                        any(math.dist(target,p) < .5*jump for p in self.by_time[candidate['t']]):
+                    continue
+                if any(self.fixed_across(point, candidate['t'], candidate['confirmedAt'])
+                       for point in (origin, target)):
+                    continue
+            if any(abs(candidate['t']-event['t']) <= 3 and
+                   math.dist(candidate['point'], event['point']) <= 250*self.scale
+                   for event in selected):
+                continue
+            if any(abs(candidate['t']-event['t']) <= 3 and event['kind'] == candidate['kind']
+                   for event in confirmed):
+                continue
+            selected.append(candidate)
+        result = []
+        for candidate in selected:
+            index = min(range(len(frames)), key=lambda i: abs(frames[i]['t']-candidate['t']))
+            occupied = frames[index]['slotsOccupied']
+            kind = candidate['kind'].lower()
+            if candidate.get('appearance'):
+                note = 'The calibrated rack position changed. Review the source clip to identify the person and verify the interaction.'
+                evidence = 'slot-appearance-only'
+            elif candidate.get('departure'):
+                note = 'Later dumbbell detections move away from a recent rack interaction. Review the source video to verify the pickup.'
+                evidence = 'rack-departure-after-gap'
+            elif candidate.get('start_only'):
+                note = 'A dumbbell was visible just outside the rack at the analysis start. Review the source video to check where it came from.'
+                evidence = 'clip-start-observation'
+            else:
+                note = f'Possible {kind}: a moving dumbbell crossed the rack edge. Person and physical slot are unverified; review the source video before recording an event.'
+                evidence = 'rack-boundary-crossing'
+            result.append(dict(t=candidate['t'], kind='INCONCLUSIVE', suggestedKind=candidate['kind'],
+                confirmedAt=candidate['confirmedAt'], trackId=None, identity=None, slot=None,
+                from_=occupied, to=occupied, durationSec=None, points=0, scored=False,
+                confirmed=False, takeId=None, carryTime=None, label=f'Possible {kind} · review footage',
+                note=note, evidence=evidence))
+            result[-1]['from'] = result[-1].pop('from_')
+        return sorted(result, key=lambda row: row['t'])
+
+
 def identities_for(tracks, galleries, peers):
     groups = {tid: {tid} for tid in tracks}
     roots = {tid: tid for tid in tracks}
     matches = []
     for i, (a, ga) in enumerate(galleries.items()):
         for b, gb in list(galleries.items())[i+1:]:
-            if b not in peers[a]:
+            gap = max(tracks[a]['firstT'], tracks[b]['firstT']) - min(tracks[a]['lastT'], tracks[b]['lastT'])
+            if b not in peers[a] and 0 <= gap <= 60:
                 similarity = max(float(np.dot(x[1], y[1])) for x in ga for y in gb)
                 if similarity >= REID_THRESHOLD:
                     matches.append((-similarity, a, b))
-    for _, a, b in sorted(matches):
+    neighbors = defaultdict(list)
+    for value, a, b in matches:
+        neighbors[a].append((-value, b))
+        neighbors[b].append((-value, a))
+    for negative_similarity, a, b in sorted(matches):
+        # Do not force a post-run identity when another eligible track is an
+        # equally plausible appearance match for either endpoint.
+        alternatives = [similarity for endpoint, partner in ((a,b),(b,a))
+                        for similarity, other in neighbors[endpoint] if other != partner]
+        if alternatives and max(alternatives) >= -negative_similarity - .04:
+            continue
         ra, rb = roots[a], roots[b]
         if ra == rb or any(peers[x] & groups[rb] for x in groups[ra]):
             continue
@@ -426,17 +759,31 @@ def identities_for(tracks, galleries, peers):
 
 def event_windows(event, events, duration, grace):
     start = event['t']
+    if event['kind'] == 'INCONCLUSIVE':
+        return [dict(start=max(0, start-5), end=min(duration, start+10))]
+
+    def interaction_end(action):
+        end = action['t'] + 10
+        if 'referenceBox' in action:
+            end = max(end, action['confirmedAt'])
+        return end
+
     # A RETURN has its own evidence clip, beginning at the placement. The TAKE
     # clip can still show the pickup/holding period and its later outcome.
     if event['kind'] == 'RETURN':
-        return [dict(start=start, end=min(duration, start+10))]
+        approach = event.get('interactionStart')
+        return [dict(start=max(0, approach-1) if approach is not None else start,
+                     end=min(duration, interaction_end(event)))]
     take = next(e for e in events if e['kind'] == 'TAKE' and e['takeId'] == event['takeId'])
     related_return = next((e for e in events if e['kind'] == 'RETURN' and e['takeId'] == take['takeId']), None)
     outcome = related_return if event['kind'] == 'TAKE' else None
     t = take['t']
-    windows = [(t, min(t+10, outcome['t'] if outcome else duration))]
+    approach = take.get('interactionStart')
+    windows = [(approach-1 if approach is not None else t,
+                min(interaction_end(take), outcome['t'] if outcome else duration))]
     if outcome:
-        windows.append((outcome['t'], outcome['t']+10))
+        approach = outcome.get('interactionStart')
+        windows.append((approach-1 if approach is not None else outcome['t'], interaction_end(outcome)))
     elif t + grace <= duration:
         windows.append((t+grace, t+grace+10))
     else:
@@ -456,8 +803,48 @@ def event_windows(event, events, duration, grace):
     return result
 
 
+def align_slot_evidence(transitions, flips, boxes):
+    """Associate motion with one independently held physical slot change."""
+    vacancy, open_slots, closed_at = {}, {}, {}
+    for index, (slot, t, kind) in sorted(enumerate(flips), key=lambda row: row[1][1]):
+        if kind == 'TAKE':
+            open_slots[slot] = index
+            vacancy[index] = index
+        elif slot in open_slots:
+            take = open_slots.pop(slot)
+            vacancy[index] = take
+            closed_at[take] = t
+
+    by_motion, by_flip = defaultdict(list), defaultdict(list)
+    for index, transition in enumerate(transitions):
+        x, y = transition['point']
+        for i, (slot, t, kind) in enumerate(flips):
+            if kind != transition['kind'] or abs(t - transition['t']) > 5:
+                continue
+            if transition['slot'] is not None and transition['slot'] != slot:
+                continue
+            left, top, right, bottom = boxes[slot]
+            margin = min(right - left, bottom - top) * .5
+            if left - margin <= x <= right + margin and top - margin <= y <= bottom + margin:
+                by_motion[index].append(i)
+                by_flip[i].append(index)
+    result = []
+    for index, transition in enumerate(transitions):
+        motion = dict(transition)
+        candidates = by_motion[index]
+        if len(candidates) == 1 and len(by_flip[candidates[0]]) == 1:
+            i = candidates[0]
+            motion['slot'] = flips[i][0]
+            if i in vacancy:
+                motion['vacancy'] = vacancy[i]
+                if vacancy[i] in closed_at:
+                    motion['vacancyClosedAt'] = closed_at[vacancy[i]]
+        result.append(motion)
+    return result
+
+
 def score(transitions, frames, tracks, grace):
-    from bisect import bisect_right
+    from bisect import bisect_left, bisect_right
     events, active, expired = [], [], []
     times = [f['t'] for f in frames]
     last_pickup = {}
@@ -465,65 +852,84 @@ def score(transitions, frames, tracks, grace):
     seen_transitions = set()
     unmatched_reviews = {}
 
-    def expire(t):
+    def expire(t, *, end=False):
         for take in active[:]:
-            if take['t'] + grace <= t:
-                active.remove(take)
-                expired.append(take)
-                take['event']['holderTrackId'] = None
+            deadline = take['t'] + grace
+            if deadline > t or (deadline == t and not end):
+                continue
+            active.remove(take)
+            expired.append(take)
+            take['event']['holderTrackId'] = None
+            slot = take['slot']
+            index = bisect_left(times, deadline)
+            observed = index < len(frames) and times[index] <= deadline + 2
+            slots = frames[index].get('slotObservations') if observed else None
+            # A missed detection or an uncalibrated rack cannot prove a
+            # penalty. Check the same verified vacancy at the grace deadline.
+            empty = (take.get('vacancy') is not None and slots is not None and slot is not None
+                     and 0 <= slot < len(slots) and slots[slot] == 'empty')
+            still_open = take.get('vacancyClosedAt', math.inf) > times[index] if observed else False
+            if empty and still_open and take['trackId'] is not None:
                 tracks[take['trackId']]['score'] -= 1
-                events.append(dict(take['event'], kind='MISSING', t=take['t']+grace, confirmedAt=None,
+                events.append(dict(take['event'], kind='MISSING', t=deadline, confirmedAt=times[index],
                     label='Not returned · grace expired', durationSec=grace, points=-1, scored=True,
-                    note='Grace expired. This pickup remains eligible for a late return.'))
+                    note='The pickup slot was still visibly empty when grace expired. A verified late return can still be linked.'))
 
-    def unique(candidates, transition):
-        exact = [e for e in candidates if e['item'] == transition['item']]
-        same_slot = [e for e in candidates if transition['slot'] is not None and e['slot'] == transition['slot']]
-        return (exact or same_slot or candidates)[0] if len(exact or same_slot or candidates) == 1 else None
-
-    for transition in sorted(transitions, key=lambda item: item['t']):
+    for transition in sorted(transitions, key=lambda item: (item['t'], item['kind'] != 'RETURN')):
         t, tid, slot = transition['t'], transition['trackId'], transition['slot']
-        key = (transition['kind'], t, tid, transition['item'])
+        key = (transition['kind'], t, tid, transition['item'], transition.get('referenceId'))
         if key in seen_transitions:
             continue
         seen_transitions.add(key)
         expire(t)
         ix = max(0, bisect_right(times, t)-1)
         slot_label = f'slot {slot+1}' if slot is not None else 'slot unknown'
+        evidence = transition.get('evidence') or ('carrying-and-slot-crossing' if transition['crossing'] else 'carrying')
         event = dict(t=t, kind=transition['kind'], confirmedAt=transition['confirmedAt'], trackId=tid, slot=slot,
                      carryTime=t, takeId=None, durationSec=None, points=0, scored=False, confirmed=True,
-                     evidence='carrying-and-slot-crossing' if transition['crossing'] else 'carrying')
+                     evidence=evidence)
+        if 'referenceBox' in transition:
+            slot_label = 'calibrated rack pair' if transition.get('referencePockets', 1) == 2 else 'calibrated rack position'
+            event.update(referenceBox=transition['referenceBox'], interactionStart=transition['interactionStart'],
+                         referenceId=transition.get('referenceId'), referencePockets=transition.get('referencePockets', 1))
+        if evidence == 'slot-appearance-and-wrist':
+            event['carryTime'] = None
         event.update({'from': frames[max(0, ix-1)]['slotsOccupied'], 'to': frames[ix]['slotsOccupied']})
         if transition['kind'] == 'TAKE':
             take_seq += 1
-            previous = last_pickup.get(tid)
+            previous = last_pickup.get(tid) if tid is not None else None
             group = previous[1] if previous and t-previous[0] <= 1 else take_seq
-            if group == take_seq:
+            if group == take_seq and tid is not None:
                 last_pickup[tid] = (t, group)
-            event.update(takeId=take_seq, pickupGroup=group, holderTrackId=tid, label=f'Take · {slot_label}',
-                         note=f'Track {tid} began carrying equipment at the rack.')
+            note = ('A wrist reached the rack position before it became visibly empty.'
+                    if evidence == 'slot-appearance-and-wrist' else f'Track {tid} began carrying equipment at the rack.')
+            event.update(takeId=take_seq, pickupGroup=group, holderTrackId=tid, label=f'Take · {slot_label}', note=note)
             active.append(dict(transition, event=event))
         else:
-            own = [take for take in active if take['trackId'] == tid]
-            slots = [take for take in active if slot is not None and take['slot'] == slot]
-            items = [take for take in active if take['item'] == transition['item']]
-            late = [take for take in expired if take['trackId'] == tid or (slot is not None and take['slot'] == slot)]
-            candidates = own or slots or items or late or (expired if len(expired) == 1 and not active else [])
-            take = unique(candidates, transition)
+            open_takes = active + expired
+            item = transition['item']
+            vacancy = transition.get('vacancy')
+            items = [take for take in open_takes if item is not None and item == take['item']]
+            slots = [take for take in open_takes if vacancy is not None and vacancy == take.get('vacancy')]
+            candidates = {take['event']['takeId']: take for take in items + slots}
+            take = next(iter(candidates.values())) if len(candidates) == 1 else None
             event['label'] = f'Return · {slot_label}'
             if take:
                 take['event']['holderTrackId'] = None
                 (active if take in active else expired).remove(take)
-                tracks[tid]['score'] += 1
+                if tid is not None:
+                    tracks[tid]['score'] += 1
+                match = 'continuous item track' if items else 'verified slot vacancy'
                 event.update(takeId=take['event']['takeId'], durationSec=math.floor(t-take['t']+.5), points=1,
-                             scored=True, note=f"Rack placement linked to take #{take['event']['takeId']}.")
+                             scored=True, note=f"Rack placement linked to take #{take['event']['takeId']} by {match}.")
             else:
-                event['note'] = 'Possible rack placement. The corresponding take could not be identified uniquely. Review the source footage before awarding points.'
+                event['note'] = ('Rack placement has conflicting pickup evidence. Review the source footage before awarding points.'
+                    if candidates else 'Rack placement has no continuous item track or verified vacancy linking it to a pickup.')
                 # Simultaneous unknown-slot observations for one carrier are one
                 # review incident, not several claims of verified returns. Keep
                 # every item observation for audit; do not infer a quantity.
                 if slot is None:
-                    review_key = (t, tid)
+                    review_key = (t, tid, transition.get('referenceId'))
                     observation = dict(item=transition['item'], point=transition.get('point'),
                                        confirmedAt=transition['confirmedAt'])
                     if review_key in unmatched_reviews:
@@ -532,10 +938,15 @@ def score(transitions, frames, tracks, grace):
                     event['observations'] = [observation]
                     unmatched_reviews[review_key] = event
         events.append(event)
-    expire(times[-1])
-    for take in active:
+    expire(times[-1], end=True)
+    penalized = {event['takeId'] for event in events if event['kind'] == 'MISSING'}
+    for take in active + expired:
+        if take['event']['takeId'] in penalized:
+            continue
+        elapsed = times[-1] - take['t']
         events.append(dict(take['event'], kind='PENDING', label='Take still open',
-            durationSec=math.floor(times[-1]-take['t']+.5), note='The take remains open at the end of the clip.'))
+            durationSec=math.floor(elapsed+.5), note='Grace expired with insufficient vacancy evidence for a penalty.'
+            if elapsed >= grace else 'The take remains open at the end of the clip.'))
     return sorted(events, key=lambda event: event['t'])
 
 
@@ -584,15 +995,30 @@ def encode_evidence(source, windows, destination, check_cancel):
 
 
 class VideoAnalysis:
-    def __init__(self, config, width, height):
+    def __init__(self, config, width, height, member_recognition=None):
         self.config, self.width, self.height = config, width, height
         self.step = 1 / config.sampleFps
-        self.subsamples = max(1, min(math.ceil(3 / config.sampleFps), math.floor(5 / config.sampleFps))) \
-            if config.personDetail and not config.equipmentOnly else 1
+        self.subsamples = max(1, math.ceil(3 / config.sampleFps)) if not config.equipmentOnly else 1
         self.nearby = False
         self.polys = {key: self.polygon(config.zones.get(key, default)) for key, default in
                       [('rackMain', RACK_MAIN), ('rackCenter', RACK_CENTER), ('mirror', MIRROR)]}
         self.machines = [self.polygon(zone['points']) for zone in config.zones.get('machines', [])]
+        self.appearance = None
+        self.appearance_reads = {}
+        self.appearance_step = self.step
+        self.appearance_view = cam04_view(width, height)
+        if (config.cam04SlotAppearance and not config.equipmentOnly and not config.slotBoxes
+                and not config.skipUnchanged and self.appearance_view is not None):
+            reference = cam04_reference()
+            positions = []
+            for position in reference['positions']:
+                point = centre(self.appearance_view.box(position['box']))
+                if (position['view'] == self.appearance_view.kind and self.contains('rackMain', point)
+                        and not self.on_machine(point)):
+                    positions.append(position)
+            if positions:
+                self.appearance = dict(reference, positions=positions)
+                self.appearance_reads = {position['id']: [] for position in positions}
         self.equipment_zones = [(zone['id'], np.asarray(zone['points'], np.float32)) for zone in config.equipmentZones]
         self.boxes = [tuple(value * (width if i % 2 == 0 else height) for i, value in enumerate(box))
                       for box in config.slotBoxes or []]
@@ -600,13 +1026,16 @@ class VideoAnalysis:
         self.machine_behind = [any(cv2.intersectConvexConvex(np.asarray([(x0,y0),(x1,y0),(x1,y1),(x0,y1)], np.float32),
             cv2.convexHull(poly))[0] > 0 for poly in self.machines) for x0,y0,x1,y1 in self.boxes]
         self.persistence = RackPersistence(self.step)
-        self.equipment = EquipmentTracks()
+        self.equipment = EquipmentTracks(self.step)
+        self.ownership = CarryOwnership(self.step, width/2560)
         self.motion = CarryMotion(self.polys['rackMain'], self.step, width/2560, self.on_machine)
+        self.crossing_review = RackCrossingReview(self.polys['rackMain'], width/2560, config.start)
         self.tracker = None if config.equipmentOnly else RetainedBoTSORT(SimpleNamespace(
             track_buffer=60, track_high_thresh=PERSON_CONF, track_low_thresh=.1, new_track_thresh=PERSON_CONF,
             match_thresh=.75, fuse_score=True, gmc_method='sparseOptFlow', proximity_thresh=.45,
             appearance_thresh=.65, with_reid=True, model='auto'), config.sampleFps * self.subsamples)
         self.baseline = [False if self.boxes else True] * FULL
+        self.projection_initialized = bool(self.boxes)
         self.pending = [0] * FULL
         self.agree = [0] * FULL
         self.last_raw = ['unknown'] * FULL if self.boxes else None
@@ -622,6 +1051,10 @@ class VideoAnalysis:
         self.skipped = self.consecutive_skips = 0
         self.display = []
         self.person_probes = 0
+        self.member_recognition = member_recognition
+        self.person_recovery_until = -math.inf
+        self.person_recovery_calls = 0
+        self.person_recovery_added = 0
 
     def polygon(self, points):
         return np.asarray([(x*self.width/2560, y*self.height/1440) for x,y in points], np.float32)
@@ -697,6 +1130,13 @@ class VideoAnalysis:
         elif not reused and self.persistence.samples >= 3:
             current = self.projection([d[0] for d in equipment if d[1] == 'dumbbell'])
             filtered = self.persistence.projection(self.projection(latest + stale))
+            if not self.projection_initialized:
+                # Projection bins have no physical empty reference. Establish
+                # their first stable observation without calling it 32 changes.
+                self.baseline = list(filtered)
+                self.last_raw = list(filtered)
+                self.projection_initialized = True
+                return matches, observations
             self.raw_changes += sum(a != b for a, b in zip(self.last_raw, filtered)) if self.last_raw else 0
             self.last_raw = filtered
             for i, occupied in enumerate(filtered):
@@ -748,13 +1188,42 @@ class VideoAnalysis:
             self.peers[tid].update(ids - {tid})
         return people
 
-    def person_detections(self, rgb, prepared):
-        return [d for d in detect(session(1), rgb, prepared, .18, ['person'], person=True)
-                if not self.contains('mirror', centre(d[0]))]
+    def person_detections(self, rgb, prepared, t):
+        primary = [d for d in detect(session(1), rgb, prepared, .18, ['person'], person=True)
+                   if not self.contains('mirror', centre(d[0]))]
+        if not self.config.personRecovery:
+            return primary
+        rack = self.polys['rackMain']
+        left, top = np.min(rack, axis=0)
+        right, bottom = np.max(rack, axis=0)
+        margin = 110 * self.width / 2560
+        def near_rack(box):
+            x, y = centre(box)
+            return left-margin <= x <= right+margin and top-margin <= y <= min(bottom, 950*self.height/1440)
+        recent_interaction = any(0 <= t - candidate['confirmedAt'] <= 5
+            for candidate in self.crossing_review.candidates[-20:])
+        if recent_interaction and any(confidence < PERSON_CONF and near_rack(box)
+                                      for box, _, confidence in primary):
+            self.person_recovery_until = t + 2
+        if t > self.person_recovery_until:
+            return primary
+        recovered = [d for d in detect(session(3), rgb, prepared, .3, ['person'], person=True)
+                     if near_rack(d[0]) and not self.contains('mirror', centre(d[0]))]
+        self.person_recovery_calls += 1
+        merged = merge_person_detections(primary, recovered)
+        self.person_recovery_added += len(merged) - len(primary)
+        return merged
 
     def intermediate(self, rgb, t):
-        if self.nearby:
-            self.people(rgb, self.person_detections(rgb, prepare(rgb)), t, record=False)
+        if self.appearance is not None:
+            self.appearance_step = self.step / self.subsamples
+            self.read_appearance(rgb, t)
+        if self.nearby and not self.config.skipUnchanged:
+            self.crossing_review.update(detect(session(0), rgb, prepare(rgb),
+                self.config.confidence, ['dumbbell','weight_plate','barbell']), t)
+        if self.nearby and (self.config.personDetail or
+                (self.config.personRecovery and t <= self.person_recovery_until)):
+            self.people(rgb, self.person_detections(rgb, prepare(rgb), t), t, record=False)
             self.person_probes += 1
         else:
             self.tracker.frame_id += 1
@@ -782,7 +1251,15 @@ class VideoAnalysis:
         return [dict(det=box_json(row['shape'],row['label'],row['confidence']), observedAt=row['observedAt'],
                      stale=row['stale']) for row in next_items]
 
+    def read_appearance(self, rgb, t):
+        registered = registered_cam04(rgb, self.appearance, self.appearance_view)
+        for position in self.appearance['positions']:
+            reading = read_cam04_position(rgb, position, self.appearance_view) if registered else 'unknown'
+            self.appearance_reads[position['id']].append((t, reading))
+
     def sample(self, rgb, t):
+        if self.appearance is not None:
+            self.read_appearance(rgb, t)
         reused, prepared = False, None
         if self.config.skipUnchanged:
             small = cv2.resize(rgb, (160,90)).astype(np.int16)
@@ -816,7 +1293,7 @@ class VideoAnalysis:
                 else:
                     unassigned += 1
             return dict(t=t, plates=plates, reused=reused, zoneCounts=dict(counts=counts, unassigned=unassigned))
-        raw_people = [] if reused else self.person_detections(rgb, prepared)
+        raw_people = [] if reused else self.person_detections(rgb, prepared, t)
         if reused:
             self.tracker.frame_id += 1
             people = []
@@ -826,7 +1303,11 @@ class VideoAnalysis:
             approach = (min(b[0] for b in coordinates)-self.width*.09, min(b[1] for b in coordinates)-self.height*.09,
                         max(b[2] for b in coordinates)+self.width*.09, max(b[3] for b in coordinates)+self.height*.09)
             self.nearby = any(d[2]>=PERSON_CONF and intersection(approach,d[0]) for d in raw_people)
+            if self.member_recognition is not None and self.nearby:
+                self.member_recognition.observe(rgb, people, approach, t)
         equipment = [d for d in all_dets if d[1] != 'weight_plate' and not self.contains('mirror', centre(d[0]))]
+        if not reused:
+            self.crossing_review.update(equipment, t)
         in_zone = [d for d in equipment if any(self.contains(zone, centre(d[0])) for zone in ('rackMain','rackCenter'))]
         latest, stale = self.persistence.update([d for d in in_zone if d[1] == 'dumbbell'], t, reused)
         matched, observations = self.slots(rgb, equipment, raw_people, latest, stale, t, reused)
@@ -837,14 +1318,19 @@ class VideoAnalysis:
                 if label != 'dumbbell':
                     continue
                 point = centre(box)
-                owners = [p for p in people if inside(p['box'], point)]
-                for person in owners:
-                    if not person['weak']:
-                        person['carrying'] = True
-                owner = owners[0] if len(owners) == 1 and not owners[0]['weak'] else None
+                owner = self.ownership.update(key, box, people, t)
+                if any(iou(box, fixed) >= .7 for fixed in latest):
+                    owner = None
+                # A person standing in front of the rack overlaps many fixed
+                # dumbbell boxes. Such overlap is not visual carry evidence.
+                if not self.contains('rackMain', point) and not self.contains('rackCenter', point):
+                    if owner is not None:
+                        owner['carrying'] = True
                 covered = any(inside(d[0],point) for d in raw_people)
                 visible = owner is not None and t-self.last_visible.get(owner['trackId'],-math.inf) <= max(2*self.step,1)
                 self.motion.update(key, box, matched.get(det), owner, covered, visible, t)
+            self.crossing_review.observe_departures(equipment, people, t, self.on_machine)
+            self.crossing_review.record_contacts(people, t)
             for person in people:
                 row = self.tracks[person['trackId']]
                 row['carryingFrames'] += person['carrying']
@@ -875,7 +1361,8 @@ class VideoAnalysis:
         display = [box_json(*d) for d in equipment]
         result = dict(t=t, reused=reused, rackRaw=min(self.config.rackFull,count), rackDetected=len(in_zone), rackCounted=count,
              rackSmooth=smooth, rackHeld=self.level, slotsOccupied=sum(self.baseline), slotStates=list(self.baseline),
-             slotPending=[bool(p) for p in self.pending], equipment=display, plates=plates,
+             slotPending=[bool(p) for p in self.pending], projectionInitializing=not self.projection_initialized,
+             equipment=display, plates=plates,
              dumbbells=[d for d in display if d['cls']=='dumbbell'], barbellDets=[d for d in display if d['cls']=='barbell'],
              carryingIds=[p['trackId'] for p in people if p['carrying']], persons=people, carrierMode='person')
         result['displayEquipment'] = self.display_boxes(equipment, t, reused)
@@ -885,29 +1372,80 @@ class VideoAnalysis:
             result['slotObservations'] = observations
         return result
 
-    def result(self):
+    def add_appearance_evidence(self, transitions, source, end, check_cancel):
+        visible_times = {t for readings in self.appearance_reads.values() for t, state in readings if state != 'unknown'}
+        diagnostics = dict(visibleSamples=len(visible_times), sampleFps=1 / self.appearance_step,
+                           changes=0, supportedInteractions=0, ambiguousInteractions=0)
+        ordinary = list(transitions)
+        for position in self.appearance['positions']:
+            self.add_position_changes(transitions, ordinary, source, end, check_cancel, diagnostics, position)
+        return diagnostics
+
+    def add_position_changes(self, transitions, ordinary, source, end, check_cancel, diagnostics, position):
+        box = self.appearance_view.box(position['box'])
+        point = centre(box)
+        readings = self.appearance_reads[position['id']]
+        neighbour_distance = 55 * self.appearance_view.width / 2560
+        next_vacancy = 0
+        for segment in visible_segments(readings):
+            vacancy = None
+            changes = observe_slot_changes(segment, SlotHistory(max(HOLD, self.config.holdSeconds)), self.appearance_step)
+            for change in changes:
+                check_cancel()
+                diagnostics['changes'] += 1
+                previous = change.previous_visible_at
+                if change.kind == 'TAKE':
+                    next_vacancy += 1
+                    vacancy = ('cam04-appearance', position['id'], next_vacancy)
+                link = vacancy
+                if change.kind == 'RETURN':
+                    vacancy = None
+                if previous is None or change.changed_at - previous > 4:
+                    continue
+                nearby = [motion for motion in ordinary if motion['kind'] == change.kind
+                          and previous - 1 <= motion['t'] <= change.changed_at + 2
+                          and math.dist(point, motion['point']) <= neighbour_distance]
+                attributes = dict(vacancy=link, referenceBox=box, interactionStart=previous,
+                                  referenceId=position['id'], referencePockets=len(position['patches']))
+                if nearby:
+                    motion = nearby[0]
+                    mx, my = motion['point']
+                    if (len(position['patches']) == 1 and len(nearby) == 1 and 'referenceBox' not in motion
+                            and box[0] <= mx <= box[2] and box[1] <= my <= box[3]):
+                        motion.update(attributes)
+                        diagnostics['supportedInteractions'] += 1
+                    else:
+                        diagnostics['ambiguousInteractions'] += 1
+                    continue
+                return_grip = position['returnGrip'] if change.kind == 'RETURN' else None
+                grips = (return_grip, return_grip) if return_grip else position['grips']
+                contact = None
+                if len(position['patches']) == 1 or len(grips) == 2:
+                    contact = verify_wrist_contact(source, change, position['box'], position['approach'],
+                        (self.config.start, end), check_cancel, view=self.appearance_view, grips=grips,
+                        contact_rate=position['contactFps'], sequential_grips=return_grip is not None)
+                if contact is None:
+                    diagnostics['ambiguousInteractions'] += 1
+                    self.crossing_review.appearance_cues.append(dict(kind=change.kind, t=change.changed_at,
+                        confirmedAt=change.confirmed_at, point=point, strength=0, appearance=True))
+                    continue
+                tid = track_for_wrist_contact(contact, self.frames)
+                transitions.append(dict(kind=change.kind, t=change.changed_at, confirmedAt=change.confirmed_at,
+                    slot=None, item=None, point=point, crossing=True, trackId=tid,
+                    evidence='slot-appearance-and-wrist', **attributes))
+                diagnostics['supportedInteractions'] += 1
+
+    def result(self, source=None, end=None, check_cancel=lambda: None):
         frames = self.frames
         if self.config.equipmentOnly:
             return dict(frames=frames, events=[])
-        used = set()
-        for transition in self.motion.events:
-            x,y = transition['point']
-            candidates = []
-            for i, (slot, t, kind) in enumerate(self.flips):
-                if i in used or kind != transition['kind'] or abs(t-transition['t']) > 5:
-                    continue
-                if transition['slot'] is not None:
-                    eligible = slot == transition['slot']
-                else:
-                    l,top,r,b = self.boxes[slot]
-                    margin = min(r-l,b-top)*.5
-                    eligible = l-margin <= x <= r+margin and top-margin <= y <= b+margin
-                if eligible:
-                    candidates.append((i,slot))
-            if len(candidates) == 1:
-                i, transition['slot'] = candidates[0]
-                used.add(i)
-        events = score(self.motion.events, frames, self.tracks, self.config.graceSeconds)
+        transitions = align_slot_evidence(self.motion.events, self.flips, self.boxes)
+        appearance = None
+        if self.appearance is not None and source is not None:
+            appearance = self.add_appearance_evidence(transitions, source, end, check_cancel)
+        events = score(transitions, frames, self.tracks, self.config.graceSeconds)
+        events.extend(self.crossing_review.events(frames, events))
+        events.sort(key=lambda event: event['t'])
         identities, labels = identities_for(self.tracks, self.galleries, self.peers)
         for event in events:
             event['identity'] = labels.get(event['trackId'])
@@ -922,17 +1460,37 @@ class VideoAnalysis:
             heldExcluded=self.held, dupesDropped=self.dedupe, minCounted=min(counted), maxCounted=max(counted),
             detectedMode=Counter(detected).most_common(1)[0][0], carryStarts=starts, carryStops=stops,
             carrierMode='person', trackCount=len(self.tracks), identityCount=len(identities),
+            personRecoveryCalls=self.person_recovery_calls, personRecoveryAdded=self.person_recovery_added,
             mergedGroups=sum(len(g['trackIds'])>1 for g in identities), minSlots=min(occupied), maxSlots=max(occupied),
             startSlots=occupied[0], endSlots=occupied[-1], slotFlips=self.confirmed)
+        if appearance is not None:
+            diagnostics['cam04SlotAppearance'] = appearance
+        if self.member_recognition is not None:
+            diagnostics['memberRecognition'] = self.member_recognition.suggest(events)
         result = dict(frames=frames, tracks=sorted(self.tracks.values(),key=lambda row: row['trackId']), events=events,
-            transitions=self.motion.events, identities=identities, trackIdentity=labels, diagnostics=diagnostics,
+            transitions=transitions, identities=identities, trackIdentity=labels, diagnostics=diagnostics,
             log=[f'{len(frames)} backend samples. {starts} carry starts and {stops} carry stops.'],
             scoredPlus=plus, scoredMinus=minus, netPoints=plus-minus,
             pendingCount=sum(e['kind']=='PENDING' for e in events), unconfirmedCount=0,
-            inconclusiveCount=sum(e['kind']=='RETURN' and not e['scored'] for e in events),
+            inconclusiveCount=sum(e['kind']=='INCONCLUSIVE' or (e['kind']=='RETURN' and not e['scored']) for e in events),
             rawTransitions=self.raw_changes, heldTransitions=self.confirmed)
         if self.boxes:
             result['physicalSlots'] = self.config.slotBoxes
+        if appearance and appearance['visibleSamples']:
+            result['log'].append(f"CAM 04 calibrated rack position: {appearance['supportedInteractions']} supported interactions, "
+                                 f"{appearance['ambiguousInteractions']} unresolved.")
+        if self.member_recognition is not None:
+            recognition = diagnostics['memberRecognition']
+            if recognition['status'] == 'ready':
+                result['log'].append(f"Member recognition: {recognition['suggestedEvents']} event suggestions from "
+                                     f"{recognition['enrolledProfiles']} enrolled profiles.")
+            else:
+                notes = {
+                    'models-unavailable': 'Member recognition models could not be loaded.',
+                    'no-portraits': 'Member recognition has no eligible portrait enrollments.',
+                    'no-usable-portraits': 'Member recognition found no usable face in the enrolled portraits.',
+                }
+                result['log'].append(notes[recognition['status']])
         return result
 
 
@@ -961,7 +1519,7 @@ def render_sample(rgb, frame, physical_boxes, destination):
 
 
 def process_video(video_path, config=None, *, clip_dir=None, render_dir=None, progress=None,
-                  preview=None, check_cancel=lambda: None):
+                  preview=None, check_cancel=lambda: None, member_recognition=None):
     """Analyze presentation-clock samples. API and CLI share this entry point."""
     config = config or Config()
     source = Path(video_path).resolve(strict=True)
@@ -971,7 +1529,7 @@ def process_video(video_path, config=None, *, clip_dir=None, render_dir=None, pr
     count = math.ceil((end-config.start)*config.sampleFps)
     if count <= 0:
         raise ValueError('The requested source window is empty.')
-    state = VideoAnalysis(config,width,height)
+    state = VideoAnalysis(config,width,height,member_recognition)
     if render_dir is not None:
         render_dir = Path(render_dir)
         render_dir.mkdir(parents=True,exist_ok=True)
@@ -1017,7 +1575,7 @@ def process_video(video_path, config=None, *, clip_dir=None, render_dir=None, pr
         _shutdown_subprocess(decoder, close_stdout=True)
     if not state.frames:
         raise ValueError('The source contains no sampled frames.')
-    result = state.result()
+    result = state.result(source, end, check_cancel)
     result.update(width=width,height=height,duration=duration,sampleFps=config.sampleFps,
                   graceSeconds=config.graceSeconds, skipped=state.skipped, personProbes=state.person_probes)
     if config.evidence and clip_dir is not None and not state.skipped:
@@ -1026,7 +1584,7 @@ def process_video(video_path, config=None, *, clip_dir=None, render_dir=None, pr
         clips = {}
         result['evidenceErrors'] = []
         for index,event in enumerate(result['events']):
-            if event['kind'] not in ('TAKE','RETURN','MISSING'):
+            if event['kind'] not in ('TAKE','RETURN','MISSING','INCONCLUSIVE'):
                 continue
             windows = event_windows(event,result['events'],end,config.graceSeconds)
             if not windows:

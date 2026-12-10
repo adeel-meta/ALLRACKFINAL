@@ -67,7 +67,7 @@ export function Events({ state }: { state: State }) {
       const evt = filtered.find((e) => e.id === args.eventId);
       toast(
         args.status === "confirmed"
-          ? evt && (evt.pts !== 0 || evt.type === "return") && args.memberId
+          ? evt && evt.pts !== 0 && args.memberId
             ? "Event confirmed — points were applied to the member ledger."
             : "Event confirmed."
           : "Event marked for floor-staff review.",
@@ -105,20 +105,15 @@ export function Events({ state }: { state: State }) {
   });
 
   const memberId = assignment?.eventId === selected?.id ? assignment?.memberId : selected?.verifiedMemberId;
-  const profileMember = memberId ? state.members.find((m) => m.id === memberId) : undefined;
+  const suggestedMember = selected?.status === "pending" && selected.suggestedMemberId
+    ? state.members.find(m => m.id === selected.suggestedMemberId && m.faceEnrolled && m.trackAcross && m.scoringEnabled)
+    : undefined;
+  const profileMember = memberId ? state.members.find((m) => m.id === memberId) : suggestedMember;
   const selIndex = selected ? filtered.findIndex((e) => e.id === selected.id) : -1;
-  const ptsPlus = state.settings?.ptsPlus ?? 1;
-  const needsLiveLabMember = !!selected
+  const canAssignMember = !!selected
     && selected.source.startsWith("Live Lab")
-    && selected.status !== "confirmed"
-    && (selected.pts !== 0 || selected.type === "return" || selected.type === "missing");
-  const displayPts = selected
-    && selected.type === "return"
-    && selected.pts === 0
-    && memberId
-    && selected.status !== "confirmed"
-    ? ptsPlus
-    : selected?.pts ?? 0;
+    && selected.status === "pending";
+  const needsLiveLabMember = canAssignMember && selected.pts !== 0;
   const confirmBlockedReason = useMemo(() => {
     if (!selected || selected.status === "confirmed") return null;
     if (setStatus.isPending) return "Saving…";
@@ -254,15 +249,14 @@ export function Events({ state }: { state: State }) {
                     src={memberPhotoUrl(profileMember)} />
                   <div>
                     <b style={{ fontSize: 14.5 }}>{profileMember?.name ?? selected.memberName}</b>
-                    <p style={{ fontSize: 12, color: "var(--muted)" }}>{profileMember
-                      ? `Verified member · #${profileMember.id}`
-                      : "Choose the member you verified in the footage."}</p>
-                  </div>
-                  <span className={`pts ${displayPts >= 0 ? "pos" : "neg"}`} style={{ marginLeft: "auto", fontSize: 16 }}>
-                    {displayPts >= 0 ? "+" : ""}{displayPts} PTS
-                    {displayPts !== selected.pts && selected.status !== "confirmed" && (
-                      <span className="micro" style={{ display: "block", fontWeight: 600 }}>after confirm</span>
+                    {(profileMember || needsLiveLabMember) && (
+                      <p style={{ fontSize: 12, color: "var(--muted)" }}>{profileMember
+                        ? `${memberId ? (selected.verifiedMemberId ? "Verified member" : "Selected member") : "Suggested member"} · #${profileMember.id}`
+                        : "Choose the member you verified in the footage."}</p>
                     )}
+                  </div>
+                  <span className={`pts ${selected.pts >= 0 ? "pos" : "neg"}`} style={{ marginLeft: "auto", fontSize: 16 }}>
+                    {selected.pts > 0 ? "+" : ""}{selected.pts} PTS
                   </span>
                 </div>
                 <div className="kv">
@@ -280,8 +274,7 @@ export function Events({ state }: { state: State }) {
                     ? "The grace period expired with the equipment still off the rack. Confirm to let the −1 stand, or escalate so floor staff can locate and restore it."
                     : selected.type === "restored"
                       ? "Equipment was put back after staff intervention. Confirming closes the loop on the original take."
-                      : unmatchedReturn ? "No pickup was detected for this return. Review the video and verify who re-racked the dumbbell before confirming +1."
-                      : selected.pts === 0 ? "Placement needs review. The matching pickup is unresolved — choose the verified member and confirm to award +1 when the re-rack is valid."
+                      : selected.pts === 0 ? "The placement has no verified pickup match. Confirming records the review at 0 points."
                       : "Lab output, pending frame verification. Confirm +1 only after the video shows the equipment being re-racked."}
                 </p>
                 {profileMember && memberHasPortraits(profileMember) && (
@@ -293,23 +286,32 @@ export function Events({ state }: { state: State }) {
                   </div>
                 )}
                 <div style={{ display: "flex", gap: 9, flexWrap: "wrap", alignItems: "center" }}>
-                  {needsLiveLabMember && (
-                    <label style={{ display: "flex", flexDirection: "column", gap: 6, minWidth: 220 }}>
-                      Verified member
-                      <select value={memberId ?? ""} onChange={(e) => setAssignment({ eventId: selected.id, memberId: Number(e.target.value) })}>
+                  {canAssignMember && (
+                    <div className="field" style={{ minWidth: 220, margin: 0 }}>
+                      <label htmlFor="verified-member">Verified member</label>
+                      <select
+                        id="verified-member"
+                        value={memberId ?? ""}
+                        onChange={(e) => setAssignment({ eventId: selected.id, memberId: Number(e.target.value) })}
+                      >
                         <option value="">Choose after reviewing footage</option>
                         {state.members.filter((m) => m.scoringEnabled).map((m) => (
                           <option key={m.id} value={m.id}>{m.name}</option>
                         ))}
                       </select>
-                    </label>
+                    </div>
+                  )}
+                  {suggestedMember && memberId !== suggestedMember.id && (
+                    <button className="btn ghost" onClick={() => setAssignment({ eventId: selected.id, memberId: suggestedMember.id })}>
+                      Use suggested member
+                    </button>
                   )}
                   {confirmBlockedReason && selected.status !== "confirmed" && (
                     <p role="status" style={{ fontSize: 12, color: "var(--muted)", width: "100%" }}>{confirmBlockedReason}</p>
                   )}
                   <button className="btn green" disabled={!!confirmBlockedReason || selected.status === "confirmed"}
                     onClick={() => setStatus.mutate({ eventId: selected.id, status: "confirmed", memberId: memberId || undefined })}>
-                    {selected.status === "confirmed" ? "Confirmed" : "Confirm scoring"}
+                    {selected.status === "confirmed" ? "Confirmed" : selected.pts === 0 ? "Confirm review" : "Confirm scoring"}
                   </button>
                   <button className="btn ghost" disabled={setStatus.isPending || selected.status === "escalated"}
                     onClick={() => setStatus.mutate({ eventId: selected.id, status: "escalated" })}>

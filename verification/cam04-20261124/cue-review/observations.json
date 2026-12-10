@@ -1,0 +1,30 @@
+{
+  "method": "Visual inspection of eight source frames per cue, one second apart; preliminary review, not exhaustive event ground truth.",
+  "observations": [
+    {
+      "t": 632,
+      "priorSuggestion": "RETURN",
+      "observation": "Visual support: grey shirt/cap man approaches carrying weights and reaches rack around 633\u2013635s."
+    },
+    {
+      "t": 672,
+      "priorSuggestion": "TAKE",
+      "observation": "Direction not supported: man bends to weights beside the bench/floor, rather than a visible rack pickup."
+    },
+    {
+      "t": 1026.33,
+      "priorSuggestion": "RETURN",
+      "observation": "Direction not supported in sampled frames: grey shirt/cap man carries weights away from rack."
+    },
+    {
+      "t": 1130,
+      "priorSuggestion": "TAKE",
+      "observation": "Direction not supported: grey shirt/cap man approaches rack with weights; later reaches rack around 1134\u20131135s."
+    },
+    {
+      "t": 1185,
+      "priorSuggestion": "RETURN",
+      "observation": "Ambiguous association: woman carries weights away while man remains near rack. No clear placement by the cue subject."
+    }
+  ]
+}

@@ -1,0 +1,128 @@
+{
+  "paired-replay": {
+    "sourceWindow": [
+      3018,
+      3140
+    ],
+    "samples": 366,
+    "stateChanges": [
+      {
+        "t": 3018.0,
+        "state": "occupied"
+      },
+      {
+        "t": 3026.0,
+        "state": "unknown"
+      },
+      {
+        "t": 3027.6666666666665,
+        "state": "empty"
+      },
+      {
+        "t": 3115.3333333333335,
+        "state": "unknown"
+      },
+      {
+        "t": 3116.6666666666665,
+        "state": "occupied"
+      }
+    ],
+    "contacts": [
+      {
+        "change": {
+          "kind": "TAKE",
+          "previous_visible_at": 3025.6666666666665,
+          "changed_at": 3027.6666666666665,
+          "confirmed_at": 3037.6666666666665
+        },
+        "contact": [
+          3026.6666666666665,
+          1,
+          8.4788460763773
+        ]
+      },
+      {
+        "change": {
+          "kind": "RETURN",
+          "previous_visible_at": 3115.0,
+          "changed_at": 3116.6666666666665,
+          "confirmed_at": 3126.6666666666665
+        },
+        "contact": [
+          3115.6666666666665,
+          2,
+          16.271013269415946
+        ]
+      }
+    ],
+    "events": [
+      {
+        "t": 3027.6666666666665,
+        "kind": "TAKE",
+        "confirmedAt": 3037.6666666666665,
+        "trackId": 1,
+        "slot": null,
+        "carryTime": 3027.6666666666665,
+        "takeId": 1,
+        "durationSec": null,
+        "points": 0,
+        "scored": false,
+        "confirmed": true,
+        "evidence": "slot-appearance-and-wrist",
+        "from": 1,
+        "to": 0,
+        "pickupGroup": 1,
+        "holderTrackId": null,
+        "label": "Take \u00b7 calibrated rack position",
+        "note": "Track 1 reached the rack position before it became visibly empty.",
+        "referenceBox": [
+          2009,
+          541,
+          2037,
+          556
+        ]
+      },
+      {
+        "t": 3116.6666666666665,
+        "kind": "RETURN",
+        "confirmedAt": 3126.6666666666665,
+        "trackId": 2,
+        "slot": null,
+        "carryTime": 3116.6666666666665,
+        "takeId": 1,
+        "durationSec": 89,
+        "points": 1,
+        "scored": true,
+        "confirmed": true,
+        "evidence": "slot-appearance-and-wrist",
+        "from": 0,
+        "to": 1,
+        "label": "Return \u00b7 calibrated rack position",
+        "note": "Rack placement linked to take #1 by verified slot vacancy.",
+        "referenceBox": [
+          2009,
+          541,
+          2037,
+          556
+        ]
+      }
+    ],
+    "netPoints": 1
+  },
+  "a20-control": {
+    "sourceWindow": [
+      2710,
+      2725
+    ],
+    "samples": 45,
+    "stateChanges": [
+      {
+        "t": 2710.0,
+        "state": "occupied"
+      }
+    ],
+    "contacts": [],
+    "events": [],
+    "netPoints": 0
+  }
+}

@@ -2,6 +2,24 @@
 set -euo pipefail
 export CONSOLE_PORT="${CONSOLE_PORT:-8000}"
 ROOT="$(cd "$(dirname "$0")" && pwd -P)"
+
+# Bun only auto-loads .env in console-build; operator login also lives in the checkout .env.
+load_operator_env() {
+  local file="$1"
+  [[ -f "$file" ]] || return 0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    case "$line" in
+      ALLRACK_OPERATOR_EMAIL=*|ALLRACK_OPERATOR_PASSWORD=*)
+        local key=${line%%=*} val=${line#*=}
+        val=${val#\"}; val=${val%\"}
+        val=${val#\'}; val=${val%\'}
+        export "$key=$val"
+        ;;
+    esac
+  done < "$file"
+}
+load_operator_env "$ROOT/.env"
+load_operator_env "$ROOT/console-build/.env"
 if [[ $# -gt 1 || ( $# -eq 1 && "${1:-}" != "--restart" ) ]]; then
   echo "Usage: bash start-console.sh [--restart]" >&2
   exit 2

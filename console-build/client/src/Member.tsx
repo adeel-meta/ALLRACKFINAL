@@ -104,6 +104,18 @@ export function MemberPage({ state, go }: { state: State; go: (p: string) => voi
     onError: error => toast(error instanceof Error ? error.message : "Could not save the portraits."),
   });
 
+  const captureForMember = (id: number) => {
+    if (pendingRepair?.id === id) { repair.mutate(pendingRepair); return; }
+    void checkPortraitService().then(() => { setCaptureTargetId(id); setCameraOpen(true); })
+      .catch(error => toast(error instanceof Error ? error.message : "Portrait service unavailable."));
+  };
+
+  const recognition = useMutation({
+    mutationFn: (data: { id: number; enabled: boolean }) => api.setMemberRecognition(data),
+    onSuccess: () => { void queryClient.invalidateQueries({ queryKey: ["state"] }); },
+    onError: error => toast(error instanceof Error ? error.message : "Could not save recognition preference."),
+  });
+
   const remove = useMutation({
     mutationFn: (id: number) => api.deleteMember({ id }),
     onSuccess: (_, id) => {
@@ -230,8 +242,8 @@ export function MemberPage({ state, go }: { state: State; go: (p: string) => voi
                 {portraitUrls.map((url, index) => <img src={url} key={url} alt={`${PORTRAIT_POSES[index]} pose`} />)}
               </div>}
               {photoErr && <p className="err" role="alert" style={{ color: "var(--red)", fontSize: 12, marginTop: 8 }}>{photoErr}</p>}
-              <Switch label="Face enrollment" sub="Stores three reference portraits; CAM 04 attribution still needs ReID and operator verification" checked={face} onChange={onFaceEnrollmentChange} />
-              <Switch label="Track across cameras" sub="ReID-assisted continuity; member name is confirmed by an operator" checked={track} onChange={setTrack} />
+              <Switch label="Face enrollment" sub="Stores three reference portraits for member suggestions. An operator reviews each suggested assignment." checked={face} onChange={onFaceEnrollmentChange} />
+              <Switch label="Recognize across visits" sub="Uses enrolled portraits to suggest the same member when a new track starts" checked={track} onChange={setTrack} />
             </div>
           </div>
 
@@ -266,7 +278,7 @@ export function MemberPage({ state, go }: { state: State; go: (p: string) => voi
           <div className="card">
             <div className="card-head"><div><h3>Account Rules</h3><p className="sub">How this member is scored</p></div></div>
             <div style={{ padding: "0 18px 18px" }}>
-              <Switch label="Scoring enabled" sub="+1 on-time return · −1 missed re-rack" checked={scoring} onChange={setScoring} />
+              <Switch label="Scoring enabled" sub="+1 verified return · −1 verified missed re-rack" checked={scoring} onChange={setScoring} />
               <Switch label="Show on LED leaderboard" sub="Rank and points visible on the gym display" checked={led} onChange={setLed} />
               <div className="set-row">
                 <div><b>Grace period</b><span>Uses the global rule from Settings</span></div>
@@ -326,11 +338,8 @@ export function MemberPage({ state, go }: { state: State; go: (p: string) => voi
               </button>
               <span>{m.tier}</span>
               <span>{m.photoFront && m.photoRight && m.photoLeft ? <span className="chip green">3 saved</span>
-                : <button type="button" className="btn ghost sm" disabled={repair.isPending} onClick={() => {
-                  if (pendingRepair?.id === m.id) { repair.mutate(pendingRepair); return; }
-                  void checkPortraitService().then(() => { setCaptureTargetId(m.id); setCameraOpen(true); })
-                    .catch(error => toast(error instanceof Error ? error.message : "Portrait service unavailable."));
-                }}>{pendingRepair?.id === m.id ? "Retry photos" : "Add portraits"}</button>}</span>
+                : <button type="button" className="btn ghost sm" disabled={repair.isPending} onClick={() => captureForMember(m.id)}>
+                  {pendingRepair?.id === m.id ? "Retry photos" : "Add portraits"}</button>}</span>
               <span>{m.returns}</span>
               <span>{m.missed}</span>
               <span className="pts pos" style={{ textAlign: "right" }}>{m.pts}</span>
@@ -366,6 +375,12 @@ export function MemberPage({ state, go }: { state: State; go: (p: string) => voi
                   </div>
                 ) : (
                   <p className="sub">No portraits saved yet — use Add portraits.</p>
+                )}
+                <Switch label="Recognize across visits" sub="Allow portrait-based suggestions for this member" checked={m.trackAcross}
+                  onChange={enabled => { if (!recognition.isPending) recognition.mutate({ id: m.id, enabled }); }} />
+                {!!(m.photoFront && m.photoRight && m.photoLeft) && (
+                  <div><button type="button" className="btn ghost sm" disabled={repair.isPending}
+                    onClick={() => captureForMember(m.id)}>Retake portraits</button></div>
                 )}
               </div>
             )}

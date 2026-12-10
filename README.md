@@ -79,7 +79,11 @@ Outputs: `per_frame.csv` (saved incrementally — a VM restart loses nothing alr
 
 ### 5.2 Operator Console (integrated app)
 
-Run the local Operator Console with `bash start-console.sh` at `http://localhost:8000`. The launcher starts the native inference service on loopback port 8001. The Lab accepts local test footage. Events saved from the Lab enter SQLite and appear in the console as proposals for operator review. The historical FastAPI file evaluation endpoints and static frontend belong to the earlier implementation.
+Run the local Operator Console with `bash start-console.sh` at `http://localhost:8000`. The launcher starts the native inference service on loopback port 8001. The Lab accepts local test footage. Events saved from the Lab enter PostgreSQL and appear as proposals for operator review.
+
+Enable Face enrollment and Recognize across visits when adding a member, and save their front, left, and right portraits. Existing members can add or retake portraits and manage recognition from their profile in Add Member. Evaluation can suggest the same permanent member for different video track IDs using independently matched faces near each rack interaction. A missing re-rack uses the original pickup actor. A return uses the person placing the weight. The Event Log requires member and video verification before applying points. Small, obstructed, or ambiguous faces can leave the member unidentified.
+
+Portrait matching runs in the Python service. It reads `console-export/data/member-photos` by default. If you use a custom console data directory, set `ALLRACK_PORTRAIT_DIR` on the Python service to that installation's `member-photos` directory.
 
 ### 5.3 Demo videos (in `outputs/`)
 
@@ -133,6 +137,9 @@ all-rack/
 ```
 
 **Not in this package (excluded deliberately):** the Python venv (`.venv`, recreate it), `wheel-cache`, `__pycache__`, the 1.7 GB CCTV training data (`cctv-train/` bulk — log kept as `RESUME.md`), the 505 MB test clips (`test-clips/`), and the unused `barbell-v1` / `plates-v1` weights. Raw CCTV footage is not included — it stays with the source (Shuraim).
+
+See [workspace storage and archive restore](docs/workspace-storage.md) for the
+daily development checkout and storage for older results.
 
 ## 9. Key rules (do not change without the client)
 

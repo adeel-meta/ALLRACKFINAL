@@ -22,6 +22,10 @@ bash deploy/cpanel/package-for-upload.sh
 ```
 
 Upload the generated `all-rack-cpanel-*.tar.gz` via **cPanel → File Manager** or `scp`.
+The packaging script uses Python 3.11 or newer to verify the model manifest.
+The tarball includes the Docker build inputs, saved CAM 04 zones, and the
+model files required for analysis, including Person detail. Pass a destination
+path to the script to write the package directly to a separate drive.
 
 ## 2. Server prerequisites
 

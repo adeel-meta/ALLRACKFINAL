@@ -75,6 +75,7 @@ export const events = consoleSchema.table("events", {
   id: text("id").primaryKey(),
   timeLabel: text("time_label").notNull(),
   verifiedMemberId: integer("verified_member_id"),
+  suggestedMemberId: integer("suggested_member_id"),
   memberName: text("member_name").notNull(),
   zone: text("zone").notNull(),
   equip: text("equip").notNull(),

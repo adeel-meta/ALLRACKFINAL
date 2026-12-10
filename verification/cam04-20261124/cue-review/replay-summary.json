@@ -1,0 +1,120 @@
+{
+  "source": "CAM04-20261124-last30min-0952-1022.mp4",
+  "sampleFps": 0.5,
+  "personDetail": false,
+  "evidenceEncoded": false,
+  "note": "Scoped fresh inference replays after temporal ownership and crossing-continuation checks. Not a new full-video benchmark.",
+  "windows": [
+    {
+      "window": [
+        0.0,
+        6.0
+      ],
+      "elapsedSeconds": 20.497,
+      "samples": 4,
+      "events": [
+        {
+          "t": 1.3333333333333333,
+          "kind": "INCONCLUSIVE",
+          "suggestedKind": "TAKE",
+          "trackId": null,
+          "points": 0
+        }
+      ]
+    },
+    {
+      "window": [
+        80.0,
+        90.0
+      ],
+      "elapsedSeconds": 30.784,
+      "samples": 6,
+      "events": [
+        {
+          "t": 84.0,
+          "kind": "INCONCLUSIVE",
+          "suggestedKind": "RETURN",
+          "trackId": null,
+          "points": 0
+        }
+      ]
+    },
+    {
+      "window": [
+        628.0,
+        638.0
+      ],
+      "elapsedSeconds": 30.511,
+      "samples": 6,
+      "events": [
+        {
+          "t": 632.0,
+          "kind": "INCONCLUSIVE",
+          "suggestedKind": "RETURN",
+          "trackId": null,
+          "points": 0
+        }
+      ]
+    },
+    {
+      "window": [
+        668.0,
+        678.0
+      ],
+      "elapsedSeconds": 30.207,
+      "samples": 6,
+      "events": []
+    },
+    {
+      "window": [
+        1022.0,
+        1032.0
+      ],
+      "elapsedSeconds": 31.158,
+      "samples": 6,
+      "events": [
+        {
+          "t": 1026.3333333333333,
+          "kind": "INCONCLUSIVE",
+          "suggestedKind": "RETURN",
+          "trackId": null,
+          "points": 0
+        }
+      ]
+    },
+    {
+      "window": [
+        1126.0,
+        1136.0
+      ],
+      "elapsedSeconds": 30.693,
+      "samples": 6,
+      "events": [
+        {
+          "t": 1130.0,
+          "kind": "INCONCLUSIVE",
+          "suggestedKind": "TAKE",
+          "trackId": null,
+          "points": 0
+        }
+      ]
+    },
+    {
+      "window": [
+        1181.0,
+        1191.0
+      ],
+      "elapsedSeconds": 29.881,
+      "samples": 6,
+      "events": [
+        {
+          "t": 1185.0,
+          "kind": "INCONCLUSIVE",
+          "suggestedKind": "RETURN",
+          "trackId": null,
+          "points": 0
+        }
+      ]
+    }
+  ]
+}
