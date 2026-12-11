@@ -207,6 +207,8 @@ export async function analyzeUpload<T extends { frames: unknown[] } = BackendRes
     onLiveUpdate?: (update: { events: PipelineOutput["events"]; log: string[] }) => void;
     onReport?: (report: T) => void;
     background?: { runKey: string; videoName: string };
+    /** Wait until the complete source is uploaded before starting inference. */
+    uploadFirst?: boolean;
     onJob?: (job: { id: string; backgroundEvents: boolean }) => void;
     onBackgroundSave?: (save: BackgroundSave) => void;
     onPreviewFrames?: (frames: Array<{ done: number; frame: T["frames"][number] }>) => void }) {
@@ -236,7 +238,7 @@ export async function analyzeUpload<T extends { frames: unknown[] } = BackendRes
     const created = await checked(response);
     const newJob = await created.json();
     id = newJob.id;
-    streamSource = newJob.streamSource === true;
+    streamSource = newJob.streamSource === true && !options?.uploadFirst;
     backgroundEvents = newJob.backgroundEvents === true;
   }
   if (typeof id !== "string" || !/^[a-f0-9]{32}$/.test(id)) throw new Error("Invalid analysis job ID.");
@@ -258,8 +260,8 @@ export async function analyzeUpload<T extends { frames: unknown[] } = BackendRes
     let finalEvidence: AnalysisStatus<T["frames"][number]>["evidence"];
     const upload = async () => {
       if (options?.resumeJobId) return;
-      // Send the head and tail first: many MP4 files store the index at the
-      // end. The intervening ranges then advance in presentation order.
+      // Streaming jobs send the head and tail first for MP4 metadata. An
+      // upload-first job sends contiguous ranges to the legacy source route.
       const headEnd = streamSource ? Math.min(BOOTSTRAP_CHUNK_BYTES, Math.ceil(file.size / 4)) : 0;
       const tailStart = Math.max(headEnd, file.size - headEnd);
       const ranges: Array<[number, number]> = [];

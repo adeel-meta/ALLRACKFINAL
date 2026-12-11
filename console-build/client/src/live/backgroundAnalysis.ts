@@ -54,7 +54,7 @@ export function startRackTask(file: File, config: AnalysisConfig, meta: RackTask
           if (!config.allFrames) task.previewFrames = [...task.previewFrames, { done: progress.done, frame: progress.frame }].slice(-2400);
           update({ progress });
         }, {
-          retainJob: true, resumeJobId, background,
+          retainJob: true, resumeJobId, background, uploadFirst: true,
           onJob: ({ id, backgroundEvents }) => update({ id, backgroundEvents }),
           onBackgroundSave: backgroundSave => update({ backgroundSave }),
           onStage: stage => update({ stage }),

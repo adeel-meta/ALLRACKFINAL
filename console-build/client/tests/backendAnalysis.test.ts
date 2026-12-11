@@ -1,6 +1,36 @@
 import { expect, spyOn, test } from "bun:test";
 import { activeAnalysis, analysisPreview, analyzeUpload, stopActiveAnalysis } from "../src/live/backendAnalysis";
 
+test("upload-first uses ordered source chunks even when streaming is available", async () => {
+  const original = globalThis.fetch;
+  const id = "e".repeat(32);
+  const size = 9 * 1024 * 1024;
+  const requests: Array<{ url: string; range: string | null }> = [];
+  let config: unknown;
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (init?.method === "POST") {
+      config = JSON.parse(String(init.body));
+      return Response.json({ id, streamSource: true });
+    }
+    if (init?.method === "PUT") {
+      requests.push({ url, range: new Headers(init.headers).get("Content-Range") });
+      return Response.json({ status: "uploading" });
+    }
+    if (url.endsWith("/result")) return Response.json({ frames: [] });
+    return Response.json({ status: "done" });
+  };
+  try {
+    await analyzeUpload(new File([new Uint8Array(size)], "test.mp4"), { sampleFps: 1 },
+      new AbortController().signal, () => {}, { uploadFirst: true, retainJob: true });
+    expect(config).toEqual({ sampleFps: 1 });
+    expect(requests).toEqual([
+      { url: `/api/video-analysis/jobs/${id}/source`, range: `bytes 0-${8 * 1024 * 1024 - 1}/${size}` },
+      { url: `/api/video-analysis/jobs/${id}/source`, range: `bytes ${8 * 1024 * 1024}-${size - 1}/${size}` },
+    ]);
+  } finally { globalThis.fetch = original; }
+});
+
 test("full-frame status polls advance the preview cursor and forward native rows", async () => {
   const original = globalThis.fetch;
   const id = "b".repeat(32);

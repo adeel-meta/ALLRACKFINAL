@@ -10,13 +10,65 @@ from urllib.request import Request as HttpRequest, urlopen
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
 
-from backend.video_pipeline_api import Job, jobs, stream_source
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from backend.video_pipeline_api import Job, jobs, router, stream_source
 from backend.pipeline.all_rack_pipeline import Config, process_video
 from backend.streaming_source import serve_source
 
 
 @skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'FFmpeg is required')
 class StreamingUploadTests(TestCase):
+    def test_ordered_upload_starts_analysis_after_final_chunk(self):
+        class Analysis:
+            def __init__(self, config, width, height, recognition):
+                self.frames, self.boxes = [], []
+                self.subsamples = 1
+                self.skipped = self.person_probes = 0
+
+            def sample(self, frame, t):
+                return {'t': t}
+
+            def live_result(self):
+                return {'events': [], 'log': []}
+
+            def result(self, source, end, check_cancel):
+                return {'frames': self.frames, 'events': []}
+
+        app = FastAPI()
+        app.include_router(router)
+        with TemporaryDirectory() as directory, TestClient(app) as client:
+            video = Path(directory) / 'source.mp4'
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=96x64:rate=10',
+                            '-t', '2', '-c:v', 'mpeg4', str(video)], check=True)
+            data = video.read_bytes()
+            job_id = client.post('/api/video-analysis/jobs', json={'sampleFps': 1, 'equipmentOnly': True,
+                'evidence': False}).json()['id']
+            job = '/api/video-analysis/jobs/' + job_id
+            middle = len(data) // 2
+            try:
+                with patch('backend.pipeline.all_rack_pipeline.VideoAnalysis', Analysis):
+                    first = client.put(job + '/source', content=data[:middle],
+                        headers={'Content-Range': f'bytes 0-{middle - 1}/{len(data)}'})
+                    self.assertEqual(first.status_code, 202)
+                    status = client.get(job).json()
+                    self.assertEqual(status['status'], 'uploading')
+                    self.assertEqual(status['progress'], {})
+                    second = client.put(job + '/source', content=data[middle:],
+                        headers={'Content-Range': f'bytes {middle}-{len(data) - 1}/{len(data)}'})
+                    self.assertEqual(second.status_code, 202)
+                    deadline = time.monotonic() + 10
+                    while time.monotonic() < deadline:
+                        status = client.get(job).json()
+                        if status['status'] in ('done', 'failed'):
+                            break
+                        time.sleep(.05)
+                    self.assertEqual(status['status'], 'done', status.get('error'))
+                    self.assertEqual(len(client.get(job + '/result').json()['frames']), 2)
+            finally:
+                client.delete(job)
+
     def test_reader_waits_for_missing_bytes_instead_of_reading_sparse_holes(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / 'source'
