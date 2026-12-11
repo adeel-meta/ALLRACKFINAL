@@ -1,0 +1,117 @@
+"""Exercise partial uploads with a real MP4 demuxer and decoder."""
+import asyncio
+from pathlib import Path
+import shutil
+import subprocess
+from tempfile import TemporaryDirectory
+import threading
+import time
+from urllib.request import Request as HttpRequest, urlopen
+from unittest import TestCase, skipUnless
+from unittest.mock import patch
+
+from backend.video_pipeline_api import Job, jobs, stream_source
+from backend.pipeline.all_rack_pipeline import Config, process_video
+from backend.streaming_source import serve_source
+
+
+@skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'FFmpeg is required')
+class StreamingUploadTests(TestCase):
+    def test_reader_waits_for_missing_bytes_instead_of_reading_sparse_holes(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'source'
+            with path.open('wb') as file:
+                file.write(b'abc')
+                file.seek(5)
+                file.write(b'f')
+            job = Job(Path(directory), object(), total_bytes=6, received_bytes=4,
+                      received_ranges=[(0, 3), (5, 6)])
+            received = []
+            with serve_source(job) as url:
+                def read():
+                    with urlopen(HttpRequest(url, headers={'Range': 'bytes=0-5'}), timeout=5) as response:
+                        received.append(response.read())
+                thread = threading.Thread(target=read)
+                thread.start()
+                time.sleep(.1)
+                self.assertTrue(thread.is_alive(), 'Reader must wait for the missing range')
+                with path.open('r+b', buffering=0) as file:
+                    file.seek(3)
+                    file.write(b'de')
+                with job.range_changed:
+                    job.received_ranges = [(0, 6)]
+                    job.range_changed.notify_all()
+                thread.join(timeout=5)
+                self.assertFalse(thread.is_alive())
+                self.assertEqual(received, [b'abcdef'])
+
+    def test_decodes_before_middle_range_is_uploaded(self):
+        class Request:
+            def __init__(self, data, start, end, total):
+                self.data = data
+                self.headers = {'content-range': f'bytes {start}-{end - 1}/{total}'}
+
+            async def stream(self):
+                yield self.data
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / 'original.mp4'
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=10',
+                            '-t', '30', '-c:v', 'mpeg4', '-q:v', '3', str(source)], check=True)
+            data = source.read_bytes()
+            part = 256 * 1024
+            self.assertGreater(len(data), 3 * part)
+            work = root / 'job'
+            work.mkdir()
+            job = Job(work, Config(equipmentOnly=True, sampleFps=1, evidence=False))
+            key = 'stream-integration-test'
+            jobs[key] = job
+            decoded = threading.Event()
+            failure = []
+
+            class FakeAnalysis:
+                def __init__(self, config, width, height, recognition):
+                    self.frames, self.boxes = [], []
+                    self.subsamples, self.skipped, self.person_probes = 1, 0, 0
+
+                def sample(self, frame, t):
+                    decoded.set()
+                    return {'t': t}
+
+                def live_result(self):
+                    return {'events': [], 'log': []}
+
+                def result(self, source, end, check_cancel):
+                    self_path = Path(source)
+                    if self_path.read_bytes() != data:
+                        raise AssertionError('Final source did not match uploaded video')
+                    return {'frames': self.frames, 'events': []}
+
+            def real_pipeline(path, config, **kwargs):
+                try:
+                    return process_video(path, config, **kwargs)
+                except Exception as error:
+                    failure.append(error)
+                    raise
+
+            def send(start, end):
+                return asyncio.run(stream_source(key, Request(data[start:end], start, end, len(data))))
+
+            try:
+                with patch('backend.pipeline.all_rack_pipeline.VideoAnalysis', FakeAnalysis), \
+                     patch('backend.pipeline.all_rack_pipeline.process_video', side_effect=real_pipeline):
+                    send(0, part)
+                    send(len(data) - part, len(data))
+                    self.assertTrue(decoded.wait(15), f'No frame decoded before upload completed: {failure}')
+                    self.assertLess(job.received_bytes, len(data))
+                    send(part, len(data) - part)
+                    deadline = time.monotonic() + 10
+                    while job.status not in ('done', 'failed') and time.monotonic() < deadline:
+                        time.sleep(.05)
+                    self.assertEqual(job.status, 'done', failure)
+            finally:
+                job.cancelled.set()
+                with job.range_changed:
+                    job.range_changed.notify_all()
+                jobs.pop(key, None)

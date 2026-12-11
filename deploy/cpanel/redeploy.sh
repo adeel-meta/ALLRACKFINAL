@@ -26,12 +26,20 @@ fi
 
 echo "Rebuilding and starting stack…"
 docker compose --profile postgres up -d --build
+# Caddy's bind-mounted file can change without Compose detecting a service change.
+docker compose up -d --no-deps --force-recreate caddy
 sleep 2
 docker compose ps
 
 if command -v curl >/dev/null; then
   code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 http://127.0.0.1:18082/ || echo 000)"
   echo "Caddy http://127.0.0.1:18082/ → HTTP $code"
+  code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 http://127.0.0.1:18082/api/video-analysis/active-job || echo 000)"
+  if [[ "$code" != 401 ]]; then
+    echo "Analysis routing check failed: expected HTTP 401 from the operator console, got $code." >&2
+    echo "Check: docker compose logs --tail=50 frontend backend caddy" >&2
+    exit 1
+  fi
 fi
 
 if [[ -x deploy/cpanel/fix-operator-login.sh ]]; then

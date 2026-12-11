@@ -2,10 +2,10 @@ import { EquipmentVideo } from "./EquipmentVideo";
 import { buildMarkedAss } from "./live/markedAss";
 import { readReferences, referenceKey, slotPatch, type EmptyReferences } from "./live/slotVisibility";
 import { scaleSlotBoxes, validSlotBoxes, type SlotBox } from "./live/physicalSlots";
-import { canSaveEvent, hasReviewClip, isReviewCue } from "./live/eventEvidence";
+import { canSaveEvent, hasEventEvidence, hasReviewClip, isReviewCue } from "./live/eventEvidence";
 import { AnalysisConnectionError, activeAnalysis, analysisClip, analysisHealth, analysisPreview, analyzeUpload, cam04Calibration, isRememberedAnalysis, releaseAnalysis, stopActiveAnalysis, type AnalysisConfig, type UploadProgress } from "./live/backendAnalysis";
 import { CAM04_OVERRIDE_KEY, cameraOverride, parseCameraProfile } from './live/cameraCalibration';
-import { encodeMedia, ExpiredAnalysisVideo, releaseSource, saveAnalysisClip, stageSource } from "./live/media";
+import { encodeMedia, ExpiredAnalysisVideo, releaseSource, saveAnalysisClips, stageSource } from "./live/media";
 import { recordMarkedVideo, seekVideo } from "./live/videoPlayback";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -403,6 +403,8 @@ export function Evaluation({ state }: { state: State }) {
   const [lastPace, setLastPace] = useState<number | null>(null);
   const [liveFrame, setLiveFrame] = useState<FrameResult | null>(null);
   const [output, setOutput] = useState<PipelineOutput | null>(null);
+  const [liveEvents, setLiveEvents] = useState<LiveEvent[]>([]);
+  const [liveLog, setLiveLog] = useState<string[]>([]);
   const [runNote, setRunNote] = useState("");
   const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
 
@@ -420,6 +422,8 @@ export function Evaluation({ state }: { state: State }) {
   const [eventSaveBlocking, setEventSaveBlocking] = useState(false);
   const [clipRecordLabel, setClipRecordLabel] = useState("");
   const [eventSaveError, setEventSaveError] = useState("");
+  const [evidenceWarning, setEvidenceWarning] = useState("");
+  const [reportSaveError, setReportSaveError] = useState("");
   const [exporting, setExporting] = useState(false);
   const [exportLabel, setExportLabel] = useState("");
   const exportStopRef = useRef(false);
@@ -453,6 +457,8 @@ export function Evaluation({ state }: { state: State }) {
     }
     eventSaveRef.current = null;
     setEventSaveError("");
+    setEvidenceWarning("");
+    setReportSaveError("");
     await dismissBackendJob();
     const prev = mediaSourceRef.current;
     mediaSourceRef.current = null;
@@ -596,28 +602,30 @@ export function Evaluation({ state }: { state: State }) {
 
   // ---------- live inference ----------
   const saveLive = useMutation({
+    onMutate: () => setReportSaveError(""),
     mutationFn: async (args: Parameters<typeof api.saveLiveRun>[0]) => await api.saveLiveRun(args),
     onSuccess: (d) => {
       setSavedRunId(d.runId);
       void queryClient.invalidateQueries({ queryKey: ["state"] });
     },
-    onError: (e) => toast(e instanceof Error ? e.message : "Could not save this run to the console."),
+    onError: (e) => {
+      const message = e instanceof Error ? e.message : "Could not save this run to the console.";
+      setReportSaveError(message);
+      toast(message);
+    },
   });
 
   const pushLive = useMutation({
     onMutate: () => { savingEvidenceRef.current = true; },
     mutationFn: async (completedRun: PipelineOutput | undefined) => {
       const run = completedRun ?? output;
+      if (processing && !completedRun) throw new Error("Event videos are still being prepared.");
       if (run?.frames.some(frame => frame.reused)) throw new Error("Run with Fast scan off before saving event evidence.");
       if (!run || !videoMeta || !analysisIdRef.current) throw new Error("Keep the analysed video loaded to save event videos.");
-      if (run.events.some(event => canSaveEvent(event) && (!event.clip || !event.windows?.length))) {
-        throw new Error("An event has no real source video. It cannot be saved to the Event Log.");
-      }
-      setEventSaveError("");
       if (!eventSaveRef.current) {
         const sources: string[] = [];
         const events = run.events
-          .filter((event, index) => canSaveEvent(event) && (completedRun || (verdicts[index] ?? "accepted") !== "rejected"))
+          .filter((event, index) => hasEventEvidence(event) && (completedRun || (verdicts[index] ?? "accepted") !== "rejected"))
           .map((event) => {
             const { windows, clip } = event;
             if (!windows?.length || !clip) throw new Error("The backend did not supply this event’s video.");
@@ -642,7 +650,7 @@ export function Evaluation({ state }: { state: State }) {
           else sessionStorage.setItem(payloadKey, requestId);
         } catch { /* private mode */ }
         eventSaveRef.current = {
-          request: { requestId, videoName, events },
+          request: { requestId, videoName: videoName.slice(0, 200), events },
           payloadKey,
           ids: null, uploaded: new Set(), sources,
         };
@@ -654,18 +662,21 @@ export function Evaluation({ state }: { state: State }) {
         save.ids = result.ids;
         void queryClient.invalidateQueries({ queryKey: ["state"] });
       }
-      for (let index = 0; index < save.ids.length; index++) {
-        const id = save.ids[index];
+      const sources = save.ids.map((id, index) => {
         const event = save.request.events[index];
         if (!id || !event) throw new Error("The event and video records do not match.");
-        if (save.uploaded.has(id)) continue;
-        setClipRecordLabel(`Saving event video ${index + 1}/${save.ids.length} — keep this tab open`);
-        const job = analysisIdRef.current;
         const clip = save.sources[index];
-        if (!job || !clip) throw new Error("The backend event video is unavailable.");
-        await saveAnalysisClip(id, job, clip);
+        if (!clip) throw new Error("The backend event video is unavailable.");
+        return { id, clip };
+      });
+      const job = analysisIdRef.current;
+      if (!job) throw new Error("The backend event video is unavailable.");
+      try {
+        await saveAnalysisClips(sources, job, save.uploaded, (index, total) => {
+          setClipRecordLabel(`Saving event video ${index}/${total} — keep this tab open`);
+        });
+      } finally {
         void queryClient.invalidateQueries({ queryKey: ["state"] });
-        save.uploaded.add(id);
       }
       return { created: save.ids.length };
     },
@@ -686,7 +697,6 @@ export function Evaluation({ state }: { state: State }) {
       toast(message);
       const partial = Boolean(eventSaveRef.current?.ids?.length);
       setEventSaveBlocking(partial && !(error instanceof ExpiredAnalysisVideo));
-      if (error instanceof ExpiredAnalysisVideo) void dismissBackendJob();
       if (!partial) eventSaveRef.current = null;
     },
     onSettled: () => {
@@ -710,6 +720,8 @@ export function Evaluation({ state }: { state: State }) {
     eventSaveRef.current = null;
     setEventSaveBlocking(false);
     setEventSaveError("");
+    setEvidenceWarning("");
+    setReportSaveError("");
     const video = videoRef.current;
     const file = sourceFileRef.current;
     if (!file || !video || !videoMeta) {
@@ -727,6 +739,8 @@ export function Evaluation({ state }: { state: State }) {
     setLiveFrame(null);
     drawOverlay(null, videoMeta.w, videoMeta.h);
     setOutput(null);
+    setLiveEvents([]);
+    setLiveLog([]);
     setVerdicts({});
     setSavedRunId(null);
     setPushedLive(false);
@@ -745,6 +759,28 @@ export function Evaluation({ state }: { state: State }) {
     let previewActive = true;
     let previewInFlight = false;
     let lastPreviewDrawn = 0;
+    let reportSubmitted = false;
+    const publishReport = (report: PipelineOutput & { width: number; height: number; duration: number; elapsedSeconds: number; skipped: number }) => {
+      if (report.width !== w || report.height !== h) throw new Error("The backend and browser decoded different video dimensions.");
+      if (reportSubmitted) return;
+      const runKey = liveRunKeyRef.current;
+      if (!runKey) throw new Error("Run key missing — start inference again.");
+      reportSubmitted = true;
+      setOutput(report);
+      saveLive.mutate({
+        runKey,
+        sourceName: `Live Lab · ${videoName} · ${fmtClock(0)}–${fmtClock(report.duration)}`.slice(0, 200),
+        videoName: videoName.slice(0, 200), rackFull: config.rackFull ?? full, holdSeconds: config.holdSeconds ?? hold,
+        graceSeconds: config.graceSeconds ?? grace,
+        sampleCount: report.frames.length, durationSec: Math.round(report.duration * 10) / 10,
+        rawTransitions: report.rawTransitions, heldTransitions: report.heldTransitions,
+        scoredPlus: report.scoredPlus, scoredMinus: report.scoredMinus,
+        inconclusive: report.inconclusiveCount + report.unconfirmedCount, pending: report.pendingCount,
+        netPoints: report.netPoints,
+        events: report.events.map(({ t, kind, label, from, to, durationSec, points, scored, note }) =>
+          ({ t, kind, label, from, to, durationSec, points, scored, note })),
+      });
+    };
     try {
       video.pause();
       const { id, result: out } = await analyzeUpload(file, config, controller.signal, async ({ frame, done, total, skipped, elapsedSeconds }, jobId) => {
@@ -784,21 +820,26 @@ export function Evaluation({ state }: { state: State }) {
         } finally {
           previewInFlight = false;
         }
-      }, { retainJob: true, resumeJobId: recovery?.id, onStage: setRunNote, onUploadProgress: (upload) => {
-        setUploadProgress(upload);
-        setRunNote(upload.uploadedBytes === upload.totalBytes
-          ? "Upload complete. Python is preparing the first sample…"
-          : "Uploading video to the Python service. Analysis starts after the upload finishes.");
-      } });
+      }, { retainJob: true, resumeJobId: recovery?.id, onStage: setRunNote,
+        onLiveUpdate: ({ events, log }) => { setLiveEvents(events); setLiveLog(log); },
+        onReport: publishReport,
+        onUploadProgress: (upload) => {
+          setUploadProgress(upload);
+          setRunNote(upload.uploadedBytes === upload.totalBytes
+            ? "Upload complete. Python analysis is continuing…"
+            : "Uploading video to Python…");
+        },
+      });
       if (out.width !== w || out.height !== h) throw new Error("The backend and browser decoded different video dimensions.");
       completed = true;
       const proposed = out.events.filter(canSaveEvent);
-      const evidenceReady = proposed.every(event => !!event.clip && !!event.windows?.length);
-      const keepJobForEvidence = proposed.length > 0 && evidenceReady && out.skipped === 0;
+      const evidenceReady = proposed.filter(hasEventEvidence);
+      const missingEvidence = proposed.length - evidenceReady.length;
+      const keepJobForEvidence = evidenceReady.length > 0 && out.skipped === 0;
       const keepJobForReview = out.events.some(hasReviewClip);
       keepReviewClipsRef.current = keepJobForReview;
-      if (!evidenceReady) {
-        setEventSaveError("An event video could not be created. The analysis report is available, but no incomplete event was added to the Event Log.");
+      if (missingEvidence) {
+        setEvidenceWarning(`${missingEvidence} event video(s) could not be created. Those events cannot be added to the Event Log; available event videos can still be saved.`);
       }
       if ((keepJobForEvidence || keepJobForReview) && id) {
         analysisIdRef.current = id;
@@ -823,21 +864,7 @@ export function Evaluation({ state }: { state: State }) {
           ? `Python analysis finished · ${out.frames.length} samples in ${out.elapsedSeconds.toFixed(1)}s. Save event videos when ready, then delete the server copy.`
           : `Python analysis finished · ${out.frames.length} samples in ${out.elapsedSeconds.toFixed(1)}s. Server copy removed.`,
       );
-      const runKey = liveRunKeyRef.current;
-      if (!runKey) throw new Error("Run key missing — start inference again.");
-      saveLive.mutate({
-        runKey,
-        sourceName: `Live Lab · ${videoName} · ${fmtClock(0)}–${fmtClock(out.duration)}`,
-        videoName, rackFull: config.rackFull ?? full, holdSeconds: config.holdSeconds ?? hold,
-        graceSeconds: config.graceSeconds ?? grace,
-        sampleCount: out.frames.length, durationSec: Math.round(out.duration * 10) / 10,
-        rawTransitions: out.rawTransitions, heldTransitions: out.heldTransitions,
-        scoredPlus: out.scoredPlus, scoredMinus: out.scoredMinus,
-        inconclusive: out.inconclusiveCount + out.unconfirmedCount, pending: out.pendingCount,
-        netPoints: out.netPoints,
-        events: out.events.map(({ t, kind, label, from, to, durationSec, points, scored, note }) =>
-          ({ t, kind, label, from, to, durationSec, points, scored, note })),
-      });
+      publishReport(out);
       // The Event Log gets the exact source excerpts as soon as a run completes.
       // These remain pending until an operator verifies the footage.
       if (keepJobForEvidence) pushLive.mutate(out);
@@ -854,7 +881,7 @@ export function Evaluation({ state }: { state: State }) {
         setBackendJobActive(false);
       }
       if (stopRef.current) {
-        setRunNote("Stopped by operator. No partial results were saved.");
+        setRunNote(reportSubmitted ? "Stopped by operator after the report was prepared; event videos may be incomplete." : "Stopped by operator. No partial results were saved.");
         return;
       }
       toast(e instanceof Error ? e.message : "Inference failed on this device.");
@@ -964,8 +991,7 @@ export function Evaluation({ state }: { state: State }) {
 
   const savableEvents = useMemo(() => {
     if (!output) return 0;
-    const eligible = output.events.filter((event, index) => canSaveEvent(event) && (verdicts[index] ?? "accepted") !== "rejected");
-    return eligible.some(event => !event.clip || !event.windows?.length) ? 0 : eligible.length;
+    return output.events.filter((event, index) => hasEventEvidence(event) && (verdicts[index] ?? "accepted") !== "rejected").length;
   }, [output, verdicts]);
 
   const funnel = useMemo(() => {
@@ -1388,7 +1414,7 @@ export function Evaluation({ state }: { state: State }) {
                       </p>
                     );
                   })()}
-                  {processing && uploadProgress && !progress && (
+                  {processing && uploadProgress && uploadProgress.uploadedBytes < uploadProgress.totalBytes && (
                     <div style={{ marginTop: 12 }}>
                       <div className="progress" role="progressbar" aria-label="Video upload progress"
                         aria-valuemin={0} aria-valuemax={uploadProgress.totalBytes} aria-valuenow={uploadProgress.uploadedBytes}>
@@ -1423,8 +1449,20 @@ export function Evaluation({ state }: { state: State }) {
             <div className="card-head"><div><h3>Run Log</h3><p className="sub">Python analysis log</p></div></div>
             <div style={{ padding: "0 18px 18px" }}>
               <div className="logbox" role="log" aria-label="Live lab run log">
-                {output ? output.log.join("\n") : processing ? "Inference running — the full log (carry starts/stops, holds, confirmations, scoring) appears when the run finishes." : "No live run yet. Load the model, pick a video, and press “Run Live Inference” — the whole video is analysed. Nothing here is pre-filled."}
+                {output ? output.log.join("\n") : processing ? (liveLog.join("\n") || "Waiting for analysis updates…") : "No live run yet. Load the model, pick a video, and press “Run Live Inference” — the whole video is analysed. Nothing here is pre-filled."}
               </div>
+              {processing && !output && (
+                <div style={{ marginTop: 12 }} aria-live="polite">
+                  <b>Live events · provisional</b>
+                  <p className="sub">Events may change as more evidence arrives. Final results and scoring are available after analysis.</p>
+                  {liveEvents.length ? liveEvents.map((event, index) => (
+                    <div key={`${event.kind}-${event.t}-${index}`} style={{ padding: "7px 0", borderBottom: "1px solid var(--line)" }}>
+                      <span className="mono">{fmtClock(event.t)}</span>{" · "}{event.label}
+                      {event.trackId != null ? ` · Track ${event.trackId}` : ""}
+                    </div>
+                  )) : <p className="sub">No events detected yet.</p>}
+                </div>
+              )}
               <div style={{ marginTop: 12, display: "grid", gap: 8 }}>
                 <label className="drop" style={{ padding: "13px 12px" }}>
                   <input ref={csvRef} type="file" accept=".csv,.txt" className="hidden" aria-label="Import an analyze_segment per-frame CSV for comparison"
@@ -1609,27 +1647,30 @@ export function Evaluation({ state }: { state: State }) {
                   <div className="card-head"><div><h3>Event videos</h3><p className="sub">Real source clips appear in the Event Log after analysis</p></div></div>
                 <div style={{ padding: "0 18px 18px", display: "grid", gap: 9 }}>
                   <p style={{ fontSize: 12.5, color: "var(--muted)", lineHeight: 1.6 }}>
-                    {savedRunId ? `This run is saved as evaluation run #${savedRunId} (see Previous Runs). ` : "Saving this run to the console… "}
+                    {savedRunId ? `This run is saved as evaluation run #${savedRunId} (see Previous Runs). ` : reportSaveError ? "The evaluation report could not be saved. " : "Saving this run to the console… "}
                     TAKE evidence shows the carrying start and a second excerpt at re-rack, grace expiry, or the video end while still open. RETURN clips start at the return. If no TAKE was detected, its pickup footage cannot be linked automatically. Available source footage determines each excerpt’s length.
                     Confirmed event proposals save with source clips automatically when analysis finishes. Possible TAKE/RETURN review cues stay in the review list above and are not added to the Event Log. Keep this tab open until saving finishes. Lab output is pending frame verification.
                     A proposed +1 becomes final only after an operator confirms the return.
                     Download marked video saves the source with timestamped detections and event labels, plus the results CSV.
                   </p>
+                  {reportSaveError && <p role="alert">Report save failed: {reportSaveError}{saveLive.variables && <button className="btn ghost sm" disabled={saveLive.isPending} onClick={() => saveLive.mutate(saveLive.variables!)}>Retry report save</button>}</p>}
+                  {processing && <p className="sub">Analysis report is ready; event videos are still being prepared.</p>}
                   {output.frames.some(frame => frame.reused) && <p className="sub">Fast scan reused detections. Run again with Fast scan off to save event evidence.</p>}
-                  {pushedLive && eventSaveRef.current?.ids?.map((id, i) => {
+                  {eventSaveRef.current?.ids?.map((id, i) => {
                     const event = eventSaveRef.current?.request.events[i];
-                    if (!event) return null;
+                    if (!event || !eventSaveRef.current?.uploaded.has(id)) return null;
                     return <figure key={id} style={{ margin: 0 }}>
                       <figcaption>{id} · {event.kind} · {event.identity ?? "Anonymous"} · Track {event.trackId ?? "unknown"} · {event.equipment} · Slot {event.slot != null ? event.slot + 1 : "unknown"}</figcaption>
                       <video controls playsInline preload="none" style={{ width: "100%", maxWidth: 640 }} src={`./clips/${encodeURIComponent(id)}.mp4`} />
                     </figure>;
                   })}
+                  {evidenceWarning && <p role="alert">{evidenceWarning}</p>}
                   {eventSaveError && <p role="alert">{eventSaveError}</p>}
-                  <button className="btn green" style={{ justifyContent: "center" }} disabled={equipmentBusy || savableEvents === 0 || pushLive.isPending || pushedLive || output.frames.some(frame => frame.reused)}
+                  <button className="btn green" style={{ justifyContent: "center" }} disabled={processing || equipmentBusy || savableEvents === 0 || pushLive.isPending || pushedLive || output.frames.some(frame => frame.reused)}
                     onClick={() => pushLive.mutate(undefined)}>
                     {clipRecordLabel
                       ? clipRecordLabel
-                      : pushedLive
+                      : processing ? "Preparing event videos…" : pushedLive
                         ? "Events and videos saved — open Event Log"
                         : eventSaveError ? "Retry saving event videos" : `Save ${savableEvents} event(s) with video`}
                   </button>

@@ -1,7 +1,145 @@
 import { expect, spyOn, test } from "bun:test";
 import { activeAnalysis, analysisPreview, analyzeUpload, stopActiveAnalysis } from "../src/live/backendAnalysis";
 
-test("a large upload sends ordered chunks into one analysis job", async () => {
+test("publishes the report before evidence and merges the final manifest", async () => {
+  const original = globalThis.fetch;
+  const id = "6".repeat(32);
+  let polls = 0;
+  let resultReads = 0;
+  const early: unknown[] = [];
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (init?.method === "POST") return Response.json({ id });
+    if (init?.method === "PUT") return Response.json({ status: "running" });
+    if (url.endsWith("/report")) return Response.json({ frames: [1], events: [{ t: 1 }, { t: 2 }] });
+    if (url.endsWith("/result")) { resultReads++; return Response.json({ frames: [] }); }
+    return ++polls === 1 ? Response.json({ status: "running", reportReady: true })
+      : Response.json({ status: "done", evidence: { clips: ["event-0.mp4", null], errors: [1], elapsedSeconds: 3 } });
+  };
+  try {
+    const result = await analyzeUpload<{ frames: number[]; events: Array<{ t: number; clip?: string }>; elapsedSeconds: number }>(
+      new File(["v"], "test.mp4"), { sampleFps: 1 }, new AbortController().signal, () => {},
+      { retainJob: true, onReport: report => early.push(report) });
+    expect(early).toEqual([{ frames: [1], events: [{ t: 1 }, { t: 2 }] }]);
+    expect(result.result.events).toEqual([{ t: 1, clip: "event-0.mp4" }, { t: 2 }]);
+    expect(result.result.elapsedSeconds).toBe(3);
+    expect(resultReads).toBe(0);
+  } finally { globalThis.fetch = original; }
+});
+
+test("a failed optional report fetch falls back to the complete result", async () => {
+  const original = globalThis.fetch;
+  const id = "5".repeat(32);
+  let polls = 0;
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (init?.method === "POST") return Response.json({ id });
+    if (init?.method === "PUT") return Response.json({ status: "running" });
+    if (url.endsWith("/report")) return new Response(null, { status: 503 });
+    if (url.endsWith("/result")) return Response.json({ frames: [42] });
+    return ++polls === 1 ? Response.json({ status: "running", reportReady: true }) : Response.json({ status: "done" });
+  };
+  try {
+    const result = await analyzeUpload<{ frames: number[] }>(new File(["v"], "test.mp4"),
+      { sampleFps: 1 }, new AbortController().signal, () => {}, { retainJob: true, onReport: () => { throw new Error("unexpected"); } });
+    expect(result.result.frames).toEqual([42]);
+  } finally { globalThis.fetch = original; }
+});
+
+test("a report survives a job that fails while preparing event videos", async () => {
+  const original = globalThis.fetch;
+  const id = "4".repeat(32);
+  const reports: unknown[] = [];
+  globalThis.fetch = async (input, init) => {
+    if (init?.method === "POST") return Response.json({ id });
+    if (init?.method === "PUT") return Response.json({ status: "running" });
+    if (init?.method === "DELETE") return new Response(null, { status: 204 });
+    if (String(input).endsWith("/report")) return Response.json({ frames: [1], events: [] });
+    return Response.json({ status: "failed", reportReady: true, error: "Event video preparation failed" });
+  };
+  try {
+    await expect(analyzeUpload(new File(["v"], "test.mp4"), { sampleFps: 1 },
+      new AbortController().signal, () => {}, { retainJob: true, onReport: report => reports.push(report) }))
+      .rejects.toThrow("Event video preparation failed");
+    expect(reports).toEqual([{ frames: [1], events: [] }]);
+  } finally { globalThis.fetch = original; }
+});
+
+test("a Python service started before the update still accepts an ordered upload", async () => {
+  const original = globalThis.fetch;
+  const id = "2".repeat(32);
+  const chunks: Array<string | null> = [];
+  const size = 8 * 1024 * 1024 + 1;
+  globalThis.fetch = async (input, init) => {
+    if (init?.method === "POST") return Response.json({ id });
+    if (init?.method === "PUT") {
+      expect(String(input)).toEndWith(`/jobs/${id}/source`);
+      chunks.push(new Headers(init.headers).get("content-range"));
+      return Response.json({ status: "uploading" });
+    }
+    if (String(input).endsWith("/result")) return Response.json({ frames: [] });
+    if (init?.method === "DELETE") return Response.json({ ok: true });
+    return Response.json({ status: chunks.length === 2 ? "done" : "uploading" });
+  };
+  try {
+    await analyzeUpload(new File([new Uint8Array(size)], "video.mp4"), { sampleFps: 1 },
+      new AbortController().signal, () => undefined);
+    expect(chunks).toEqual([`bytes 0-${size - 2}/${size}`, `bytes ${size - 1}-${size - 1}/${size}`]);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("reports live analysis before the upload request completes", async () => {
+  const original = globalThis.fetch;
+  const id = "9".repeat(32);
+  let finishUpload!: () => void;
+  let uploaded = false;
+  const blockedUpload = new Promise<void>(resolve => { finishUpload = resolve; });
+  const updates: string[] = [];
+  globalThis.fetch = async (input, init) => {
+    if (init?.method === "POST") return Response.json({ id, streamSource: true });
+    if (init?.method === "PUT") {
+      await blockedUpload;
+      uploaded = true;
+      return Response.json({ status: "running" });
+    }
+    if (String(input).endsWith("/result")) return Response.json({ frames: [] });
+    return Response.json(uploaded ? { status: "done" } : {
+      status: "running", progress: { frame: { t: 1 }, done: 1, total: 5, skipped: 0, elapsedSeconds: 1 },
+      liveEvents: [], liveLog: ["Sample ready"],
+    });
+  };
+  try {
+    await analyzeUpload(new File(["video"], "test.mp4"), { sampleFps: 1 },
+      new AbortController().signal, () => {}, { retainJob: true, onLiveUpdate: ({ log }) => {
+        if (!uploaded && log.includes("Sample ready")) updates.push("before upload finished");
+        finishUpload();
+      } });
+    expect(updates).toEqual(["before upload finished"]);
+  } finally { finishUpload(); globalThis.fetch = original; }
+});
+
+test("forwards provisional events and logs separately from the final result", async () => {
+  const original = globalThis.fetch;
+  const id = "e".repeat(32);
+  const event = { t: 3, kind: "TAKE", label: "Take" };
+  const updates: unknown[] = [];
+  globalThis.fetch = async (input, init) => {
+    if (init?.method === "POST") return Response.json({ id, streamSource: true });
+    if (String(input).endsWith("/stream-source")) return Response.json({ status: "running" });
+    if (String(input).endsWith("/result")) return Response.json({ frames: [], events: [] });
+    return Response.json({ status: "done", liveEvents: [event], liveLog: ["Processing"] });
+  };
+  try {
+    const { result } = await analyzeUpload(new File(["video"], "test.webm"), { sampleFps: 1 },
+      new AbortController().signal, () => {}, { retainJob: true, onLiveUpdate: update => updates.push(update) });
+    expect(updates).toEqual([{ events: [event], log: ["Processing"] }]);
+    expect(result.events).toEqual([]);
+  } finally { globalThis.fetch = original; }
+});
+
+test("a large upload sends the head, tail and middle into one analysis job", async () => {
   const original = globalThis.fetch;
   const id = "a".repeat(32);
   const ranges: string[] = [];
@@ -10,9 +148,9 @@ test("a large upload sends ordered chunks into one analysis job", async () => {
     const url = String(input);
     if (url.endsWith("/jobs") && init?.method === "POST") {
       creates++;
-      return Response.json({ id }, { status: 201 });
+      return Response.json({ id, streamSource: true }, { status: 201 });
     }
-    if (url.endsWith(`/jobs/${id}/source`) && init?.method === "PUT") {
+    if (url.endsWith(`/jobs/${id}/stream-source`) && init?.method === "PUT") {
       ranges.push(new Headers(init.headers).get("Content-Range")!);
       expect(init.body).toBeInstanceOf(Blob);
       return Response.json({ status: "uploading" }, { status: 202 });
@@ -28,9 +166,10 @@ test("a large upload sends ordered chunks into one analysis job", async () => {
     expect(result.id).toBe(id);
     expect(creates).toBe(1);
     expect(ranges).toEqual([
-      `bytes 0-${8 * 1024 * 1024 - 1}/${size}`,
-      `bytes ${8 * 1024 * 1024}-${16 * 1024 * 1024 - 1}/${size}`,
-      `bytes ${16 * 1024 * 1024}-${size - 1}/${size}`,
+      `bytes 0-${512 * 1024 - 1}/${size}`,
+      `bytes ${size - 512 * 1024}-${size - 1}/${size}`,
+      `bytes ${512 * 1024}-${(8 * 1024 + 512) * 1024 - 1}/${size}`,
+      `bytes ${(8 * 1024 + 512) * 1024}-${size - 512 * 1024 - 1}/${size}`,
     ]);
   } finally {
     globalThis.fetch = original;
@@ -42,8 +181,8 @@ test("upload progress reports acknowledged bytes through the final chunk", async
   const id = "b".repeat(32);
   const progress: Array<{ uploadedBytes: number; totalBytes: number; chunk: number; elapsedSeconds: number }> = [];
   globalThis.fetch = async (input, init) => {
-    if (String(input).endsWith("/jobs") && init?.method === "POST") return Response.json({ id });
-    if (String(input).endsWith("/source")) return Response.json({ status: "uploading" }, { status: 202 });
+    if (String(input).endsWith("/jobs") && init?.method === "POST") return Response.json({ id, streamSource: true });
+    if (String(input).endsWith("/stream-source")) return Response.json({ status: "uploading" }, { status: 202 });
     if (String(input).endsWith("/result")) return Response.json({ frames: [] });
     return Response.json({ status: "done" });
   };
@@ -51,10 +190,50 @@ test("upload progress reports acknowledged bytes through the final chunk", async
     const size = 9 * 1024 * 1024;
     await analyzeUpload(new File([new Uint8Array(size)], "test.webm"), { sampleFps: 1 }, new AbortController().signal,
       () => {}, { retainJob: true, onUploadProgress: p => progress.push(p) });
-    expect(progress.map(p => p.uploadedBytes)).toEqual([0, 0, 8 * 1024 * 1024, 8 * 1024 * 1024, size]);
+    expect(progress.map(p => p.uploadedBytes)).toEqual([0, 0, 512 * 1024, 512 * 1024, 1024 * 1024, 1024 * 1024, size]);
     expect(progress.at(-1)?.totalBytes).toBe(size);
-    expect(progress.at(-1)?.chunk).toBe(2);
+    expect(progress.at(-1)?.chunk).toBe(3);
     expect(progress.every(p => p.elapsedSeconds >= 0)).toBe(true);
+  } finally { globalThis.fetch = original; }
+});
+
+test("a small video also has non-overlapping bootstrap ranges", async () => {
+  const original = globalThis.fetch;
+  const ranges: string[] = [];
+  const size = 2 * 1024 * 1024;
+  globalThis.fetch = async (input, init) => {
+    if (init?.method === "POST") return Response.json({ id: "8".repeat(32), streamSource: true });
+    if (init?.method === "PUT") {
+      ranges.push(new Headers(init.headers).get("Content-Range")!);
+      return Response.json({ status: "running" });
+    }
+    if (String(input).endsWith("/result")) return Response.json({ frames: [] });
+    return Response.json({ status: "done" });
+  };
+  try {
+    await analyzeUpload(new File([new Uint8Array(size)], "test.mp4"), { sampleFps: 1 },
+      new AbortController().signal, () => {}, { retainJob: true });
+    expect(ranges).toEqual([
+      `bytes 0-${512 * 1024 - 1}/${size}`,
+      `bytes ${size - 512 * 1024}-${size - 1}/${size}`,
+      `bytes ${512 * 1024}-${size - 512 * 1024 - 1}/${size}`,
+    ]);
+  } finally { globalThis.fetch = original; }
+});
+
+test("resume rejects a job whose upload was interrupted", async () => {
+  const original = globalThis.fetch;
+  const methods: string[] = [];
+  globalThis.fetch = async (_input, init) => {
+    methods.push(init?.method ?? "GET");
+    if (init?.method === "DELETE") return new Response(null, { status: 204 });
+    return Response.json({ status: "running", receivedBytes: 10, totalBytes: 100 });
+  };
+  try {
+    await expect(analyzeUpload(new File(["video"], "test.mp4"), { sampleFps: 1 },
+      new AbortController().signal, () => {}, { retainJob: true, resumeJobId: "7".repeat(32) }))
+      .rejects.toThrow("upload was incomplete");
+    expect(methods).toEqual(["GET", "DELETE"]);
   } finally { globalThis.fetch = original; }
 });
 
@@ -80,17 +259,17 @@ test("a failed chunk reports restart instructions, stops uploading and cleans up
   globalThis.fetch = async (input, init) => {
     const url = String(input);
     requests.push(`${init?.method} ${url}`);
-    if (init?.method === "POST") return Response.json({ id });
+    if (init?.method === "POST") return Response.json({ id, streamSource: true });
     if (init?.method === "DELETE") return new Response(null, { status: 204 });
     if (init?.method === "PUT") {
       puts++;
       return puts === 1 ? Response.json({ status: "uploading" }) : new Response("Bad gateway", { status: 502 });
     }
-    throw new Error("Must not poll after a failed upload");
+    return Response.json({ status: "uploading", totalBytes: 17 * 1024 * 1024, receivedRanges: [[0, 512 * 1024]] });
   };
   try {
     await expect(analyzeUpload(new File([new Uint8Array(17 * 1024 * 1024)], "test.webm"), { sampleFps: 1 },
-      new AbortController().signal, () => {})).rejects.toThrow("after 8.0 of 17.0 MiB received");
+      new AbortController().signal, () => {})).rejects.toThrow("after 0.5 of 17.0 MiB received");
     expect(puts).toBe(2);
     expect(requests.at(-1)).toBe(`DELETE /api/video-analysis/jobs/${id}`);
     expect(requests.some(r => r.includes("active-jobs"))).toBe(false);
@@ -103,8 +282,9 @@ test("Stop aborts an upload request and does not send the next chunk", async () 
   const controller = new AbortController();
   let puts = 0;
   globalThis.fetch = async (_input, init) => {
-    if (init?.method === "POST") return Response.json({ id });
+    if (init?.method === "POST") return Response.json({ id, streamSource: true });
     if (init?.method === "DELETE") return new Response(null, { status: 204 });
+    if (init?.method !== "PUT") return Response.json({ status: "uploading" });
     puts++;
     controller.abort(new DOMException("Stopped by operator", "AbortError"));
     expect(init?.signal?.aborted).toBe(true);
@@ -152,7 +332,7 @@ test("upload timeout gives a restart instruction without retrying the uncertain 
     ? AbortSignal.abort(new DOMException("Timed out", "TimeoutError")) : originalTimeout(ms));
   let puts = 0;
   globalThis.fetch = async (_input, init) => {
-    if (init?.method === "POST") return Response.json({ id: "f".repeat(32) });
+    if (init?.method === "POST") return Response.json({ id: "f".repeat(32), streamSource: true });
     if (init?.method === "DELETE") return new Response(null, { status: 204 });
     if (init?.method === undefined) return Response.json({ status: "uploading" });
     puts++;
@@ -171,17 +351,17 @@ test("a lost final upload response keeps the job when the server received the vi
   const id = "1".repeat(32);
   let puts = 0;
   globalThis.fetch = async (input, init) => {
-    if (init?.method === "POST") return Response.json({ id });
+    if (init?.method === "POST") return Response.json({ id, streamSource: true });
     if (init?.method === "PUT") {
       puts++;
       throw new TypeError("Connection reset");
     }
     if (String(input).endsWith("/result")) return Response.json({ frames: [1] });
-    if (String(input).endsWith(id)) return Response.json({ status: "done" });
+    if (String(input).endsWith(id)) return Response.json({ status: "done", totalBytes: 1, receivedRanges: [[0, 1]] });
     throw new Error(`Unexpected request: ${input}`);
   };
   try {
-    const result = await analyzeUpload(new File(["video"], "test.webm"), { sampleFps: 1 }, new AbortController().signal,
+    const result = await analyzeUpload(new File(["v"], "test.webm"), { sampleFps: 1 }, new AbortController().signal,
       () => {}, { retainJob: true });
     expect(result.id).toBe(id);
     expect(puts).toBe(1);
@@ -195,7 +375,7 @@ test("progress and a timed-out result body are retried without deleting the job"
   let reads = 0;
   const stages: string[] = [];
   globalThis.fetch = async (input, init) => {
-    if (init?.method === "POST") return Response.json({ id });
+    if (init?.method === "POST") return Response.json({ id, streamSource: true });
     if (init?.method === "PUT") return Response.json({ status: "running" });
     if (String(input).endsWith("/result")) {
       reads++;
@@ -226,7 +406,7 @@ test("after retries are exhausted Resume downloads the same job without reupload
   let reachable = false;
   globalThis.fetch = async (input, init) => {
     methods.push(init?.method ?? "GET");
-    if (init?.method === "POST") return Response.json({ id });
+    if (init?.method === "POST") return Response.json({ id, streamSource: true });
     if (init?.method === "PUT") return Response.json({ status: "running" });
     if (String(input).endsWith("/result")) {
       return reachable ? Response.json({ frames: [1] }) : new Response(null, { status: 504 });
@@ -235,7 +415,7 @@ test("after retries are exhausted Resume downloads the same job without reupload
     throw new Error(`Unexpected request: ${input}`);
   };
   try {
-    const file = new File(["video"], "test.webm");
+    const file = new File(["v"], "test.webm");
     const signal = new AbortController().signal;
     await expect(analyzeUpload(file, { sampleFps: 1 }, signal, () => {}, { retainJob: true }))
       .rejects.toThrow("Resume analysis to reconnect");

@@ -107,12 +107,48 @@ export async function uploadEventClip(id: string, clip: Blob) {
 export class ExpiredAnalysisVideo extends Error {}
 
 export async function saveAnalysisClip(id: string, jobId: string, clip: string) {
-  const response = await fetch(`./clips/${id}/analysis`, {
-    method: "POST", body: JSON.stringify({ jobId, clip }), headers: { "Content-Type": "application/json" },
-    signal: AbortSignal.timeout(210_000),
-  }).catch(() => { throw new Error("Saving the event video was interrupted. Retry saving the event videos."); });
+  let response: Response | undefined;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      response = await fetch(`./clips/${id}/analysis`, {
+        method: "POST", body: JSON.stringify({ jobId, clip }), headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(210_000),
+      });
+      if (attempt === 0 && [408, 502, 503, 504].includes(response.status)) {
+        await response.body?.cancel().catch(() => undefined);
+        continue;
+      }
+      break;
+    } catch {
+      if (attempt === 1) throw new Error("Saving the event video was interrupted. Retry saving the event videos.");
+    }
+  }
+  if (!response) throw new Error("Saving the event video was interrupted. Retry saving the event videos.");
   if (response.status === 410) throw new ExpiredAnalysisVideo((await mediaError(response)).message);
   await verifyEventClip(id, response);
+}
+
+/** Continue independent transfers and remember verified clips across retries. */
+export async function saveAnalysisClips(entries: Array<{ id: string; clip: string }>, jobId: string,
+  uploaded: Set<string>, onProgress?: (index: number, total: number) => void): Promise<void> {
+  const failures: Array<{ id: string; error: unknown }> = [];
+  for (const [index, entry] of entries.entries()) {
+    if (uploaded.has(entry.id)) continue;
+    onProgress?.(index + 1, entries.length);
+    try {
+      await saveAnalysisClip(entry.id, jobId, entry.clip);
+      uploaded.add(entry.id);
+    } catch (error) {
+      failures.push({ id: entry.id, error });
+    }
+  }
+  if (failures.length) {
+    const firstError = failures[0]!.error;
+    const detail = firstError instanceof Error ? firstError.message : "Video transfer failed.";
+    const message = `${uploaded.size} of ${entries.length} event videos saved; ${failures.length} failed. ${detail}`;
+    if (failures.every(({ error }) => error instanceof ExpiredAnalysisVideo)) throw new ExpiredAnalysisVideo(message);
+    throw new Error(message);
+  }
 }
 
 async function verifyEventClip(id: string, response: Response) {

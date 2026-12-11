@@ -42,7 +42,7 @@ files=(
   ./.dockerignore ./AGENTS.md ./README.md ./model-manifest.json ./docker-compose.yml ./Caddyfile ./yolov8n.pt ./yolov8n-pose.pt
   ./deploy/cpanel ./docs/workspace-storage.md
   ./backend/Dockerfile ./backend/requirements.txt ./backend/app.py ./backend/native_infer.py
-  ./backend/video_pipeline_api.py ./backend/member_capture_api.py ./backend/pipeline ./backend/static
+  ./backend/video_pipeline_api.py ./backend/streaming_source.py ./backend/member_capture_api.py ./backend/pipeline ./backend/static
   ./backend/settings.json ./backend/members.json
   ./console-build/package.json ./console-build/bun.lock ./console-build/local-packages
   ./console-build/client/build-local.mjs ./console-build/client/index.html ./console-build/client/src

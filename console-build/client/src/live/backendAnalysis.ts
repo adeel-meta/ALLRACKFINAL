@@ -4,6 +4,7 @@ import type { SlotBox } from "./physicalSlots";
 
 const path = "/api/video-analysis";
 const UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024;
+const BOOTSTRAP_CHUNK_BYTES = 512 * 1024;
 const UPLOAD_REQUEST_TIMEOUT_MS = 180_000;
 /** Matches `MAX_BYTES` in backend/video_pipeline_api.py and console upload limits. */
 export const MAX_ANALYSIS_SOURCE_BYTES = 1024 ** 3;
@@ -32,6 +33,13 @@ interface AnalysisStatus<T> {
   status: "created" | "uploading" | "running" | "stopping" | "done" | "failed" | "cancelled";
   progress?: Progress<T>;
   error?: string;
+  liveEvents?: PipelineOutput["events"];
+  liveLog?: string[];
+  receivedBytes?: number;
+  totalBytes?: number | null;
+  receivedRanges?: Array<[number, number]>;
+  reportReady?: boolean;
+  evidence?: { clips: Array<string | null>; errors: number[]; elapsedSeconds: number };
 }
 export interface UploadProgress {
   uploadedBytes: number;
@@ -187,7 +195,9 @@ export async function analyzeUpload<T extends { frames: unknown[] } = BackendRes
   config: AnalysisConfig, signal: AbortSignal,
   onProgress: (progress: Progress<T["frames"][number]>, jobId: string) => void | Promise<void>,
   options?: { retainJob?: boolean; resumeJobId?: string; onUploadProgress?: (progress: UploadProgress) => void;
-    onStage?: (message: string) => void }) {
+    onStage?: (message: string) => void;
+    onLiveUpdate?: (update: { events: PipelineOutput["events"]; log: string[] }) => void;
+    onReport?: (report: T) => void }) {
   const retainJob = options?.retainJob ?? false;
   if (file.size === 0) throw new Error("This video file is empty. Choose a playable video and run again.");
   if (file.size > MAX_ANALYSIS_SOURCE_BYTES) {
@@ -197,12 +207,15 @@ export async function analyzeUpload<T extends { frames: unknown[] } = BackendRes
   }
   signal.throwIfAborted();
   let id = options?.resumeJobId;
+  let streamSource = false;
   if (!id) {
     const created = await checked(await fetch(`${path}/jobs`, {
       method: "POST", body: JSON.stringify(config), headers: { "Content-Type": "application/json" },
       signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
     }));
-    ({ id } = await created.json());
+    const newJob = await created.json();
+    id = newJob.id;
+    streamSource = newJob.streamSource === true;
   }
   if (typeof id !== "string" || !/^[a-f0-9]{32}$/.test(id)) throw new Error("Invalid analysis job ID.");
   rememberAnalysisJobId(id);
@@ -210,76 +223,136 @@ export async function analyzeUpload<T extends { frames: unknown[] } = BackendRes
   let keepForReconnect = false;
   try {
     const job = `${path}/jobs/${id}`;
-    const readStatus = () => jobRead<AnalysisStatus<T["frames"][number]>>(job, id, "checking analysis progress", signal,
+    const work = new AbortController();
+    const workSignal = AbortSignal.any([signal, work.signal]);
+    const readStatus = () => jobRead<AnalysisStatus<T["frames"][number]>>(job, id, "checking analysis progress", workSignal,
       45_000, options?.onStage, response => response.json());
-    if (!options?.resumeJobId) {
-      // Show server-acknowledged bytes. Never retry a chunk whose response was
-      // lost: the server may already have appended it or started processing.
+    let uploadComplete = !!options?.resumeJobId;
+    let earlyReport: T | undefined;
+    let reportRequest: Promise<void> | undefined;
+    let finalEvidence: AnalysisStatus<T["frames"][number]>["evidence"];
+    const upload = async () => {
+      if (options?.resumeJobId) return;
+      // Send the head and tail first: many MP4 files store the index at the
+      // end. The intervening ranges then advance in presentation order.
+      const headEnd = streamSource ? Math.min(BOOTSTRAP_CHUNK_BYTES, Math.ceil(file.size / 4)) : 0;
+      const tailStart = Math.max(headEnd, file.size - headEnd);
+      const ranges: Array<[number, number]> = [];
+      if (headEnd) ranges.push([0, headEnd]);
+      if (tailStart < file.size) ranges.push([tailStart, file.size]);
+      for (let offset = headEnd; offset < tailStart; offset += UPLOAD_CHUNK_BYTES) {
+        ranges.push([offset, Math.min(offset + UPLOAD_CHUNK_BYTES, tailStart)]);
+      }
       const uploadStarted = performance.now();
       let uploadedBytes = 0;
       let chunk = 1;
-      const totalChunks = Math.ceil(file.size / UPLOAD_CHUNK_BYTES);
+      const totalChunks = ranges.length;
       const reportUpload = () => options?.onUploadProgress?.({ uploadedBytes, totalBytes: file.size,
         chunk, totalChunks, elapsedSeconds: (performance.now() - uploadStarted) / 1000 });
       reportUpload();
       const heartbeat = setInterval(reportUpload, 1000);
       try {
-        for (let offset = 0; offset < file.size; offset += UPLOAD_CHUNK_BYTES) {
-          signal.throwIfAborted();
-          const end = Math.min(offset + UPLOAD_CHUNK_BYTES, file.size);
-          chunk = Math.floor(offset / UPLOAD_CHUNK_BYTES) + 1;
+        for (const [index, [offset, end]] of ranges.entries()) {
+          workSignal.throwIfAborted();
+          chunk = index + 1;
           reportUpload();
           const timeout = AbortSignal.timeout(UPLOAD_REQUEST_TIMEOUT_MS);
           try {
-            await checked(await fetch(`${job}/source`, {
-              method: "PUT", body: file.slice(offset, end), signal: AbortSignal.any([signal, timeout]),
+            await checked(await fetch(`${job}/${streamSource ? "stream-source" : "source"}`, {
+              method: "PUT", body: file.slice(offset, end), signal: AbortSignal.any([workSignal, timeout]),
               headers: { "Content-Range": `bytes ${offset}-${end - 1}/${file.size}` },
             }));
           } catch (error) {
-            signal.throwIfAborted();
-            // The last chunk may be committed even when its response was lost.
-            const current = end === file.size ? await readStatus().catch(statusError => {
+            workSignal.throwIfAborted();
+            // A running job no longer proves that the upload finished.
+            const current = await readStatus().catch(statusError => {
               if (statusError instanceof AnalysisConnectionError) throw statusError;
               return null;
-            }) : null;
-            signal.throwIfAborted();
-            if (current?.status !== "running" && current?.status !== "done") {
+            });
+            workSignal.throwIfAborted();
+            const acknowledged = streamSource
+              ? current?.totalBytes === file.size && current.receivedRanges?.some(([start, stop]) => start <= offset && stop >= end)
+              : end === file.size && (current?.status === "running" || current?.status === "done");
+            if (!acknowledged) {
               if (current?.status === "failed") throw new Error(current.error || "Python analysis failed.");
               const reason = timeout.aborted ? "This chunk timed out after 3 minutes."
                 : error instanceof Error ? error.message : "The connection was interrupted.";
               throw new Error(`Video upload stopped after ${(uploadedBytes / 1024 ** 2).toFixed(1)} of ${(file.size / 1024 ** 2).toFixed(1)} MiB received. ${reason} Check your connection, then press Run to upload again from the beginning.`);
             }
           }
-          uploadedBytes = end;
+          uploadedBytes += end - offset;
           reportUpload();
         }
       } finally {
         clearInterval(heartbeat);
       }
-    }
-    let seen = 0;
-    while (true) {
-      signal.throwIfAborted();
-      const data = await readStatus();
-      if (data.progress && data.progress.done > seen) {
-        seen = data.progress.done;
-        // Never block polling on browser video seeks — a slow WebM seek must not freeze progress.
-        void Promise.resolve(onProgress(data.progress, id)).catch(() => undefined);
+      uploadComplete = true;
+    };
+    const poll = async () => {
+      let seen = 0;
+      while (true) {
+        workSignal.throwIfAborted();
+        const data = await readStatus();
+        if (data.liveEvents || data.liveLog) {
+          options?.onLiveUpdate?.({ events: data.liveEvents ?? [], log: data.liveLog ?? [] });
+        }
+        if (data.progress && data.progress.done > seen) {
+          seen = data.progress.done;
+          // Never block polling on browser video seeks — a slow WebM seek must not freeze progress.
+          void Promise.resolve(onProgress(data.progress, id)).catch(() => undefined);
+        }
+        if ((data.status === "running" || data.status === "failed") && data.reportReady && options?.onReport && !reportRequest) {
+          reportRequest = (async () => {
+            try {
+              const response = await checked(await fetch(`${job}/report`, {
+                signal: AbortSignal.any([workSignal, AbortSignal.timeout(30_000)]), cache: "no-store",
+              }));
+              const report = await response.json() as T;
+              workSignal.throwIfAborted();
+              earlyReport = report;
+              options.onReport?.(report);
+            } catch {
+              // The final result remains authoritative if this optional read fails.
+            }
+          })();
+        }
+        if (data.status === "done") { finalEvidence = data.evidence; break; }
+        if (data.status === "failed" && reportRequest) await reportRequest;
+        if (options?.resumeJobId && (data.status === "created"
+          || (data.totalBytes != null && data.receivedBytes != null && data.receivedBytes < data.totalBytes)
+          || (data.status === "uploading" && data.totalBytes == null))) {
+          throw new Error("The upload was incomplete. Run analysis again to upload a new copy.");
+        }
+        if (data.status === "stopping" || data.status === "cancelled") throw new Error("The server job was stopped.");
+        if (!["created", "uploading", "running"].includes(data.status)) throw new Error(data.error || "Analysis stopped.");
+        if (data.progress && data.progress.done >= data.progress.total) {
+          options?.onStage?.("Frames analyzed. Python is preparing the results and event videos…");
+        }
+        await pause(500, workSignal);
       }
-      if (data.status === "done") break;
-      if (data.status === "created" || data.status === "uploading") {
-        throw new Error("The final upload was incomplete. Run analysis again to upload a new copy.");
+    };
+    try {
+      await Promise.all([upload(), poll()]);
+    } catch (error) {
+      work.abort(error);
+      // A partially uploaded job cannot be resumed without the original uploader.
+      if (!uploadComplete && error instanceof AnalysisConnectionError) {
+        throw new Error("Connection lost during upload. Run analysis again to upload a new copy.");
       }
-      if (data.status === "stopping" || data.status === "cancelled") throw new Error("The server job was stopped.");
-      if (data.status !== "running") throw new Error(data.error || "Analysis stopped.");
-      if (data.progress && data.progress.done >= data.progress.total) {
-        options?.onStage?.("Frames analyzed. Python is preparing the results and event videos…");
-      }
-      await pause(500, signal);
+      throw error;
     }
     options?.onStage?.("Analysis complete. Downloading the results…");
-    const result = await jobRead<T>(`${job}/result`, id, "downloading analysis results", signal, 300_000,
-      options?.onStage, response => response.json());
+    if (reportRequest) await reportRequest;
+    const report = earlyReport as (T & { events?: Array<Record<string, unknown>> }) | undefined;
+    const manifest = finalEvidence;
+    const result = report && Array.isArray(report.events) && manifest && Array.isArray(manifest.clips)
+      && Array.isArray(manifest.errors) && Number.isFinite(manifest.elapsedSeconds)
+      && manifest.clips.length === report.events.length
+      ? { ...report, events: report.events.map((event, index) => ({ ...event,
+          ...(manifest.clips[index] ? { clip: manifest.clips[index] } : {}) })),
+          evidenceErrors: manifest.errors, elapsedSeconds: manifest.elapsedSeconds } as T
+      : await jobRead<T>(`${job}/result`, id, "downloading analysis results", signal, 300_000,
+        options?.onStage, response => response.json());
     completed = true;
     if (!retainJob) {
       await releaseAnalysis(id);

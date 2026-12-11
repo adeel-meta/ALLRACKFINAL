@@ -11,7 +11,7 @@ Recommended path: **Docker Compose on the server**, then put **Apache/nginx** (c
 | `frontend` (Bun) | Operator console UI + PostgreSQL-backed API |
 | `backend` (Python/FastAPI) | Video inference (FFmpeg, ONNX, Ultralytics) |
 | `postgres` | `allrack` database, schema `operator_console` |
-| `caddy` | Single local entrypoint on port **18082** (`/api/*` → backend, else → frontend) |
+| `caddy` | Entrypoint on port **18082**. `/api/video-analysis/*` goes through the signed-in operator console. Other `/api/*` requests go to Python. |
 
 ## 1. Build the upload package (on your PC)
 
@@ -144,7 +144,16 @@ bash deploy/cpanel/set-operator.sh adeel@allrack.io 'YourNewPassword'
 cd ~/all-rack
 # upload new tarball, extract over tree (keep .env and console-export/data)
 docker compose --profile postgres up -d --build
+docker compose up -d --no-deps --force-recreate caddy
 ```
+
+Check the analysis route without signing in. It should return `401` from the operator console. A Python `404` or a `200` from `/api/video-analysis/health` without signing in indicates that the public analysis routes are still bypassing the console.
+
+```bash
+curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18082/api/video-analysis/active-job
+```
+
+For a signed-in deployment check, run a CAM 04 clip with a known pickup or return and Fast scan off. Confirm the report appears in **Previous Runs**, the confirmed event appears in **Events**, and the event's video plays there after reloading the page.
 
 ## Troubleshooting
 

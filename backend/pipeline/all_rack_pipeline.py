@@ -1,5 +1,6 @@
 """Canonical CAM 04 video analysis used by the operator console and batch CLI."""
 from collections import Counter, defaultdict, deque
+from copy import deepcopy
 from dataclasses import dataclass, field
 from functools import lru_cache
 import json
@@ -8,6 +9,7 @@ import math
 from pathlib import Path
 import statistics
 import subprocess
+from tempfile import TemporaryFile
 import time
 from types import SimpleNamespace
 
@@ -197,9 +199,11 @@ def box_json(box, label, confidence):
     return dict(zip(('x0', 'y0', 'x1', 'y1', 'cls', 'conf'), (*box, label, confidence)))
 
 
-def probe(path):
-    data = json.loads(subprocess.check_output(['ffprobe', '-v', 'error', *INPUT, '-select_streams', 'v:0',
-        '-show_entries', 'stream=width,height:format=duration', '-of', 'json', str(path)], timeout=20))
+def probe(path, *, streaming=False):
+    input_options = ['-protocol_whitelist', 'http,tcp', '-format_whitelist', FORMATS] if streaming else INPUT
+    data = json.loads(subprocess.check_output(['ffprobe', '-v', 'error', *input_options, '-select_streams', 'v:0',
+        '-show_entries', 'stream=width,height:format=duration', '-of', 'json', str(path)],
+        timeout=None if streaming else 20))
     stream = data['streams'][0]
     width, height = stream['width'], stream['height']
     duration = float(data['format']['duration'])
@@ -664,9 +668,10 @@ class RackCrossingReview:
                     strength=min(confidence, old_conf)*abs(change)))
             self.recent.append((t, point, signed, confidence))
 
-    def events(self, frames, confirmed):
+    def events(self, frames, confirmed, *, appearance_cues=()):
         selected = []
-        candidates = self.candidates + self.start_cues + self.departure_cues + self.appearance_cues
+        candidates = [*self.candidates, *self.start_cues, *self.departure_cues,
+                      *self.appearance_cues, *appearance_cues]
         for candidate in sorted(candidates, key=lambda row: -row['strength']):
             if 'origin' in candidate:
                 origin, target = candidate['origin'], candidate['point']
@@ -951,13 +956,15 @@ def score(transitions, frames, tracks, grace):
 
 
 def _shutdown_subprocess(process, *, close_stdout=False):
-    if process is None or process.poll() is not None:
+    if process is None:
         return
     if close_stdout and process.stdout is not None:
         try:
             process.stdout.close()
         except OSError:
             pass
+    if process.poll() is not None:
+        return
     process.terminate()
     try:
         process.wait(timeout=2)
@@ -967,7 +974,7 @@ def _shutdown_subprocess(process, *, close_stdout=False):
 
 
 def encode_evidence(source, windows, destination, check_cancel):
-    command = ['ffmpeg', '-nostdin', '-v', 'error', '-n']
+    command = ['ffmpeg', '-nostdin', '-v', 'error', '-n', '-filter_threads', '1']
     for window in windows:
         command += ['-threads', '2', *INPUT, '-ss', str(window['start']), '-t',
                     str(window['end']-window['start']), '-i', str(source)]
@@ -980,18 +987,26 @@ def encode_evidence(source, windows, destination, check_cancel):
         command += ['-filter_complex_threads', '1', '-filter_complex', ';'.join(parts), '-map', '[v]']
     command += ['-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p',
                 '-movflags', '+faststart', '-threads', '2', str(destination)]
-    process = subprocess.Popen(command, stderr=subprocess.DEVNULL)
-    try:
-        while True:
-            check_cancel()
-            try:
-                if process.wait(timeout=.25) != 0:
-                    raise RuntimeError('FFmpeg could not create the event clip.')
+    duration = sum(window['end'] - window['start'] for window in windows)
+    deadline = time.monotonic() + max(180, 4 * duration)
+    with TemporaryFile() as errors:
+        process = subprocess.Popen(command, stderr=errors)
+        try:
+            while True:
+                check_cancel()
+                if time.monotonic() >= deadline:
+                    raise RuntimeError('FFmpeg timed out while creating the event clip.')
+                try:
+                    code = process.wait(timeout=.25)
+                except subprocess.TimeoutExpired:
+                    continue
+                if code:
+                    errors.seek(max(0, errors.tell() - 2000))
+                    detail = errors.read().decode(errors='replace').strip()
+                    raise RuntimeError(f'FFmpeg could not create the event clip (exit {code}): {detail}')
                 break
-            except subprocess.TimeoutExpired:
-                pass
-    finally:
-        _shutdown_subprocess(process)
+        finally:
+            _shutdown_subprocess(process)
 
 
 class VideoAnalysis:
@@ -1381,15 +1396,18 @@ class VideoAnalysis:
             self.add_position_changes(transitions, ordinary, source, end, check_cancel, diagnostics, position)
         return diagnostics
 
+    def position_changes(self, position):
+        for segment in visible_segments(self.appearance_reads[position['id']]):
+            yield observe_slot_changes(segment, SlotHistory(max(HOLD, self.config.holdSeconds)),
+                                       self.appearance_step)
+
     def add_position_changes(self, transitions, ordinary, source, end, check_cancel, diagnostics, position):
         box = self.appearance_view.box(position['box'])
         point = centre(box)
-        readings = self.appearance_reads[position['id']]
         neighbour_distance = 55 * self.appearance_view.width / 2560
         next_vacancy = 0
-        for segment in visible_segments(readings):
+        for changes in self.position_changes(position):
             vacancy = None
-            changes = observe_slot_changes(segment, SlotHistory(max(HOLD, self.config.holdSeconds)), self.appearance_step)
             for change in changes:
                 check_cancel()
                 diagnostics['changes'] += 1
@@ -1434,6 +1452,37 @@ class VideoAnalysis:
                     slot=None, item=None, point=point, crossing=True, trackId=tid,
                     evidence='slot-appearance-and-wrist', **attributes))
                 diagnostics['supportedInteractions'] += 1
+
+    def live_result(self):
+        """Return a provisional snapshot without changing final track scores.
+
+        Appearance and identity evidence can require later frames or a second
+        pass, so this snapshot must never be treated as the final ledger.
+        """
+        if not self.frames or self.config.equipmentOnly:
+            return dict(events=[], log=[])
+        transitions = align_slot_evidence(self.motion.events, self.flips, self.boxes)
+        tracks = deepcopy(self.tracks)
+        events = [event for event in score(transitions, self.frames, tracks, self.config.graceSeconds)
+                  if event['kind'] != 'PENDING']
+        appearance_cues = []
+        if self.appearance is not None:
+            for position in self.appearance['positions']:
+                point = centre(self.appearance_view.box(position['box']))
+                for changes in self.position_changes(position):
+                    for change in changes:
+                        previous = change.previous_visible_at
+                        if previous is not None and change.changed_at - previous <= 4:
+                            appearance_cues.append(dict(kind=change.kind, t=change.changed_at,
+                                confirmedAt=change.confirmed_at, point=point, strength=0, appearance=True))
+        events.extend(self.crossing_review.events(self.frames, events, appearance_cues=appearance_cues))
+        events.sort(key=lambda event: event['t'])
+        starts = sum(event['kind'] == 'TAKE' for event in self.motion.events)
+        return dict(events=events, log=[
+            f'{len(self.frames)} backend samples. {starts} carry starts and '
+            f'{len(self.motion.events) - starts} carry stops.',
+            'Live events are provisional and can change as more evidence arrives.',
+        ])
 
     def result(self, source=None, end=None, check_cancel=lambda: None):
         frames = self.frames
@@ -1519,21 +1568,25 @@ def render_sample(rgb, frame, physical_boxes, destination):
 
 
 def process_video(video_path, config=None, *, clip_dir=None, render_dir=None, progress=None,
-                  preview=None, check_cancel=lambda: None, member_recognition=None):
+                  preview=None, live=None, check_cancel=lambda: None, member_recognition=None,
+                  stream_url=None, wait_for_upload=lambda: None, report_ready=None):
     """Analyze presentation-clock samples. API and CLI share this entry point."""
     config = config or Config()
     source = Path(video_path).resolve(strict=True)
     started = time.monotonic()
-    width,height,duration = probe(source)
+    input_source = stream_url or source
+    width,height,duration = probe(input_source, streaming=True) if stream_url else probe(source)
     end = min(config.end or duration,duration)
     count = math.ceil((end-config.start)*config.sampleFps)
     if count <= 0:
         raise ValueError('The requested source window is empty.')
     state = VideoAnalysis(config,width,height,member_recognition)
+    last_live = 0.0
     if render_dir is not None:
         render_dir = Path(render_dir)
         render_dir.mkdir(parents=True,exist_ok=True)
-    cmd = ['ffmpeg','-nostdin','-v','error','-threads','2',*INPUT,'-ss',str(config.start),'-i',str(source),
+    input_options = ['-protocol_whitelist', 'http,tcp', '-format_whitelist', FORMATS] if stream_url else INPUT
+    cmd = ['ffmpeg','-nostdin','-v','error','-threads','2',*input_options,'-ss',str(config.start),'-i',str(input_source),
            '-an','-vf',f'fps={config.sampleFps * state.subsamples}:start_time=0:round=up:eof_action=pass',
            '-frames:v',str((count-1)*state.subsamples+1),
            '-threads','1','-pix_fmt','rgb24','-f','rawvideo','-']
@@ -1569,28 +1622,39 @@ def process_video(video_path, config=None, *, clip_dir=None, render_dir=None, pr
                 render_sample(frame, row, state.boxes, destination)
             if progress:
                 progress(row, i + 1, count, state.skipped, time.monotonic() - started)
+            if live and time.monotonic() - last_live >= 2:
+                live(state.live_result())
+                last_live = time.monotonic()
         if decoder.wait() != 0:
             raise RuntimeError('Video decoding failed.')
     finally:
         _shutdown_subprocess(decoder, close_stdout=True)
     if not state.frames:
         raise ValueError('The source contains no sampled frames.')
+    wait_for_upload()
     result = state.result(source, end, check_cancel)
     result.update(width=width,height=height,duration=duration,sampleFps=config.sampleFps,
                   graceSeconds=config.graceSeconds, skipped=state.skipped, personProbes=state.person_probes)
+    evidence = []
     if config.evidence and clip_dir is not None and not state.skipped:
-        clip_dir = Path(clip_dir)
-        clip_dir.mkdir(parents=True, exist_ok=True)
-        clips = {}
-        result['evidenceErrors'] = []
-        for index,event in enumerate(result['events']):
+        for index, event in enumerate(result['events']):
             if event['kind'] not in ('TAKE','RETURN','MISSING','INCONCLUSIVE'):
                 continue
             windows = event_windows(event,result['events'],end,config.graceSeconds)
             if not windows:
                 continue
-            key = tuple((w['start'],w['end']) for w in windows)
             event['windows'] = windows
+            evidence.append((index, event, windows))
+    result['elapsedSeconds'] = round(time.monotonic()-started,3)
+    if report_ready and evidence:
+        report_ready(result)
+    if evidence:
+        clip_dir = Path(clip_dir)
+        clip_dir.mkdir(parents=True, exist_ok=True)
+        clips = {}
+        result['evidenceErrors'] = []
+        for index, event, windows in evidence:
+            key = tuple((w['start'], w['end']) for w in windows)
             if key not in clips:
                 filename = f'event-{index}.mp4'
                 try:
@@ -1600,9 +1664,12 @@ def process_video(video_path, config=None, *, clip_dir=None, render_dir=None, pr
                 except Exception:
                     logging.exception('Could not encode evidence for event %s', index)
                     (clip_dir/filename).unlink(missing_ok=True)
-                    result['evidenceErrors'].append(index)
-                    continue
-                clips[key] = filename
-            event['clip'] = clips[key]
+                    clips[key] = None
+                else:
+                    clips[key] = filename
+            if clips[key] is None:
+                result['evidenceErrors'].append(index)
+            else:
+                event['clip'] = clips[key]
     result['elapsedSeconds'] = round(time.monotonic()-started,3)
     return result

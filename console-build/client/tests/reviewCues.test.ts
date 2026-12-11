@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { canSaveEvent, hasReviewClip, isReviewCue } from "../src/live/eventEvidence";
+import { canSaveEvent, hasEventEvidence, hasReviewClip, isReviewCue } from "../src/live/eventEvidence";
 import type { LiveEvent } from "../src/live/pipeline";
 
 function cue(suggestedKind: "TAKE" | "RETURN", extra: Partial<LiveEvent> = {}): LiveEvent {
@@ -38,4 +38,13 @@ test("generic inconclusive events are not mislabeled as possible actions", () =>
   expect(isReviewCue(generic)).toBe(false);
   expect(hasReviewClip(generic)).toBe(false);
   expect(canSaveEvent(generic)).toBe(false);
+});
+
+test("only confirmed proposals with both a source clip and windows are eligible for saving", () => {
+  const base = cue("TAKE", { kind: "TAKE", confirmed: true, suggestedKind: undefined });
+  const complete = { ...base, clip: "event-0.mp4", windows: [{ start: 10, end: 14 }] };
+  const missingClip = { ...base, windows: [{ start: 10, end: 14 }] };
+  const missingWindows = { ...base, clip: "event-2.mp4" };
+  const review = cue("RETURN", { clip: "event-3.mp4", windows: [{ start: 10, end: 14 }] });
+  expect([complete, missingClip, missingWindows, review].filter(hasEventEvidence)).toEqual([complete]);
 });

@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import shutil
 import tempfile
-from threading import Event, Lock
+from threading import Condition, Event, Lock
 import time
 from uuid import uuid4
 
@@ -30,13 +30,21 @@ class Job:
     member_gallery: dict = field(default_factory=dict)
     created: float = field(default_factory=time.monotonic)
     status: str = 'created'
+    report_ready: bool = False
+    evidence: dict | None = None
     cancelled: Event = field(default_factory=Event)
     progress: dict = field(default_factory=dict)
+    live: dict = field(default_factory=lambda: {'events': [], 'log': []})
     previews: OrderedDict[int, bytes] = field(default_factory=OrderedDict)
     error: str | None = None
     received_bytes: int = 0
     total_bytes: int | None = None
     writing: bool = False
+    streaming: bool = False
+    received_ranges: list = field(default_factory=list)
+    range_changed: Condition = field(default_factory=Condition)
+    upload_error: str | None = None
+    upload_activity: float = field(default_factory=time.monotonic)
 
 
 jobs = {}
@@ -69,6 +77,8 @@ def remove_expired_jobs():
 def request_stop(key, job):
     """Called with the job lock held. Keep the worker reserved through cancellation."""
     job.cancelled.set()
+    with job.range_changed:
+        job.range_changed.notify_all()
     if job.status in ('running', 'stopping'):
         job.status = 'stopping'
     else:
@@ -156,7 +166,7 @@ async def create(request: Request):
             discard(key, job)
         key = uuid4().hex
         jobs[key] = Job(Path(tempfile.mkdtemp(prefix='allrack-video-')), config, gallery)
-    return {'id': key}
+    return {'id': key, 'streamSource': True}
 
 
 def remember_preview(job, done, jpeg):
@@ -171,6 +181,7 @@ def remember_preview(job, done, jpeg):
 def run(job):
     from backend.pipeline.all_rack_pipeline import process_video
     from backend.pipeline.member_recognition import MemberRecognition
+    from backend.streaming_source import serve_source
 
     def check_cancel():
         if job.cancelled.is_set():
@@ -182,27 +193,61 @@ def run(job):
     def preview(done, jpeg):
         remember_preview(job, done, jpeg)
 
+    def live(snapshot):
+        job.live = snapshot
+
+    def publish_report(report):
+        check_cancel()
+        with (job.directory/'report.json').open('x') as file:
+            json.dump(report, file, separators=(',', ':'), allow_nan=False)
+        job.report_ready = True
+
     try:
         check_cancel()
         recognition = None if job.config.equipmentOnly else MemberRecognition(job.member_gallery)
-        result = process_video(job.directory/'source',job.config,clip_dir=job.directory/'clips',
-                               progress=progress,preview=preview,check_cancel=check_cancel,member_recognition=recognition)
+        options = dict(clip_dir=job.directory/'clips', progress=progress, preview=preview,
+                       live=live, report_ready=publish_report, check_cancel=check_cancel,
+                       member_recognition=recognition)
+        if job.streaming:
+            def wait_for_upload():
+                with job.range_changed:
+                    while job.received_bytes != job.total_bytes:
+                        check_cancel()
+                        if job.upload_error:
+                            raise RuntimeError(job.upload_error)
+                        if time.monotonic() - job.upload_activity > 180:
+                            raise RuntimeError('Video upload stalled.')
+                        job.range_changed.wait(timeout=1)
+            with serve_source(job) as url:
+                result = process_video(job.directory/'source', job.config, stream_url=url,
+                                       wait_for_upload=wait_for_upload, **options)
+        else:
+            result = process_video(job.directory/'source', job.config, **options)
         check_cancel()
         with (job.directory/'result.json').open('x') as file:
             json.dump(result,file,separators=(',',':'),allow_nan=False)
         with lock:
             check_cancel()
             job.created = time.monotonic()
+            if job.report_ready:
+                job.evidence = dict(clips=[event.get('clip') for event in result['events']],
+                                    errors=result.get('evidenceErrors', []), elapsedSeconds=result['elapsedSeconds'])
             job.status = 'done'
     except InterruptedError:
         job.status = 'cancelled'
     except Exception:
+        if job.cancelled.is_set():
+            job.status = 'cancelled'
+            return
         logging.exception('Python video job failed')
-        job.error = 'Video analysis failed. Check the local backend log.'
+        job.error = job.upload_error or ('The report is ready, but event videos could not be finalized.'
+                                         if job.report_ready else 'Video analysis failed. Check the backend log.')
         job.status = 'failed'
     finally:
         (job.directory/'source').unlink(missing_ok=True)
         job.created = time.monotonic()
+        with job.range_changed:
+            job.range_changed.notify_all()
         with lock:
             for key, current in list(jobs.items()):
                 if current is job:
@@ -269,10 +314,91 @@ async def source(key: str, request: Request):
         return {'status': 'running', 'received': job.received_bytes}
 
 
+@router.put('/jobs/{key}/stream-source', status_code=202)
+async def stream_source(key: str, request: Request):
+    """Accept non-overlapping ranges and start decoding after the first chunk."""
+    job = get_job(key)
+    match = re.fullmatch(r'bytes (\d+)-(\d+)/(\d+)', request.headers.get('content-range', ''))
+    if not match:
+        raise HTTPException(400, 'Invalid upload range.')
+    start, end, total = map(int, match.groups())
+    if start > end or end >= total or total > MAX_BYTES:
+        raise HTTPException(413 if total > MAX_BYTES else 400, 'Invalid video size or upload range.')
+    with lock:
+        if job.writing or job.status not in ('created', 'running') or (job.status == 'running' and not job.streaming):
+            raise HTTPException(409, 'Video upload is unavailable.')
+        if job.total_bytes is not None and total != job.total_bytes:
+            raise HTTPException(409, 'Video size changed during upload.')
+        if any(start < right and end + 1 > left for left, right in job.received_ranges):
+            raise HTTPException(409, 'Video upload range overlaps received data.')
+        if job.status == 'created' and start != 0:
+            raise HTTPException(409, 'The first upload range must start at zero.')
+        if any(other is not job and other.status in ACTIVE for other in jobs.values()):
+            raise HTTPException(409, 'A video job is already active.')
+        job.streaming = True
+        if job.status == 'created':
+            job.status = 'uploading'
+        job.total_bytes = total
+        job.writing = True
+        job.upload_activity = time.monotonic()
+    size = 0
+    try:
+        path = job.directory / 'source'
+        with path.open('r+b' if path.exists() else 'w+b') as file:
+            file.seek(start)
+            async for data in request.stream():
+                if job.cancelled.is_set() or job.status in FINISHED:
+                    raise HTTPException(409, 'Upload cancelled or analysis stopped.')
+                size += len(data)
+                if start + size > end + 1:
+                    raise HTTPException(413, 'Video exceeds declared upload range.')
+                file.write(data)
+                job.upload_activity = time.monotonic()
+            if size != end - start + 1:
+                raise HTTPException(400, 'Video upload is empty or incomplete.')
+            file.flush()
+        with lock:
+            if job.cancelled.is_set() or job.status in FINISHED:
+                raise HTTPException(409, 'Upload cancelled or analysis stopped.')
+            with job.range_changed:
+                merged = []
+                for left, right in sorted([*job.received_ranges, (start, end + 1)]):
+                    if merged and left == merged[-1][1]:
+                        merged[-1] = (merged[-1][0], right)
+                    else:
+                        merged.append((left, right))
+                job.received_ranges = merged
+                job.received_bytes += size
+                job.upload_activity = time.monotonic()
+                job.range_changed.notify_all()
+            if job.status == 'uploading':
+                job.status = 'running'
+                executor.submit(run, job)
+            return {'status': job.status, 'received': job.received_bytes}
+    except (ClientDisconnect, HTTPException, OSError) as error:
+        # The range was never committed; a running reader must not consume it.
+        if not job.cancelled.is_set() and job.status not in FINISHED:
+            job.upload_error = 'Video upload could not be saved.'
+            with job.range_changed:
+                job.range_changed.notify_all()
+            if job.status == 'uploading':
+                job.error = job.upload_error
+                job.status = 'failed'
+        if isinstance(error, HTTPException):
+            raise
+        raise HTTPException(400, 'Video upload could not be saved.') from error
+    finally:
+        job.writing = False
+
+
 @router.get('/jobs/{key}')
 async def status(key: str):
     job = get_job(key)
-    return dict(status=job.status, progress=job.progress, error=job.error)
+    live = job.live
+    return dict(status=job.status, progress=job.progress, error=job.error,
+                liveEvents=live['events'], liveLog=live['log'],
+                receivedBytes=job.received_bytes, totalBytes=job.total_bytes,
+                receivedRanges=job.received_ranges, reportReady=job.report_ready, evidence=job.evidence)
 
 
 @router.get('/jobs/{key}/preview/{done}')
@@ -301,6 +427,14 @@ async def result(key: str):
     if job.status != 'done':
         raise HTTPException(409,'Analysis results are unavailable.')
     return download(job.directory/'result.json','application/json')
+
+
+@router.get('/jobs/{key}/report')
+async def analysis_report(key: str):
+    job = get_job(key)
+    if not job.report_ready:
+        raise HTTPException(409, 'Analysis report is unavailable.')
+    return download(job.directory/'report.json', 'application/json')
 
 
 @router.get('/jobs/{key}/clips/{name}')
