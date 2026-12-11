@@ -1,4 +1,4 @@
-"""Exercise partial uploads with a real MP4 demuxer and decoder."""
+"""Exercise partial uploads with real MP4 and WebM decoders."""
 import asyncio
 from pathlib import Path
 import shutil
@@ -45,7 +45,15 @@ class StreamingUploadTests(TestCase):
                 self.assertFalse(thread.is_alive())
                 self.assertEqual(received, [b'abcdef'])
 
-    def test_decodes_before_middle_range_is_uploaded(self):
+    def test_mp4_decodes_before_middle_range_is_uploaded(self):
+        self.assert_partial_decode('mp4', '30', ['-c:v', 'mpeg4', '-q:v', '3'], 256 * 1024, 256 * 1024)
+
+    def test_webm_decodes_without_waiting_for_the_cues(self):
+        # A short tail leaves part of the WebM cues unavailable when FFmpeg opens the file.
+        self.assert_partial_decode('webm', '12', ['-c:v', 'libvpx', '-deadline', 'realtime', '-b:v', '500k'],
+                                   64 * 1024, 128)
+
+    def assert_partial_decode(self, extension, duration, encoding, head_bytes, tail_bytes):
         class Request:
             def __init__(self, data, start, end, total):
                 self.data = data
@@ -56,12 +64,12 @@ class StreamingUploadTests(TestCase):
 
         with TemporaryDirectory() as directory:
             root = Path(directory)
-            source = root / 'original.mp4'
+            source = root / f'original.{extension}'
             subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=10',
-                            '-t', '30', '-c:v', 'mpeg4', '-q:v', '3', str(source)], check=True)
+                            '-t', duration, *encoding, str(source)], check=True)
             data = source.read_bytes()
-            part = 256 * 1024
-            self.assertGreater(len(data), 3 * part)
+            tail_start = len(data) - tail_bytes
+            self.assertGreater(tail_start, head_bytes)
             work = root / 'job'
             work.mkdir()
             job = Job(work, Config(equipmentOnly=True, sampleFps=1, evidence=False))
@@ -101,11 +109,11 @@ class StreamingUploadTests(TestCase):
             try:
                 with patch('backend.pipeline.all_rack_pipeline.VideoAnalysis', FakeAnalysis), \
                      patch('backend.pipeline.all_rack_pipeline.process_video', side_effect=real_pipeline):
-                    send(0, part)
-                    send(len(data) - part, len(data))
+                    send(0, head_bytes)
+                    send(tail_start, len(data))
                     self.assertTrue(decoded.wait(15), f'No frame decoded before upload completed: {failure}')
                     self.assertLess(job.received_bytes, len(data))
-                    send(part, len(data) - part)
+                    send(head_bytes, tail_start)
                     deadline = time.monotonic() + 10
                     while job.status not in ('done', 'failed') and time.monotonic() < deadline:
                         time.sleep(.05)

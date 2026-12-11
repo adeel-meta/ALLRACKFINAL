@@ -17,6 +17,7 @@ import { runEngine, type Sample } from "./engine";
 import { VERIFIED_SEGMENT } from "./data/verifiedSegment";
 import { LONG_SEGMENT } from "./data/longSegment";
 import { removeMemberPhotos } from "./dbMaintenance";
+import { LIVE_PROPOSAL_NOTE } from "./analysisBackground";
 
 const settingsShape = z.object({
   graceSeconds: z.number(),
@@ -534,6 +535,9 @@ export const Actions = {
         const confirm = args.status === "confirmed";
         if (confirm && event.status !== "pending") {
           throw new Error("This event was already reviewed. Refresh the Event Log.");
+        }
+        if (confirm && event.source.endsWith(LIVE_PROPOSAL_NOTE)) {
+          throw new Error("The clip is available, but confirmation needs the completed analysis.");
         }
         if (confirm && event.source.startsWith("Live Lab") && !event.clip) {
           throw new Error("Review the saved video before confirming.");

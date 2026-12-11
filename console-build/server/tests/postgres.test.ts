@@ -1,7 +1,11 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { SQL } from "bun";
 import { eq } from "drizzle-orm";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Actions } from "../src/actions";
+import { finishBackgroundEvents, LIVE_PROPOSAL_NOTE, storeBackgroundEvent } from "../src/analysisBackground";
 import { openConsoleDatabase, schemaStatements } from "../src/postgres";
 import * as schema from "../src/schema";
 import type { Ctx } from "@hatch/space-sdk";
@@ -169,4 +173,46 @@ test("a face suggestion survives a retry but needs explicit member verification"
     events: [{ ...event, suggestedMemberId: member.id }] });
   const [withdrawn] = await db.select().from(schema.events).where(eq(schema.events.id, later.ids[0]!));
   expect(withdrawn?.suggestedMemberId).toBeNull();
+});
+
+test("background evidence attaches before publication and finalizes the same ledger event", async () => {
+  const clips = await mkdtemp(join(tmpdir(), "allrack-background-test-"));
+  const meta = { runKey: crypto.randomUUID(), videoName: "background-fixture.mp4" };
+  const early = { liveKey: "same-source-interaction", kind: "RETURN" as const, t: 15, trackId: 2,
+    points: 1, scored: true, clip: "live-abcdef.mp4", windows: [{ start: 10, end: 21 }] };
+  const reply = (bytes: string) => new Response(bytes, { headers: { "Content-Length": String(bytes.length) } });
+  const events = async () => (await db.select().from(schema.events)).filter(e => e.source.includes(meta.videoName));
+  try {
+    await expect(storeBackgroundEvent(db, clips, 1000, meta, early, reply("not a video file"), false)).rejects.toThrow("not an MP4");
+    expect(await events()).toHaveLength(0);
+    await Promise.all([1, 2].map(() => storeBackgroundEvent(db, clips, 1000, meta, early, reply("0000ftyp0000early"), false)));
+    const [record] = await events();
+    expect(await events()).toHaveLength(1);
+    expect(record?.pts).toBe(0);
+    expect(record?.status).toBe("pending");
+    expect(record?.source).toEndWith(LIVE_PROPOSAL_NOTE);
+    expect(await Bun.file(join(clips, record!.clip)).text()).toBe("0000ftyp0000early");
+    await expect(action("setEventStatus", { eventId: record!.id, status: "confirmed" })).rejects.toThrow("completed analysis");
+
+    const final = { ...early, clip: "event-0.mp4", windows: [{ start: 9, end: 24 }] };
+    await storeBackgroundEvent(db, clips, 1000, meta, final, reply("0000ftyp0000final"), true);
+    const [complete] = await events();
+    expect(await events()).toHaveLength(1);
+    expect(complete?.id).toBe(record?.id);
+    expect(complete?.pts).toBe(1);
+    expect(complete?.source).not.toContain(LIVE_PROPOSAL_NOTE);
+    expect(await Bun.file(join(clips, complete!.clip)).text()).toBe("0000ftyp0000final");
+    expect(await action("getEventClipSource", { eventId: complete!.id })).toEqual({ videoName: meta.videoName, windows: final.windows });
+
+    const interrupted = { ...early, liveKey: "interrupted-interaction", t: 33 };
+    await storeBackgroundEvent(db, clips, 1000, meta, interrupted, reply("0000ftyp0000early"), false);
+    await finishBackgroundEvents(db, meta, new Set());
+    const retained = (await events()).find(e => e.id !== complete!.id);
+    expect(retained?.source).toContain("final confirmation is unavailable");
+    expect(retained?.pts).toBe(0);
+    expect(await Bun.file(join(clips, retained!.clip)).text()).toBe("0000ftyp0000early");
+    await expect(action("setEventStatus", { eventId: retained!.id, status: "confirmed" })).resolves.toEqual({ ok: true });
+  } finally {
+    await rm(clips, { recursive: true });
+  }
 });

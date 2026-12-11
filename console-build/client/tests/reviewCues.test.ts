@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { canSaveEvent, hasEventEvidence, hasReviewClip, isReviewCue } from "../src/live/eventEvidence";
+import { canSaveEvent, eventClipRevision, hasEventEvidence, hasReviewClip, isReviewCue } from "../src/live/eventEvidence";
 import type { LiveEvent } from "../src/live/pipeline";
 
 function cue(suggestedKind: "TAKE" | "RETURN", extra: Partial<LiveEvent> = {}): LiveEvent {
@@ -7,6 +7,13 @@ function cue(suggestedKind: "TAKE" | "RETURN", extra: Partial<LiveEvent> = {}): 
     from: 32, to: 32, slot: null, trackId: 4, takeId: null, durationSec: null,
     points: 0, scored: false, confirmed: false, carryTime: 12, note: "Review carrying evidence", ...extra };
 }
+
+test("event video revision changes when live evidence is finalized or its window changes", () => {
+  const live = { clipStart: 1, clipEnd: 4, source: "Live Lab · Live evidence; run in progress" };
+  expect(eventClipRevision(live, 0)).not.toBe(eventClipRevision({ ...live, source: "Live Lab · final" }, 0));
+  expect(eventClipRevision(live, 0)).not.toBe(eventClipRevision({ ...live, clipEnd: 8 }, 0));
+  expect(eventClipRevision(live, 0)).not.toBe(eventClipRevision(live, 1));
+});
 
 test("possible TAKE and RETURN clips remain reviewable without becoming ledger proposals", () => {
   const events = [cue("TAKE", { clip: "possible-take.mp4", windows: [{ start: 8, end: 16 }] }),

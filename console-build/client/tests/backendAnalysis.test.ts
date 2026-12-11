@@ -1,6 +1,27 @@
 import { expect, spyOn, test } from "bun:test";
 import { activeAnalysis, analysisPreview, analyzeUpload, stopActiveAnalysis } from "../src/live/backendAnalysis";
 
+test("older services rejecting background metadata use browser persistence", async () => {
+  const original = globalThis.fetch;
+  const id = "a".repeat(32);
+  const requests: unknown[] = [];
+  globalThis.fetch = async (input, init) => {
+    if (init?.method === "POST") {
+      requests.push(JSON.parse(String(init.body)));
+      return requests.length === 1 ? Response.json({ detail: "Invalid configuration" }, { status: 422 }) : Response.json({ id });
+    }
+    if (init?.method === "PUT") return Response.json({ status: "running" });
+    if (String(input).endsWith("/result")) return Response.json({ frames: [] });
+    return Response.json({ status: "done" });
+  };
+  try {
+    const result = await analyzeUpload(new File(["v"], "test.mp4"), { sampleFps: 1 },
+      new AbortController().signal, () => {}, { retainJob: true, background: { runKey: "key", videoName: "test.mp4" } });
+    expect(requests).toEqual([{ sampleFps: 1, background: { runKey: "key", videoName: "test.mp4" } }, { sampleFps: 1 }]);
+    expect(result.backgroundEvents).toBe(false);
+  } finally { globalThis.fetch = original; }
+});
+
 test("publishes the report before evidence and merges the final manifest", async () => {
   const original = globalThis.fetch;
   const id = "6".repeat(32);
@@ -294,6 +315,30 @@ test("Stop aborts an upload request and does not send the next chunk", async () 
     await expect(analyzeUpload(new File([new Uint8Array(9 * 1024 * 1024)], "test.webm"), { sampleFps: 1 },
       controller.signal, () => {})).rejects.toThrow("Stopped by operator");
     expect(puts).toBe(1);
+  } finally { globalThis.fetch = original; }
+});
+
+test("Stop explicitly cancels a server-owned background job", async () => {
+  const original = globalThis.fetch;
+  const id = "a".repeat(32);
+  const controller = new AbortController();
+  const requests: string[] = [];
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    requests.push(`${init?.method ?? "GET"} ${url}`);
+    if (init?.method === "POST") return Response.json({ id, backgroundEvents: true });
+    if (init?.method === "DELETE") return Response.json({ stopped: true });
+    if (init?.method === "PUT") {
+      controller.abort(new DOMException("Stopped", "AbortError"));
+      throw init.signal?.reason;
+    }
+    return Response.json({ status: "running" });
+  };
+  try {
+    await expect(analyzeUpload(new File(["v"], "test.mp4"), { sampleFps: 1 }, controller.signal, () => {},
+      { background: { runKey: "key", videoName: "test.mp4" }, retainJob: true })).rejects.toThrow("Stopped");
+    expect(requests).toContain(`DELETE /api/video-analysis/active-job/${id}`);
+    expect(requests).not.toContain(`DELETE /api/video-analysis/jobs/${id}`);
   } finally { globalThis.fetch = original; }
 });
 

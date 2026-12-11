@@ -153,7 +153,7 @@ Check the analysis route without signing in. It should return `401` from the ope
 curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18082/api/video-analysis/active-job
 ```
 
-For a signed-in deployment check, run a CAM 04 clip with a known pickup or return and Fast scan off. Confirm the report appears in **Previous Runs**, the confirmed event appears in **Events**, and the event's video plays there after reloading the page.
+For a signed-in deployment check, run a CAM 04 clip with a known pickup or return and Fast scan off. Switch to **Events** while the run is still active. A pickup or return with enough evidence should appear with a playable clip before the full report. After the run, confirm the report appears in **Previous Runs** and the final video plays from the same event row after reloading the page.
 
 ## Troubleshooting
 

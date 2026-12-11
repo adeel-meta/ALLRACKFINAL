@@ -26,8 +26,8 @@ __export(exports_schema, {
 });
 
 // server-local.ts
-import { chmodSync, existsSync as existsSync2, mkdirSync, renameSync, unlinkSync as unlinkSync2 } from "fs";
-import { resolve as resolve3, sep } from "path";
+import { chmodSync, existsSync as existsSync3, mkdirSync, renameSync as renameSync2, unlinkSync as unlinkSync3 } from "fs";
+import { resolve as resolve4, sep } from "path";
 
 // server/src/postgres.ts
 var {SQL: SQL3 } = globalThis.Bun;
@@ -10229,6 +10229,306 @@ function clipsDir(dataDir) {
   return resolve(dataDir, "clips");
 }
 
+// server/src/analysisBackground.ts
+import { createHash } from "crypto";
+import { existsSync as existsSync2, linkSync, renameSync, unlinkSync as unlinkSync2 } from "fs";
+import { resolve as resolve2 } from "path";
+var WATCH_INTERVAL = 1000;
+var JOB_TIMEOUT = 24 * 60 * 60000;
+var RETRY_WINDOW = 2 * 60000;
+var LIVE_PROPOSAL_NOTE = " \xB7 Live evidence; run in progress";
+var backgroundMetadata = object({
+  runKey: string2().uuid(),
+  videoName: string2().trim().min(1).max(200)
+});
+var videoTime = number2().min(0).max(86400);
+var eventShape = object({
+  liveKey: string2().min(1).max(256),
+  kind: _enum(["TAKE", "RETURN", "MISSING"]),
+  t: videoTime,
+  trackId: number2().int().nullable().optional(),
+  slot: number2().int().min(0).max(31).nullable().optional(),
+  identity: string2().max(32).nullable().optional(),
+  takeId: number2().int().positive().nullable().optional(),
+  carryTime: videoTime.nullable().optional(),
+  durationSec: number2().min(0).max(86400).nullable().optional(),
+  points: number2().int().min(-10).max(10).default(0),
+  scored: boolean3().default(false),
+  suggestedMemberId: number2().int().positive().nullable().optional(),
+  windows: array(object({ start: videoTime, end: videoTime }).refine((w) => w.start < w.end)).min(1).max(2).optional(),
+  clip: string2().regex(/^(?:live-[a-f0-9]+|event-\d+)\.mp4$/).optional()
+});
+var proposalsShape = object({
+  status: _enum(["created", "uploading", "running", "stopping", "done", "failed", "cancelled"]),
+  events: array(unknown()),
+  reportReady: boolean3()
+});
+var clipClock = (time) => `${String(Math.floor(time / 60)).padStart(2, "0")}:${String(Math.floor(time % 60)).padStart(2, "0")}`;
+function reportArgs(meta, config, report) {
+  return {
+    runKey: meta.runKey,
+    sourceName: `Live Lab \xB7 ${meta.videoName} \xB7 00:00\u2013${clipClock(report.duration)}`.slice(0, 200),
+    videoName: meta.videoName,
+    rackFull: config.rackFull ?? 32,
+    holdSeconds: config.holdSeconds ?? 10,
+    graceSeconds: config.graceSeconds ?? 300,
+    sampleCount: report.frames.length,
+    durationSec: Math.round(report.duration * 10) / 10,
+    rawTransitions: report.rawTransitions,
+    heldTransitions: report.heldTransitions,
+    scoredPlus: report.scoredPlus,
+    scoredMinus: report.scoredMinus,
+    inconclusive: report.inconclusiveCount + report.unconfirmedCount,
+    pending: report.pendingCount,
+    netPoints: report.netPoints,
+    events: report.events.map(({ t, kind, label, from, to, durationSec, points, scored, note }) => ({ t, kind, label, from, to, durationSec, points, scored, note }))
+  };
+}
+async function readJson(response) {
+  if (!response?.ok) {
+    await response?.body?.cancel().catch(() => {});
+    throw new Error("Python analysis status could not be read.");
+  }
+  return response.json();
+}
+function startBackgroundAnalysis(jobId, meta, config, deps) {
+  const state = { saving: true, runId: null, savedEvents: 0, error: null };
+  const job = `/api/video-analysis/jobs/${jobId}`;
+  const done = (async () => {
+    const expires = Date.now() + JOB_TIMEOUT;
+    const revisions = new Map;
+    const wait = deps.wait ?? Bun.sleep;
+    let terminalAt;
+    let unavailableSince;
+    try {
+      while (Date.now() < expires) {
+        let snapshot;
+        try {
+          const response = await deps.get(`${job}/proposals`);
+          if (response?.status === 404) {
+            await response.body?.cancel().catch(() => {});
+            await deps.finishEvents(new Set);
+            state.error = null;
+            return;
+          }
+          snapshot = proposalsShape.parse(await readJson(response));
+          unavailableSince = undefined;
+        } catch {
+          unavailableSince ??= Date.now();
+          if (Date.now() - unavailableSince >= RETRY_WINDOW)
+            throw new Error("Background analysis status could not be read.");
+          await wait(WATCH_INTERVAL);
+          continue;
+        }
+        const final = snapshot.status === "done";
+        const terminal = final || snapshot.status === "failed" || snapshot.status === "cancelled";
+        if (terminal)
+          terminalAt ??= Date.now();
+        let failure = null;
+        const finalKeys = new Set;
+        for (const item of snapshot.events) {
+          const parsed = eventShape.safeParse(item);
+          if (!parsed.success) {
+            failure = "A proposed event was invalid and could not be saved.";
+            continue;
+          }
+          const event = parsed.data;
+          finalKeys.add(event.liveKey);
+          if (!event.windows || !event.clip)
+            continue;
+          if (!final && (snapshot.status !== "running" || event.kind === "MISSING"))
+            continue;
+          const revision = `${snapshot.status}:${event.clip}`;
+          if (revisions.get(event.liveKey) === revision)
+            continue;
+          try {
+            const clip = await deps.get(`${job}/clips/${event.clip}`);
+            if (!clip?.ok) {
+              await clip?.body?.cancel().catch(() => {});
+              throw new Error("The event clip could not be fetched.");
+            }
+            await deps.saveEvent(event, clip, final);
+            revisions.set(event.liveKey, revision);
+            state.savedEvents = revisions.size;
+          } catch (error) {
+            console.error(`Could not save background event for job ${jobId}`, error);
+            failure = "Some event clips could not be saved.";
+          }
+        }
+        if (state.runId == null && (snapshot.reportReady || final)) {
+          try {
+            const read = (path) => deps.get(`${job}/${path}`).then(readJson);
+            const report = snapshot.reportReady ? await read("report").catch((error) => {
+              if (final)
+                return read("result");
+              throw error;
+            }) : await read("result");
+            state.runId = await deps.saveReport(reportArgs(meta, config, report));
+          } catch (error) {
+            console.error(`Could not save background report for job ${jobId}`, error);
+            failure ??= "The analysis report could not be saved.";
+          }
+        }
+        const finalRetryExpired = terminalAt !== undefined && Date.now() - terminalAt >= RETRY_WINDOW;
+        if (terminal && (!final || !failure || finalRetryExpired)) {
+          try {
+            await deps.finishEvents(final ? finalKeys : new Set);
+          } catch (error) {
+            console.error(`Could not reconcile background events for job ${jobId}`, error);
+            failure ??= "The background events could not be finalized.";
+          }
+        }
+        state.error = failure;
+        if (terminal && (!failure || finalRetryExpired))
+          return;
+        await wait(WATCH_INTERVAL);
+      }
+      throw new Error("The background save expired.");
+    } catch (error) {
+      state.error = error instanceof Error ? error.message : "The background save failed.";
+      try {
+        await deps.finishEvents(new Set);
+      } catch (finalizeError) {
+        console.error(`Could not clear provisional state for job ${jobId}`, finalizeError);
+      }
+    } finally {
+      state.saving = false;
+    }
+  })();
+  return { state, done };
+}
+function remove(path) {
+  if (path)
+    try {
+      unlinkSync2(path);
+    } catch {}
+}
+var batchPrefix = (runKey) => `background:${runKey}:`;
+var batchKey = (runKey, eventKey) => batchPrefix(runKey) + createHash("sha256").update(eventKey).digest("hex");
+async function storeBackgroundEvent(db, clips, limit, meta, event, response, final) {
+  const length = Number(response.headers.get("content-length"));
+  if (!Number.isSafeInteger(length) || length < 12 || length > limit) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error("The clip did not declare a usable size.");
+  }
+  if (!event.clip || !event.windows?.length)
+    throw new Error("No source video is attached to this proposal.");
+  const windows = event.windows;
+  const stage = resolve2(clips, `.${crypto.randomUUID()}.upload`);
+  let path;
+  let backup;
+  let moved = false;
+  try {
+    if (await Bun.write(stage, response) !== length)
+      throw new Error("The event video transfer was incomplete.");
+    const signature = new Uint8Array(await Bun.file(stage).slice(4, 8).arrayBuffer());
+    if (String.fromCharCode(...signature) !== "ftyp")
+      throw new Error("The analysis clip is not an MP4.");
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(842019)`);
+      const requestId = batchKey(meta.runKey, event.liveKey);
+      const [batch] = await tx.select().from(liveEventBatches).where(eq(liveEventBatches.requestId, requestId)).limit(1);
+      let id;
+      let prior;
+      if (batch) {
+        [id] = JSON.parse(batch.idsJson);
+        [prior] = await tx.select().from(events).where(eq(events.id, id)).for("update");
+        if (!prior || prior.status !== "pending" || prior.verifiedMemberId !== null)
+          return;
+        const previous = JSON.parse(batch.payload);
+        if (previous.final || previous.clip === event.clip && !final) {
+          const actual = Bun.file(resolve2(clips, `${id}.mp4`));
+          if (await actual.exists() && actual.size > 0)
+            return;
+        }
+      } else {
+        const [highest] = await tx.select({
+          number: sql`max(case
+          when ${events.id} ~ '^EV-[0-9]{1,12}$' then substring(${events.id} from 4)::bigint end)`
+        }).from(events);
+        id = `EV-${Math.max(2481, Number(highest?.number ?? 0)) + 1}`;
+      }
+      const filename = `${id}.mp4`;
+      path = resolve2(clips, filename);
+      if (existsSync2(path)) {
+        backup = `${stage}.old`;
+        linkSync(path, backup);
+      }
+      renameSync(stage, path);
+      moved = true;
+      const type = event.kind === "TAKE" ? "take" : event.kind === "RETURN" ? "return" : "missing";
+      const points = final && event.kind !== "TAKE" && event.scored ? event.points : 0;
+      const update = {
+        timeLabel: clipClock(event.t),
+        equip: `dumbbell \xB7 CAM 04 \xB7 Slot ${event.slot != null ? event.slot + 1 : "unknown"}`,
+        pts: points,
+        type,
+        dur: event.durationSec != null ? `${Math.floor(event.durationSec / 60)} min ${String(Math.floor(event.durationSec % 60)).padStart(2, "0")} s` : "Awaiting return",
+        clip: filename,
+        clipStart: windows[0].start,
+        clipEnd: windows[windows.length - 1].end,
+        source: `Live Lab output, pending frame verification \xB7 ${meta.videoName}${event.takeId ? ` \xB7 Take #${event.takeId} in this run` : ""} \xB7 Source excerpts ${windows.map((w) => `${clipClock(w.start)}\u2013${clipClock(w.end)}`).join(", ")}${!final ? LIVE_PROPOSAL_NOTE : ""}`
+      };
+      const payload = JSON.stringify({
+        videoName: meta.videoName,
+        liveKey: event.liveKey,
+        clip: event.clip,
+        final,
+        events: [{ windows, clipStart: update.clipStart, clipEnd: update.clipEnd }]
+      });
+      const candidate = final && event.trackId != null && event.suggestedMemberId != null ? (await tx.select().from(members).where(and(eq(members.id, event.suggestedMemberId), eq(members.faceEnrolled, true), eq(members.trackAcross, true), eq(members.scoringEnabled, true))).for("share"))[0] : undefined;
+      const suggestedMemberId = candidate && (candidate.photoFront || candidate.photoRight || candidate.photoLeft) ? candidate.id : null;
+      if (prior) {
+        await tx.update(events).set({ ...update, suggestedMemberId }).where(eq(events.id, id));
+        await tx.update(liveEventBatches).set({ payload }).where(eq(liveEventBatches.requestId, requestId));
+      } else {
+        await tx.insert(events).values({
+          ...update,
+          id,
+          suggestedMemberId,
+          status: "pending",
+          conf: 0,
+          img: "",
+          zone: "Dumbbell Rack Area",
+          memberName: event.trackId == null ? "Person needs review \xB7 Live Lab" : `${event.identity ? event.identity + " \xB7 " : ""}Track ${event.trackId} \xB7 Live Lab`
+        });
+        await tx.insert(liveEventBatches).values({ requestId, payload, idsJson: JSON.stringify([id]) });
+      }
+    });
+  } catch (error) {
+    if (moved && path) {
+      if (backup) {
+        renameSync(backup, path);
+        backup = undefined;
+      } else
+        remove(path);
+    }
+    throw error;
+  } finally {
+    remove(stage);
+    remove(backup);
+  }
+}
+async function finishBackgroundEvents(db, meta, finalKeys) {
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(842019)`);
+    const prefix = batchPrefix(meta.runKey);
+    const batches = await tx.select().from(liveEventBatches).where(sql`left(${liveEventBatches.requestId}, ${prefix.length}) = ${prefix}`);
+    for (const batch of batches) {
+      const payload = JSON.parse(batch.payload);
+      if (payload.final || payload.unmatched)
+        continue;
+      const [id] = JSON.parse(batch.idsJson);
+      const note = finalKeys.has(payload.liveKey) ? " \xB7 Only the initial source excerpt was saved; review before scoring" : " \xB7 Live proposal needs review; final confirmation is unavailable";
+      await tx.update(events).set({
+        pts: 0,
+        source: sql`replace(${events.source}, ${LIVE_PROPOSAL_NOTE}, ${note})`
+      }).where(and(eq(events.id, id), eq(events.status, "pending")));
+      await tx.update(liveEventBatches).set({ payload: JSON.stringify({ ...payload, unmatched: true }) }).where(eq(liveEventBatches.requestId, batch.requestId));
+    }
+  });
+}
+
 // server/src/actions.ts
 var settingsShape = object({
   graceSeconds: number2(),
@@ -10265,7 +10565,7 @@ var memberShape = object({
   scoringEnabled: boolean3(),
   showOnLed: boolean3()
 });
-var eventShape = object({
+var eventShape2 = object({
   id: string2(),
   timeLabel: string2(),
   verifiedMemberId: number2().nullable(),
@@ -10403,7 +10703,7 @@ var stateResponse = object({
   seeded: boolean3(),
   settings: settingsShape.nullable(),
   members: array(memberShape),
-  events: array(eventShape),
+  events: array(eventShape2),
   ledger: ledgerSummary,
   daily: array(dailyShape),
   evalRuns: array(evalRunSummaryShape)
@@ -10531,10 +10831,10 @@ var Actions = {
       offset: number2().int().min(0).default(0),
       limit: number2().int().min(1).max(200).default(50),
       search: string2().trim().max(160).default(""),
-      type: eventShape.shape.type.optional(),
-      status: eventShape.shape.status.optional()
+      type: eventShape2.shape.type.optional(),
+      status: eventShape2.shape.status.optional()
     }),
-    response: object({ events: array(eventShape), matched: number2() }),
+    response: object({ events: array(eventShape2), matched: number2() }),
     async handler(ctx, args) {
       const db = ctx.db();
       const e = events;
@@ -10722,6 +11022,9 @@ var Actions = {
         const confirm = args.status === "confirmed";
         if (confirm && event.status !== "pending") {
           throw new Error("This event was already reviewed. Refresh the Event Log.");
+        }
+        if (confirm && event.source.endsWith(LIVE_PROPOSAL_NOTE)) {
+          throw new Error("The clip is available, but confirmation needs the completed analysis.");
         }
         if (confirm && event.source.startsWith("Live Lab") && !event.clip) {
           throw new Error("Review the saved video before confirming.");
@@ -11118,13 +11421,13 @@ var Actions = {
 };
 
 // server/src/operatorSession.ts
-import { createHash, timingSafeEqual } from "crypto";
+import { createHash as createHash2, timingSafeEqual } from "crypto";
 var COOKIE = "allrack_session";
 var MAX_AGE = 12 * 60 * 60;
 var sessions = new Map;
 var password = process.env.ALLRACK_OPERATOR_PASSWORD?.trim() || undefined;
 var configuredEmail = process.env.ALLRACK_OPERATOR_EMAIL?.trim().toLowerCase() || undefined;
-var digest = (value) => createHash("sha256").update(value).digest();
+var digest = (value) => createHash2("sha256").update(value).digest();
 function isOperator(request) {
   const token = request.headers.get("cookie")?.split(";").map((value) => value.trim()).find((value) => value.startsWith(COOKIE + "="))?.slice(COOKIE.length + 1);
   if (!token)
@@ -11201,7 +11504,7 @@ var sources = new Map;
 function error(message, status = 400) {
   return Response.json({ error: message }, { status });
 }
-async function remove(id, source) {
+async function remove2(id, source) {
   if (source.busy > 0)
     return false;
   sources.delete(id);
@@ -11225,7 +11528,7 @@ async function evictIdleSources(keep = MAX_SOURCES - 1) {
     }
     if (!oldest)
       break;
-    await remove(oldest.id, oldest.source);
+    await remove2(oldest.id, oldest.source);
   }
 }
 async function resetAllSources() {
@@ -11240,7 +11543,7 @@ var cleanupTimer = setInterval(() => {
   const cutoff = Date.now() - TTL_MS;
   for (const [id, source] of sources) {
     if (source.touched < cutoff)
-      remove(id, source).catch(console.error);
+      remove2(id, source).catch(console.error);
   }
 }, 60000);
 cleanupTimer.unref();
@@ -11421,7 +11724,7 @@ async function localMedia(req, url, enabled) {
   if (req.method === "DELETE" && !mode) {
     if (source.busy)
       return error("Media is still in use.", 409);
-    await remove(match[1], source);
+    await remove2(match[1], source);
     return new Response(null, { status: 204 });
   }
   if (req.method === "GET" && mode === "samples") {
@@ -11542,14 +11845,14 @@ function portraitDimensions(bytes) {
 
 // server/src/memberPortraits.ts
 import { lstatSync, readdirSync as readdirSync2 } from "fs";
-import { resolve as resolve2 } from "path";
+import { resolve as resolve3 } from "path";
 var portraitColumn = (pose) => pose === "front" ? "photoFront" : pose === "right" ? "photoRight" : "photoLeft";
 var PORTRAIT_FILE = /^(front|right|left)-[a-f0-9-]{36}\.jpg$/;
 function portraitMtime(directory, filename, pose) {
   if (!filename.startsWith(`${pose}-`) || !PORTRAIT_FILE.test(filename))
     return null;
   try {
-    const info = lstatSync(resolve2(directory, filename));
+    const info = lstatSync(resolve3(directory, filename));
     return info.isFile() ? info.mtimeMs : null;
   } catch (error) {
     if (["ENOENT", "ENOTDIR"].includes(error.code ?? ""))
@@ -11558,7 +11861,7 @@ function portraitMtime(directory, filename, pose) {
   }
 }
 function findMemberPortrait(root, member, pose) {
-  const directory = resolve2(root, String(member.id));
+  const directory = resolve3(root, String(member.id));
   const stored = member[portraitColumn(pose)];
   if (portraitMtime(directory, stored, pose) !== null)
     return stored;
@@ -11620,13 +11923,14 @@ async function localApi(request, url) {
 // server-local.ts
 var PORT = Number(process.env.CONSOLE_PORT ?? 8130);
 var ROOT = import.meta.dir;
-var EXPORT_DIR = existsSync2(resolve3(ROOT, "dist/index.html")) ? ROOT : resolve3(ROOT, "../console-export");
-var DIST_DIR = resolve3(EXPORT_DIR, "dist");
-var DATA_DIR = process.env.CONSOLE_DATA_DIR ? resolve3(ROOT, process.env.CONSOLE_DATA_DIR) : resolve3(EXPORT_DIR, "data");
+var EXPORT_DIR = existsSync3(resolve4(ROOT, "dist/index.html")) ? ROOT : resolve4(ROOT, "../console-export");
+var DIST_DIR = resolve4(EXPORT_DIR, "dist");
+var DATA_DIR = process.env.CONSOLE_DATA_DIR ? resolve4(ROOT, process.env.CONSOLE_DATA_DIR) : resolve4(EXPORT_DIR, "data");
 var CLIPS_DIR = clipsDir(DATA_DIR);
-var MEMBER_PHOTOS_DIR = resolve3(DATA_DIR, "member-photos");
+var MEMBER_PHOTOS_DIR = resolve4(DATA_DIR, "member-photos");
 var MAX_CLIP_BYTES = 80 * 1024 * 1024;
 var MAX_MEMBER_PHOTOS_BYTES = 6 * 1024 * 1024;
+var backgroundJobs = new Map;
 mkdirSync(DATA_DIR, { recursive: true });
 mkdirSync(CLIPS_DIR, { recursive: true });
 mkdirSync(MEMBER_PHOTOS_DIR, { recursive: true, mode: 448 });
@@ -11712,9 +12016,14 @@ async function startVideoAnalysis(req, url) {
   if (!Number.isSafeInteger(size) || size < 1 || size > 1024 * 1024) {
     return Response.json({ error: "Invalid analysis configuration size." }, { status: 400 });
   }
-  const config = await req.json().catch(() => null);
-  if (!config || typeof config !== "object" || Array.isArray(config)) {
+  const body = await req.json().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
     return Response.json({ error: "Invalid analysis configuration." }, { status: 400 });
+  }
+  const { background, liveEvidence: _liveEvidence, ...config } = body;
+  const requested = background === undefined ? null : backgroundMetadata.safeParse(background);
+  if (requested && (!requested.success || config.equipmentOnly === true)) {
+    return Response.json({ error: "Invalid background rack analysis settings." }, { status: 400 });
   }
   const gallery = [];
   if (config.equipmentOnly !== true) {
@@ -11727,13 +12036,66 @@ async function startVideoAnalysis(req, url) {
   }
   const headers = new Headers(req.headers);
   headers.delete("content-length");
-  const forwarded = new Request(req.url, {
+  const create = (enableBackground) => localApi(new Request(req.url, {
     method: "POST",
     headers,
-    body: JSON.stringify({ ...config, memberGallery: gallery }),
+    body: JSON.stringify({ ...config, memberGallery: gallery, ...enableBackground ? { liveEvidence: true } : {} }),
     signal: req.signal
+  }), url);
+  let response = await create(requested !== null);
+  if (requested?.success && response?.status === 422) {
+    await response.body?.cancel().catch(() => {});
+    response = await create(false);
+  }
+  if (!requested?.success || !response?.ok)
+    return response;
+  const creation = await response.json().catch(() => null);
+  if (!creation || typeof creation.id !== "string" || !/^[a-f0-9]{32}$/.test(creation.id)) {
+    return Response.json({ error: "Python returned an invalid job receipt." }, { status: 502 });
+  }
+  if (creation.backgroundEvents !== true)
+    return Response.json(creation, { status: response.status });
+  const jobId = creation.id;
+  const meta = requested.data;
+  for (const [id, job] of backgroundJobs) {
+    if (job.finishedAt !== undefined && Date.now() - job.finishedAt > 2 * 60 * 60000)
+      backgroundJobs.delete(id);
+  }
+  const watcher = startBackgroundAnalysis(jobId, meta, config, {
+    get: (path) => {
+      const endpoint = new URL(path, url);
+      return localApi(new Request(endpoint, { signal: AbortSignal.timeout(30000) }), endpoint);
+    },
+    saveReport: async (args) => {
+      const result = await dispatch("saveLiveRun", args);
+      const data = result.body;
+      if (result.status !== 200 || typeof data.data?.runId !== "number")
+        throw new Error(data.error ?? "No saved report ID.");
+      return data.data.runId;
+    },
+    saveEvent: (event, clip, final) => storeBackgroundEvent(db, CLIPS_DIR, MAX_CLIP_BYTES, meta, event, clip, final),
+    finishEvents: (keys) => finishBackgroundEvents(db, meta, keys)
   });
-  return localApi(forwarded, url);
+  const job = { state: watcher.state };
+  backgroundJobs.set(jobId, job);
+  watcher.done.then(() => {
+    job.finishedAt = Date.now();
+  });
+  return Response.json({ ...creation, backgroundSave: job.state }, { status: response.status });
+}
+async function handleVideoAnalysis(req, url) {
+  if (req.method === "POST" && url.pathname === "/api/video-analysis/jobs")
+    return startVideoAnalysis(req, url);
+  const id = /^\/api\/video-analysis\/jobs\/([a-f0-9]{32})$/.exec(url.pathname)?.[1];
+  const job = id ? backgroundJobs.get(id) : undefined;
+  if (job?.state.saving && req.method === "DELETE") {
+    return Response.json({ ok: true, backgroundEvents: true }, { status: 202 });
+  }
+  const response = await localApi(req, url);
+  if (job && req.method === "GET" && response?.ok) {
+    return Response.json({ ...await response.json(), backgroundEvents: true, backgroundSave: job.state }, { headers: { "Cache-Control": "no-store" } });
+  }
+  return response;
 }
 async function handleMemberPhotos(req, url) {
   if (url.pathname === "/member-photos/health") {
@@ -11751,7 +12113,7 @@ async function handleMemberPhotos(req, url) {
     const filename = await resolvePortraitFilename(member, pose);
     if (!filename)
       return new Response("Portrait unavailable", { status: 404 });
-    const file = Bun.file(resolve3(MEMBER_PHOTOS_DIR, String(id), filename));
+    const file = Bun.file(resolve4(MEMBER_PHOTOS_DIR, String(id), filename));
     if (!await file.exists())
       return new Response("Portrait unavailable", { status: 404 });
     const headers = { "Content-Type": "image/jpeg", "Content-Length": String(file.size), "Cache-Control": "private, no-store" };
@@ -11803,14 +12165,14 @@ async function handleMemberPhotos(req, url) {
       return Response.json({ error: `The ${key} portrait is not a valid high-resolution JPEG.` }, { status: 400 });
     images.push(bytes);
   }
-  const directory = resolve3(MEMBER_PHOTOS_DIR, String(id));
+  const directory = resolve4(MEMBER_PHOTOS_DIR, String(id));
   mkdirSync(directory, { recursive: true, mode: 448 });
   chmodSync(directory, 448);
   const filenames = poses.map((p) => `${p}-${crypto.randomUUID()}.jpg`);
   const written = [];
   try {
     for (let i = 0;i < poses.length; i++) {
-      const path = resolve3(directory, filenames[i]);
+      const path = resolve4(directory, filenames[i]);
       if (await Bun.write(path, images[i]) !== images[i].byteLength)
         throw new Error("Incomplete portrait write.");
       written.push(path);
@@ -11826,7 +12188,7 @@ async function handleMemberPhotos(req, url) {
   } catch {
     for (const path of written)
       try {
-        unlinkSync2(path);
+        unlinkSync3(path);
       } catch {}
     return Response.json({ error: "Could not save the portraits. Retry without adding another member." }, { status: 500 });
   }
@@ -11866,7 +12228,7 @@ async function handleAnalysisClipCopy(req, url, id) {
   if (!event)
     return Response.json({ error: "Event not found." }, { status: 404 });
   if (event.clip === `${id}.mp4` || event.clip === `${id}.webm`) {
-    const file = Bun.file(resolve3(CLIPS_DIR, event.clip));
+    const file = Bun.file(resolve4(CLIPS_DIR, event.clip));
     if (await file.exists() && file.size > 0) {
       return Response.json({ ok: true, clip: event.clip, bytes: file.size });
     }
@@ -11900,19 +12262,19 @@ async function storeEventClip(id, buf) {
   if (!webm && !mp4)
     return Response.json({ error: "Invalid WebM or MP4 video" }, { status: 400 });
   const fname = `${id}.${mp4 ? "mp4" : "webm"}`;
-  const temporary = resolve3(CLIPS_DIR, `.${id}-${crypto.randomUUID()}.upload`);
+  const temporary = resolve4(CLIPS_DIR, `.${id}-${crypto.randomUUID()}.upload`);
   try {
     const written = await Bun.write(temporary, buf);
     if (written !== buf.byteLength)
       throw new Error("Incomplete video write");
-    renameSync(temporary, resolve3(CLIPS_DIR, fname));
+    renameSync2(temporary, resolve4(CLIPS_DIR, fname));
     await db.update(events).set({ clip: fname }).where(eq(events.id, id));
     return Response.json({ ok: true, clip: fname, bytes: written });
   } catch {
     return Response.json({ error: "Could not store the event video. Retry the upload." }, { status: 500 });
   } finally {
     try {
-      unlinkSync2(temporary);
+      unlinkSync3(temporary);
     } catch {}
   }
 }
@@ -11924,7 +12286,7 @@ async function handleClipGet(req, url) {
   const [event] = await db.select({ clip: events.clip }).from(events).where(eq(events.id, id)).limit(1);
   if (event?.clip !== name)
     return new Response("Event video is not available", { status: 404 });
-  return serveRangedFile(req, Bun.file(resolve3(CLIPS_DIR, name)), name.endsWith(".mp4") ? "video/mp4" : "video/webm");
+  return serveRangedFile(req, Bun.file(resolve4(CLIPS_DIR, name)), name.endsWith(".mp4") ? "video/mp4" : "video/webm");
 }
 async function serveRangedFile(req, file, type) {
   if (!await file.exists())
@@ -11959,7 +12321,7 @@ async function serveRangedFile(req, file, type) {
 }
 function serveStatic(pathname) {
   const rel = pathname === "/" ? "/index.html" : pathname;
-  const resolved = resolve3(DIST_DIR, `.${rel}`);
+  const resolved = resolve4(DIST_DIR, `.${rel}`);
   if (resolved !== DIST_DIR && !resolved.startsWith(DIST_DIR + sep)) {
     return null;
   }
@@ -11996,7 +12358,7 @@ try {
         if (!sameOrigin(req, url))
           return new Response("Forbidden", { status: 403 });
         server.timeout(req, 0);
-        const response = url.pathname === "/api/video-analysis/jobs" && req.method === "POST" ? await startVideoAnalysis(req, url) : await localApi(req, url);
+        const response = await handleVideoAnalysis(req, url);
         return response ?? new Response("Backend unavailable", { status: 502 });
       }
       if (Number(req.headers.get("content-length")) > MAX_CLIP_BYTES) {
@@ -12034,7 +12396,7 @@ try {
       if (file && await file.exists()) {
         return new Response(file);
       }
-      return new Response(Bun.file(resolve3(DIST_DIR, "index.html")));
+      return new Response(Bun.file(resolve4(DIST_DIR, "index.html")));
     }
   });
 } catch (err) {

@@ -228,7 +228,7 @@ def pose_model(model_path):
 
 
 def verify_wrist_contact(source, change, box, approach, source_bounds, check_cancel, *,
-                         view=None, grips=(), contact_rate=CONTACT_RATE, sequential_grips=False):
+                         view=None, grips=(), contact_rate=CONTACT_RATE, sequential_grips=False, source_offset=0):
     """Search only the short visibility gap around a confirmed slot change."""
     from .all_rack_pipeline import Config, INPUT, PERSON_CONF, ROOT, VideoAnalysis, _shutdown_subprocess
 
@@ -254,7 +254,7 @@ def verify_wrist_contact(source, change, box, approach, source_bounds, check_can
                     f'crop={width}:{height}:{left}:{top}:exact=1')
     analysis = VideoAnalysis(Config(sampleFps=contact_rate), w, h)
     decoder = subprocess.Popen(['ffmpeg', '-nostdin', '-v', 'error', '-threads', '2', *INPUT,
-        '-ss', str(start), '-i', str(source), '-an', '-vf', video_filter, '-frames:v', str(count),
+        '-ss', str(start-source_offset), '-i', str(source), '-an', '-vf', video_filter, '-frames:v', str(count),
         '-threads', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'], stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL)
     wrist_samples = []

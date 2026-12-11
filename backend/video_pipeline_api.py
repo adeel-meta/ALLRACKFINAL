@@ -32,6 +32,7 @@ class Job:
     status: str = 'created'
     report_ready: bool = False
     evidence: dict | None = None
+    proposals: dict = field(default_factory=dict)
     cancelled: Event = field(default_factory=Event)
     progress: dict = field(default_factory=dict)
     live: dict = field(default_factory=lambda: {'events': [], 'log': []})
@@ -166,7 +167,7 @@ async def create(request: Request):
             discard(key, job)
         key = uuid4().hex
         jobs[key] = Job(Path(tempfile.mkdtemp(prefix='allrack-video-')), config, gallery)
-    return {'id': key, 'streamSource': True}
+    return {'id': key, 'streamSource': True, 'backgroundEvents': config.liveEvidence and not config.equipmentOnly}
 
 
 def remember_preview(job, done, jpeg):
@@ -196,6 +197,11 @@ def run(job):
     def live(snapshot):
         job.live = snapshot
 
+    def publish_clip(event):
+        with lock:
+            check_cancel()
+            job.proposals[event['liveKey']] = event
+
     def publish_report(report):
         check_cancel()
         with (job.directory/'report.json').open('x') as file:
@@ -207,7 +213,7 @@ def run(job):
         recognition = None if job.config.equipmentOnly else MemberRecognition(job.member_gallery)
         options = dict(clip_dir=job.directory/'clips', progress=progress, preview=preview,
                        live=live, report_ready=publish_report, check_cancel=check_cancel,
-                       member_recognition=recognition)
+                       live_evidence=publish_clip, member_recognition=recognition)
         if job.streaming:
             def wait_for_upload():
                 with job.range_changed:
@@ -232,6 +238,17 @@ def run(job):
             if job.report_ready:
                 job.evidence = dict(clips=[event.get('clip') for event in result['events']],
                                     errors=result.get('evidenceErrors', []), elapsedSeconds=result['elapsedSeconds'])
+            if job.config.liveEvidence:
+                final = {}
+                for event in result['events']:
+                    key = event.get('liveKey')
+                    if not key or not event.get('confirmed') or event['kind'] not in ('TAKE', 'RETURN', 'MISSING'):
+                        continue
+                    early = job.proposals.get(key)
+                    if not event.get('clip') and early:
+                        event = dict(event, clip=early['clip'], windows=early['windows'])
+                    final[key] = event
+                job.proposals = final
             job.status = 'done'
     except InterruptedError:
         job.status = 'cancelled'
@@ -437,10 +454,19 @@ async def analysis_report(key: str):
     return download(job.directory/'report.json', 'application/json')
 
 
+@router.get('/jobs/{key}/proposals')
+async def proposals(key: str):
+    job = get_job(key)
+    with lock:
+        return dict(status=job.status, events=list(job.proposals.values()), reportReady=job.report_ready)
+
+
 @router.get('/jobs/{key}/clips/{name}')
 async def clip(key: str, name: str):
     job = get_job(key)
-    if job.status != 'done' or not re.fullmatch(r'event-[0-9]+\.mp4', name):
+    live = re.fullmatch(r'live-[0-9a-f]{24}\.mp4', name)
+    completed = job.status == 'done' and re.fullmatch(r'event-[0-9]+\.mp4', name)
+    if not live and not completed:
         raise HTTPException(404,'Event clip not found.')
     path = job.directory/'clips'/name
     if not path.is_file():

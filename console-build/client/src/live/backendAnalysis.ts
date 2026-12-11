@@ -40,7 +40,9 @@ interface AnalysisStatus<T> {
   receivedRanges?: Array<[number, number]>;
   reportReady?: boolean;
   evidence?: { clips: Array<string | null>; errors: number[]; elapsedSeconds: number };
+  backgroundSave?: BackgroundSave;
 }
+export interface BackgroundSave { saving: boolean; runId: number | null; savedEvents: number; error: string | null }
 export interface UploadProgress {
   uploadedBytes: number;
   totalBytes: number;
@@ -197,7 +199,10 @@ export async function analyzeUpload<T extends { frames: unknown[] } = BackendRes
   options?: { retainJob?: boolean; resumeJobId?: string; onUploadProgress?: (progress: UploadProgress) => void;
     onStage?: (message: string) => void;
     onLiveUpdate?: (update: { events: PipelineOutput["events"]; log: string[] }) => void;
-    onReport?: (report: T) => void }) {
+    onReport?: (report: T) => void;
+    background?: { runKey: string; videoName: string };
+    onJob?: (job: { id: string; backgroundEvents: boolean }) => void;
+    onBackgroundSave?: (save: BackgroundSave) => void }) {
   const retainJob = options?.retainJob ?? false;
   if (file.size === 0) throw new Error("This video file is empty. Choose a playable video and run again.");
   if (file.size > MAX_ANALYSIS_SOURCE_BYTES) {
@@ -208,19 +213,31 @@ export async function analyzeUpload<T extends { frames: unknown[] } = BackendRes
   signal.throwIfAborted();
   let id = options?.resumeJobId;
   let streamSource = false;
+  let backgroundEvents = false;
   if (!id) {
-    const created = await checked(await fetch(`${path}/jobs`, {
-      method: "POST", body: JSON.stringify(config), headers: { "Content-Type": "application/json" },
-      signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
-    }));
+    const createJob = (withBackground: boolean) => fetch(`${path}/jobs`, {
+      method: "POST", body: JSON.stringify({ ...config, ...(withBackground && options?.background ? { background: options.background } : {}) }),
+      headers: { "Content-Type": "application/json" }, signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
+    });
+    let response = await createJob(!!options?.background);
+    // Older Python services reject unknown job fields. A 422 is a validation
+    // failure before job creation, so retry without optional metadata.
+    if (options?.background && response.status === 422) {
+      await response.body?.cancel().catch(() => undefined);
+      response = await createJob(false);
+    }
+    const created = await checked(response);
     const newJob = await created.json();
     id = newJob.id;
     streamSource = newJob.streamSource === true;
+    backgroundEvents = newJob.backgroundEvents === true;
   }
   if (typeof id !== "string" || !/^[a-f0-9]{32}$/.test(id)) throw new Error("Invalid analysis job ID.");
+  options?.onJob?.({ id, backgroundEvents });
   rememberAnalysisJobId(id);
   let completed = false;
   let keepForReconnect = false;
+  let uploadFinished = !!options?.resumeJobId;
   try {
     const job = `${path}/jobs/${id}`;
     const work = new AbortController();
@@ -287,12 +304,14 @@ export async function analyzeUpload<T extends { frames: unknown[] } = BackendRes
         clearInterval(heartbeat);
       }
       uploadComplete = true;
+      uploadFinished = true;
     };
     const poll = async () => {
       let seen = 0;
       while (true) {
         workSignal.throwIfAborted();
         const data = await readStatus();
+        if (data.backgroundSave) options?.onBackgroundSave?.(data.backgroundSave);
         if (data.liveEvents || data.liveLog) {
           options?.onLiveUpdate?.({ events: data.liveEvents ?? [], log: data.liveLog ?? [] });
         }
@@ -356,14 +375,15 @@ export async function analyzeUpload<T extends { frames: unknown[] } = BackendRes
     completed = true;
     if (!retainJob) {
       await releaseAnalysis(id);
-      return { id: null, result };
+      return { id: null, result, backgroundEvents };
     }
-    return { id, result };
+    return { id, result, backgroundEvents };
   } catch (error) {
     keepForReconnect = retainJob && error instanceof AnalysisConnectionError && !signal.aborted;
     throw error;
   } finally {
-    if (!completed && !keepForReconnect) void releaseAnalysis(id);
+    if (!completed && backgroundEvents && (signal.aborted || !uploadFinished)) void stopActiveAnalysis(id);
+    else if (!completed && !keepForReconnect && !backgroundEvents) void releaseAnalysis(id);
   }
 }
 

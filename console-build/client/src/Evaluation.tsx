@@ -3,7 +3,8 @@ import { buildMarkedAss } from "./live/markedAss";
 import { readReferences, referenceKey, slotPatch, type EmptyReferences } from "./live/slotVisibility";
 import { scaleSlotBoxes, validSlotBoxes, type SlotBox } from "./live/physicalSlots";
 import { canSaveEvent, hasEventEvidence, hasReviewClip, isReviewCue } from "./live/eventEvidence";
-import { AnalysisConnectionError, activeAnalysis, analysisClip, analysisHealth, analysisPreview, analyzeUpload, cam04Calibration, isRememberedAnalysis, releaseAnalysis, stopActiveAnalysis, type AnalysisConfig, type UploadProgress } from "./live/backendAnalysis";
+import { AnalysisConnectionError, activeAnalysis, analysisClip, analysisHealth, analysisPreview, cam04Calibration, isRememberedAnalysis, releaseAnalysis, stopActiveAnalysis, type AnalysisConfig, type BackgroundSave, type UploadProgress } from "./live/backendAnalysis";
+import { activeRackTask, clearFinishedRackTask, startRackTask, subscribeRackTask, type RackReport, type RackTask } from "./live/backgroundAnalysis";
 import { CAM04_OVERRIDE_KEY, cameraOverride, parseCameraProfile } from './live/cameraCalibration';
 import { encodeMedia, ExpiredAnalysisVideo, releaseSource, saveAnalysisClips, stageSource } from "./live/media";
 import { recordMarkedVideo, seekVideo } from "./live/videoPlayback";
@@ -301,6 +302,7 @@ export function Evaluation({ state }: { state: State }) {
     }
     analysisIdRef.current = null;
     setBackendJobActive(false);
+    if (activeRackTask()?.id === id && activeRackTask()?.backgroundEvents) return;
     await releaseAnalysis(id);
     void queryClient.invalidateQueries({ queryKey: ACTIVE_ANALYSIS_QUERY });
   }, [queryClient]);
@@ -399,7 +401,6 @@ export function Evaluation({ state }: { state: State }) {
   // kept so the page can estimate a window's cost BEFORE the operator
   // commits to it — the number that was missing when a 2-minute
   // window silently meant a 15-minute wait.
-  const paceRef = useRef<number | null>(null);
   const [lastPace, setLastPace] = useState<number | null>(null);
   const [liveFrame, setLiveFrame] = useState<FrameResult | null>(null);
   const [output, setOutput] = useState<PipelineOutput | null>(null);
@@ -430,6 +431,12 @@ export function Evaluation({ state }: { state: State }) {
   const eventSaveRef = useRef<EventSave | null>(null);
   const savingEvidenceRef = useRef(false);
   const mountedRef = useRef(false);
+  const legacyReportRef = useRef<((report: RackReport) => void) | null>(null);
+  const [serverOwnsPersistence, setServerOwnsPersistence] = useState(false);
+  const [backgroundSave, setBackgroundSave] = useState<BackgroundSave | undefined>();
+  const taskUpdateRef = useRef<(task: RackTask) => void>(() => {});
+  const taskReportRef = useRef<RackReport | undefined>(undefined);
+  const taskPreviewRef = useRef(0);
   const [compare, setCompare] = useState<CsvCompare | null>(null);
   const csvRef = useRef<HTMLInputElement>(null);
 
@@ -437,9 +444,8 @@ export function Evaluation({ state }: { state: State }) {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      runAbortRef.current?.abort();
       exportAbortRef.current?.abort();
-      if (analysisIdRef.current && !savingEvidenceRef.current) void releaseAnalysis(analysisIdRef.current);
+      if (analysisIdRef.current && !activeRackTask() && !savingEvidenceRef.current) void releaseAnalysis(analysisIdRef.current);
       const id = mediaSourceRef.current;
       if (id && !savingEvidenceRef.current) void releaseSource(id);
     };
@@ -448,6 +454,68 @@ export function Evaluation({ state }: { state: State }) {
   useEffect(() => () => {
     if (videoUrl) URL.revokeObjectURL(videoUrl);
   }, [videoUrl]);
+
+  taskUpdateRef.current = (task) => {
+    if (sourceFileRef.current !== task.file) {
+      sourceFileRef.current = task.file;
+      setVideoUrl(URL.createObjectURL(task.file));
+      setVideoName(task.file.name);
+      setVideoMeta(task.meta);
+      runSlotsRef.current = task.config.slotBoxes;
+      runZonesRef.current = task.config.zones ?? null;
+      runFpsRef.current = task.config.sampleFps;
+    }
+    runAbortRef.current = task.controller;
+    setServerOwnsPersistence(task.backgroundEvents);
+    setBackgroundSave(task.backgroundSave);
+    setProcessing(task.running);
+    if (task.id) {
+      analysisIdRef.current = task.id;
+      setBackendJobActive(true);
+    }
+    if (task.upload) setUploadProgress(task.upload);
+    if (task.stage) setRunNote(task.stage);
+    if (task.live) { setLiveEvents(task.live.events); setLiveLog(task.live.log); }
+    if (task.progress) {
+      const { frame, done, total, skipped, elapsedSeconds } = task.progress;
+      const pace = elapsedSeconds / done;
+      setProgress({ done, total, t: frame.t, skipped, perFrameSec: Math.round(pace * 10) / 10,
+        etaSec: Math.round(pace * (total - done)) });
+      if (task.id && done > taskPreviewRef.current) {
+        taskPreviewRef.current = done;
+        void analysisPreview(task.id, done, AbortSignal.timeout(12_000)).then(async response => {
+          if (!response) return;
+          const bitmap = await createImageBitmap(await response.blob());
+          try {
+            if (!mountedRef.current || done !== taskPreviewRef.current) return;
+            const canvas = livePreviewRef.current;
+            if (!canvas) return;
+            canvas.width = task.meta.w;
+            canvas.height = task.meta.h;
+            canvas.getContext("2d")?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+            setLiveFrame(frame);
+            drawOverlay(frame, task.meta.w, task.meta.h);
+          } finally { bitmap.close(); }
+        }).catch(() => undefined);
+      }
+    }
+    if (task.report && task.report !== taskReportRef.current) {
+      taskReportRef.current = task.report;
+      setOutput(task.report);
+      if (!task.backgroundEvents) legacyReportRef.current?.(task.report);
+    }
+    if (task.backgroundEvents && task.result) {
+      setOutput(task.result);
+      const save = task.backgroundSave;
+      setRunNote(!save || save.saving ? "Analysis complete. The server is saving the report and event videos."
+        : save.error ? `Analysis complete. Server save: ${save.error}`
+        : `Analysis complete. The server saved ${save.savedEvents} event(s)${save.runId ? ` and report #${save.runId}` : ""}.`);
+    }
+    if (task.backgroundEvents && task.error && !task.running) {
+      setRunNote(task.error instanceof Error ? task.error.message : "Analysis stopped.");
+    }
+  };
+  useEffect(() => subscribeRackTask(task => taskUpdateRef.current(task)), []);
 
   const onVideo = async (f: File | undefined) => {
     if (!f) return;
@@ -459,7 +527,10 @@ export function Evaluation({ state }: { state: State }) {
     setEventSaveError("");
     setEvidenceWarning("");
     setReportSaveError("");
+    setServerOwnsPersistence(false);
+    setBackgroundSave(undefined);
     await dismissBackendJob();
+    clearFinishedRackTask();
     const prev = mediaSourceRef.current;
     mediaSourceRef.current = null;
     if (prev) await releaseSource(prev);
@@ -707,6 +778,40 @@ export function Evaluation({ state }: { state: State }) {
     },
   });
 
+  // A legacy server delegates persistence to the browser. If navigation
+  // detached the original component, finish that work when it reattaches.
+  const restoredLegacyRef = useRef<string | null>(null);
+  useEffect(() => {
+    const task = activeRackTask();
+    if (!task || task.running || task.backgroundEvents || !task.result || !task.id || !videoMeta
+      || legacyReportRef.current || restoredLegacyRef.current === task.id) return;
+    restoredLegacyRef.current = task.id;
+    const report = task.result;
+    const config = task.config;
+    analysisIdRef.current = task.id;
+    setBackendJobActive(true);
+    setOutput(report);
+    saveLive.mutate({
+      runKey: task.background.runKey,
+      sourceName: `Live Lab · ${task.file.name} · ${fmtClock(0)}–${fmtClock(report.duration)}`.slice(0, 200),
+      videoName: task.file.name.slice(0, 200), rackFull: config.rackFull ?? full,
+      holdSeconds: config.holdSeconds ?? hold, graceSeconds: config.graceSeconds ?? grace,
+      sampleCount: report.frames.length, durationSec: Math.round(report.duration * 10) / 10,
+      rawTransitions: report.rawTransitions, heldTransitions: report.heldTransitions,
+      scoredPlus: report.scoredPlus, scoredMinus: report.scoredMinus,
+      inconclusive: report.inconclusiveCount + report.unconfirmedCount, pending: report.pendingCount,
+      netPoints: report.netPoints,
+      events: report.events.map(({ t, kind, label, from, to, durationSec, points, scored, note }) =>
+        ({ t, kind, label, from, to, durationSec, points, scored, note })),
+    });
+    keepReviewClipsRef.current = report.events.some(hasReviewClip);
+    const proposals = report.events.filter(canSaveEvent);
+    const available = proposals.filter(hasEventEvidence);
+    if (available.length < proposals.length) setEvidenceWarning(`${proposals.length - available.length} event video(s) could not be created.`);
+    if (available.length && report.skipped === 0) pushLive.mutate(report);
+    else if (!keepReviewClipsRef.current) void dismissBackendJob();
+  }, [processing, videoMeta]);
+
   const runInference = async () => {
     if (runLockRef.current || processing) return;
     if (profileState !== 'ready') { toast('Load the saved CAM 04 zones before starting analysis.'); return; }
@@ -745,8 +850,6 @@ export function Evaluation({ state }: { state: State }) {
     setSavedRunId(null);
     setPushedLive(false);
     let completed = false;
-    const controller = new AbortController();
-    runAbortRef.current = controller;
     const config = recovery?.config ?? {
       sampleFps, graceSeconds: grace, holdSeconds: hold, rackFull: full, confidence: rackConf,
       skipUnchanged, personDetail, zones: readyZones(calibRef.current), slotBoxes: savedSlotBoxes,
@@ -756,9 +859,6 @@ export function Evaluation({ state }: { state: State }) {
     runZonesRef.current = config.zones ?? null;
     runFpsRef.current = config.sampleFps;
     const { w, h } = videoMeta;
-    let previewActive = true;
-    let previewInFlight = false;
-    let lastPreviewDrawn = 0;
     let reportSubmitted = false;
     const publishReport = (report: PipelineOutput & { width: number; height: number; duration: number; elapsedSeconds: number; skipped: number }) => {
       if (report.width !== w || report.height !== h) throw new Error("The backend and browser decoded different video dimensions.");
@@ -783,53 +883,17 @@ export function Evaluation({ state }: { state: State }) {
     };
     try {
       video.pause();
-      const { id, result: out } = await analyzeUpload(file, config, controller.signal, async ({ frame, done, total, skipped, elapsedSeconds }, jobId) => {
-        const pace = elapsedSeconds / done;
-        paceRef.current = pace;
-        setRunNote(`Python analysis · ${config.sampleFps} fps`);
-        setProgress({ done, total, t: frame.t, skipped, perFrameSec: Math.round(pace*10)/10,
-          etaSec: Math.round(pace*(total-done)) });
-        if (previewInFlight) return;
-        previewInFlight = true;
-        try {
-          const response = await analysisPreview(jobId, done,
-            AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]));
-          if (!response) return;
-          const bitmap = await createImageBitmap(await response.blob());
-          try {
-            if (!previewActive || controller.signal.aborted || done <= lastPreviewDrawn) return;
-            const canvas = livePreviewRef.current;
-            if (!canvas) return;
-            if (canvas.width !== w) canvas.width = w;
-            if (canvas.height !== h) canvas.height = h;
-            const context = canvas.getContext("2d");
-            if (!context) throw new Error("Video preview canvas unavailable.");
-            // A newer request may still be in flight. Display this matching
-            // sample as long as it advances the last image actually painted.
-            context.drawImage(bitmap, 0, 0, w, h);
-            lastPreviewDrawn = done;
-            setLiveFrame(frame);
-            drawOverlay(frame, w, h);
-          } finally {
-            bitmap.close();
-          }
-        } catch (error) {
-          if (previewActive && !controller.signal.aborted && done < total && done > lastPreviewDrawn) {
-            setRunNote(error instanceof Error ? `Preview unavailable: ${error.message}` : "Preview unavailable.");
-          }
-        } finally {
-          previewInFlight = false;
-        }
-      }, { retainJob: true, resumeJobId: recovery?.id, onStage: setRunNote,
-        onLiveUpdate: ({ events, log }) => { setLiveEvents(events); setLiveLog(log); },
-        onReport: publishReport,
-        onUploadProgress: (upload) => {
-          setUploadProgress(upload);
-          setRunNote(upload.uploadedBytes === upload.totalBytes
-            ? "Upload complete. Python analysis is continuing…"
-            : "Uploading video to Python…");
-        },
-      });
+      legacyReportRef.current = publishReport;
+      taskReportRef.current = undefined;
+      taskPreviewRef.current = 0;
+      const task = startRackTask(file, config, videoMeta, { runKey: liveRunKeyRef.current!, videoName: videoName.slice(0, 200) }, recovery?.id);
+      runAbortRef.current = task.controller;
+      await task.promise;
+      if (!mountedRef.current || task.backgroundEvents) return;
+      if (task.error) throw task.error;
+      const id = task.id;
+      const out = task.result;
+      if (!out) throw new Error("Analysis ended without a result.");
       if (out.width !== w || out.height !== h) throw new Error("The backend and browser decoded different video dimensions.");
       completed = true;
       const proposed = out.events.filter(canSaveEvent);
@@ -887,7 +951,7 @@ export function Evaluation({ state }: { state: State }) {
       toast(e instanceof Error ? e.message : "Inference failed on this device.");
       setRunNote(e instanceof Error ? e.message : "Inference failed.");
     } finally {
-      previewActive = false;
+      if (!mountedRef.current) return;
       runAbortRef.current = null;
       runLockRef.current = false;
       if (!completed) {
@@ -1389,7 +1453,7 @@ export function Evaluation({ state }: { state: State }) {
                       {processing ? "Running…" : recovery ? "Resume analysis" : "Run Live Inference"}
                     </button>
                     {processing && <button className="btn red" onClick={() => { stopRef.current = true; runAbortRef.current?.abort(); }}>Stop run</button>}
-                    {backendJobActive && !processing && (
+                    {backendJobActive && !processing && !serverOwnsPersistence && (
                       <button className="btn ghost" disabled={pushLive.isPending} onClick={() => void dismissBackendJob().then(() => toast("Server analysis deleted — no more backend requests for this run."))}>
                         Delete server analysis
                       </button>
@@ -1647,13 +1711,18 @@ export function Evaluation({ state }: { state: State }) {
                   <div className="card-head"><div><h3>Event videos</h3><p className="sub">Real source clips appear in the Event Log after analysis</p></div></div>
                 <div style={{ padding: "0 18px 18px", display: "grid", gap: 9 }}>
                   <p style={{ fontSize: 12.5, color: "var(--muted)", lineHeight: 1.6 }}>
-                    {savedRunId ? `This run is saved as evaluation run #${savedRunId} (see Previous Runs). ` : reportSaveError ? "The evaluation report could not be saved. " : "Saving this run to the console… "}
+                    {serverOwnsPersistence ? "The server saves the report and event videos in the background. " : savedRunId ? `This run is saved as evaluation run #${savedRunId} (see Previous Runs). ` : reportSaveError ? "The evaluation report could not be saved. " : "Saving this run to the console… "}
                     TAKE evidence shows the carrying start and a second excerpt at re-rack, grace expiry, or the video end while still open. RETURN clips start at the return. If no TAKE was detected, its pickup footage cannot be linked automatically. Available source footage determines each excerpt’s length.
                     Confirmed event proposals save with source clips automatically when analysis finishes. Possible TAKE/RETURN review cues stay in the review list above and are not added to the Event Log. Keep this tab open until saving finishes. Lab output is pending frame verification.
                     A proposed +1 becomes final only after an operator confirms the return.
                     Download marked video saves the source with timestamped detections and event labels, plus the results CSV.
                   </p>
                   {reportSaveError && <p role="alert">Report save failed: {reportSaveError}{saveLive.variables && <button className="btn ghost sm" disabled={saveLive.isPending} onClick={() => saveLive.mutate(saveLive.variables!)}>Retry report save</button>}</p>}
+                  {serverOwnsPersistence && backgroundSave && <p role={backgroundSave.error ? "alert" : "status"}>
+                    {backgroundSave.error ? `Server save: ${backgroundSave.error}` : backgroundSave.saving
+                      ? `Server is saving events · ${backgroundSave.savedEvents} saved.`
+                      : `Server saved ${backgroundSave.savedEvents} event(s)${backgroundSave.runId ? ` and report #${backgroundSave.runId}` : ""}.`}
+                  </p>}
                   {processing && <p className="sub">Analysis report is ready; event videos are still being prepared.</p>}
                   {output.frames.some(frame => frame.reused) && <p className="sub">Fast scan reused detections. Run again with Fast scan off to save event evidence.</p>}
                   {eventSaveRef.current?.ids?.map((id, i) => {
@@ -1666,20 +1735,20 @@ export function Evaluation({ state }: { state: State }) {
                   })}
                   {evidenceWarning && <p role="alert">{evidenceWarning}</p>}
                   {eventSaveError && <p role="alert">{eventSaveError}</p>}
-                  <button className="btn green" style={{ justifyContent: "center" }} disabled={processing || equipmentBusy || savableEvents === 0 || pushLive.isPending || pushedLive || output.frames.some(frame => frame.reused)}
+                  {!serverOwnsPersistence && <button className="btn green" style={{ justifyContent: "center" }} disabled={processing || equipmentBusy || savableEvents === 0 || pushLive.isPending || pushedLive || output.frames.some(frame => frame.reused)}
                     onClick={() => pushLive.mutate(undefined)}>
                     {clipRecordLabel
                       ? clipRecordLabel
                       : processing ? "Preparing event videos…" : pushedLive
                         ? "Events and videos saved — open Event Log"
                         : eventSaveError ? "Retry saving event videos" : `Save ${savableEvents} event(s) with video`}
-                  </button>
+                  </button>}
                   <button className="btn" style={{ justifyContent: "center" }} disabled={equipmentBusy || exporting || processing || pushLive.isPending} onClick={() => void downloadMarked()}>
                     {exporting ? exportLabel || "Recording marked video…" : "Download marked video + results"}
                   </button>
                   {exporting && <button className="btn red" style={{ justifyContent: "center" }} onClick={() => { exportStopRef.current = true; exportAbortRef.current?.abort(); }}>Cancel marked export</button>}
                   <button className="btn ghost" style={{ justifyContent: "center" }} disabled={exporting} onClick={downloadResults}>Download Results + Frame Counts CSV</button>
-                  {backendJobActive && (
+                  {backendJobActive && !serverOwnsPersistence && (
                     <button className="btn ghost" style={{ justifyContent: "center" }} disabled={pushLive.isPending || processing}
                       onClick={() => void dismissBackendJob().then(() => toast("Server analysis deleted."))}>
                       Delete server analysis (stop backend requests)

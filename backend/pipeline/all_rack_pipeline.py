@@ -3,6 +3,7 @@ from collections import Counter, defaultdict, deque
 from copy import deepcopy
 from dataclasses import dataclass, field
 from functools import lru_cache
+from hashlib import blake2s
 import json
 import logging
 import math
@@ -19,6 +20,7 @@ import onnxruntime as ort
 from ultralytics.engine.results import Boxes
 
 from identity.retained_botsort import GALLERY_SIZE, REID_THRESHOLD, RetainedBoTSORT
+from .live_evidence import LiveEvidence
 from .slot_appearance import (cam04_reference, cam04_view, observe_slot_changes, read_cam04_position,
                               registered_cam04, verify_wrist_contact, visible_segments)
 
@@ -66,6 +68,7 @@ class Config:
     equipmentOnly: bool = False
     equipmentZones: list = field(default_factory=list)
     evidence: bool = True
+    liveEvidence: bool = False
 
     def __post_init__(self):
         if self.personRecovery is None:
@@ -74,6 +77,8 @@ class Config:
             raise ValueError('Invalid person detail setting.')
         if type(self.cam04SlotAppearance) is not bool:
             raise ValueError('Invalid CAM 04 slot evidence setting.')
+        if type(self.liveEvidence) is not bool:
+            raise ValueError('Invalid live evidence setting.')
         if not .5 <= self.sampleFps <= 5:
             raise ValueError('Invalid sampling rate.')
         for value, low, high in ((self.graceSeconds, 10, 900),
@@ -848,6 +853,10 @@ def align_slot_evidence(transitions, flips, boxes):
     return result
 
 
+def live_event_key(*parts):
+    return blake2s(repr(parts).encode(), digest_size=12).hexdigest()
+
+
 def score(transitions, frames, tracks, grace):
     from bisect import bisect_left, bisect_right
     events, active, expired = [], [], []
@@ -877,6 +886,7 @@ def score(transitions, frames, tracks, grace):
             if empty and still_open and take['trackId'] is not None:
                 tracks[take['trackId']]['score'] -= 1
                 events.append(dict(take['event'], kind='MISSING', t=deadline, confirmedAt=times[index],
+                    liveKey=live_event_key('MISSING', take['event']['liveKey'], deadline),
                     label='Not returned · grace expired', durationSec=grace, points=-1, scored=True,
                     note='The pickup slot was still visibly empty when grace expired. A verified late return can still be linked.'))
 
@@ -893,6 +903,10 @@ def score(transitions, frames, tracks, grace):
         event = dict(t=t, kind=transition['kind'], confirmedAt=transition['confirmedAt'], trackId=tid, slot=slot,
                      carryTime=t, takeId=None, durationSec=None, points=0, scored=False, confirmed=True,
                      evidence=evidence)
+        if evidence == 'slot-appearance-and-wrist':
+            event['liveKey'] = live_event_key(transition['kind'], t, transition['referenceId'])
+        else:
+            event['liveKey'] = live_event_key(transition['kind'], t, tid, transition['item'])
         if 'referenceBox' in transition:
             slot_label = 'calibrated rack pair' if transition.get('referencePockets', 1) == 2 else 'calibrated rack position'
             event.update(referenceBox=transition['referenceBox'], interactionStart=transition['interactionStart'],
@@ -1401,10 +1415,24 @@ class VideoAnalysis:
             yield observe_slot_changes(segment, SlotHistory(max(HOLD, self.config.holdSeconds)),
                                        self.appearance_step)
 
+    def wrist_contact(self, source, change, position, bounds, check_cancel, *, source_offset=0):
+        return_grip = position['returnGrip'] if change.kind == 'RETURN' else None
+        grips = (return_grip, return_grip) if return_grip else position['grips']
+        if len(position['patches']) != 1 and len(grips) != 2:
+            return None
+        return verify_wrist_contact(source, change, position['box'], position['approach'], bounds,
+            check_cancel, view=self.appearance_view, grips=grips, contact_rate=position['contactFps'],
+            sequential_grips=return_grip is not None, source_offset=source_offset)
+
+    def nearby_motion(self, change, point, ordinary):
+        neighbour_distance = 55 * self.appearance_view.width / 2560
+        return [motion for motion in ordinary if motion['kind'] == change.kind
+                and change.previous_visible_at - 1 <= motion['t'] <= change.changed_at + 2
+                and math.dist(point, motion['point']) <= neighbour_distance]
+
     def add_position_changes(self, transitions, ordinary, source, end, check_cancel, diagnostics, position):
         box = self.appearance_view.box(position['box'])
         point = centre(box)
-        neighbour_distance = 55 * self.appearance_view.width / 2560
         next_vacancy = 0
         for changes in self.position_changes(position):
             vacancy = None
@@ -1420,9 +1448,7 @@ class VideoAnalysis:
                     vacancy = None
                 if previous is None or change.changed_at - previous > 4:
                     continue
-                nearby = [motion for motion in ordinary if motion['kind'] == change.kind
-                          and previous - 1 <= motion['t'] <= change.changed_at + 2
-                          and math.dist(point, motion['point']) <= neighbour_distance]
+                nearby = self.nearby_motion(change, point, ordinary)
                 attributes = dict(vacancy=link, referenceBox=box, interactionStart=previous,
                                   referenceId=position['id'], referencePockets=len(position['patches']))
                 if nearby:
@@ -1435,13 +1461,7 @@ class VideoAnalysis:
                     else:
                         diagnostics['ambiguousInteractions'] += 1
                     continue
-                return_grip = position['returnGrip'] if change.kind == 'RETURN' else None
-                grips = (return_grip, return_grip) if return_grip else position['grips']
-                contact = None
-                if len(position['patches']) == 1 or len(grips) == 2:
-                    contact = verify_wrist_contact(source, change, position['box'], position['approach'],
-                        (self.config.start, end), check_cancel, view=self.appearance_view, grips=grips,
-                        contact_rate=position['contactFps'], sequential_grips=return_grip is not None)
+                contact = self.wrist_contact(source, change, position, (self.config.start, end), check_cancel)
                 if contact is None:
                     diagnostics['ambiguousInteractions'] += 1
                     self.crossing_review.appearance_cues.append(dict(kind=change.kind, t=change.changed_at,
@@ -1483,6 +1503,39 @@ class VideoAnalysis:
             f'{len(self.motion.events) - starts} carry stops.',
             'Live events are provisional and can change as more evidence arrives.',
         ])
+
+    def offer_live_evidence(self, clips, snapshot, check_cancel):
+        from bisect import bisect_left
+
+        for event in snapshot['events']:
+            if event['kind'] in ('TAKE', 'RETURN') and event['confirmed']:
+                clips.offer(event, event['t']-4, max(event['t']+5, event['confirmedAt']))
+        if self.appearance is None:
+            return
+        for position in self.appearance['positions']:
+            point = centre(self.appearance_view.box(position['box']))
+            for changes in self.position_changes(position):
+                for change in changes:
+                    previous = change.previous_visible_at
+                    if previous is None or change.changed_at - previous > 4:
+                        continue
+                    key = live_event_key(change.kind, change.changed_at, position['id'])
+                    if key in clips.pending or key in clips.submitted or self.nearby_motion(change, point, self.motion.events):
+                        continue
+                    index = bisect_left(self.frames, previous - 2, key=lambda frame: frame['t'])
+                    frames = self.frames[index:]
+                    proposal = dict(kind=change.kind, t=change.changed_at, confirmedAt=change.confirmed_at,
+                                    trackId=None, slot=None, durationSec=None, points=0, scored=False,
+                                    confirmed=True, liveKey=key, evidence='slot-appearance-and-wrist')
+
+                    def verify(event, source, start, end, change=change, position=position, frames=frames):
+                        contact = self.wrist_contact(source, change, position, (start, end), check_cancel,
+                                                     source_offset=start)
+                        if contact is not None:
+                            return dict(event, trackId=track_for_wrist_contact(contact, frames))
+
+                    clips.offer(proposal, min(previous-1, change.changed_at-4),
+                                max(change.changed_at+5, change.confirmed_at), verify)
 
     def result(self, source=None, end=None, check_cancel=lambda: None):
         frames = self.frames
@@ -1569,7 +1622,7 @@ def render_sample(rgb, frame, physical_boxes, destination):
 
 def process_video(video_path, config=None, *, clip_dir=None, render_dir=None, progress=None,
                   preview=None, live=None, check_cancel=lambda: None, member_recognition=None,
-                  stream_url=None, wait_for_upload=lambda: None, report_ready=None):
+                  stream_url=None, wait_for_upload=lambda: None, report_ready=None, live_evidence=None):
     """Analyze presentation-clock samples. API and CLI share this entry point."""
     config = config or Config()
     source = Path(video_path).resolve(strict=True)
@@ -1586,12 +1639,23 @@ def process_video(video_path, config=None, *, clip_dir=None, render_dir=None, pr
         render_dir = Path(render_dir)
         render_dir.mkdir(parents=True,exist_ok=True)
     input_options = ['-protocol_whitelist', 'http,tcp', '-format_whitelist', FORMATS] if stream_url else INPUT
-    cmd = ['ffmpeg','-nostdin','-v','error','-threads','2',*input_options,'-ss',str(config.start),'-i',str(input_source),
-           '-an','-vf',f'fps={config.sampleFps * state.subsamples}:start_time=0:round=up:eof_action=pass',
-           '-frames:v',str((count-1)*state.subsamples+1),
-           '-threads','1','-pix_fmt','rgb24','-f','rawvideo','-']
-    decoder = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    cmd = ['ffmpeg', '-nostdin', '-v', 'error', '-filter_threads', '1', '-threads', '2', *input_options]
+    # Even seeking to zero can require WebM cues in ranges that are still uploading.
+    if not stream_url or config.start > 0:
+        cmd += ['-ss', str(config.start)]
+    cmd += ['-i', str(input_source), '-an', '-vf',
+            f'fps={config.sampleFps * state.subsamples}:start_time=0:round=up:eof_action=pass',
+            '-frames:v', str((count-1)*state.subsamples+1),
+            '-threads', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-']
+    recorder = None
+    if config.liveEvidence and config.evidence and not config.equipmentOnly and not config.skipUnchanged:
+        if live_evidence is not None and clip_dir is not None:
+            recorder = LiveEvidence(clip_dir, config.start, end, live_evidence, check_cancel)
+            cmd += recorder.encoder_arguments()
+    decoder = None
+    decoded = False
     try:
+        decoder = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         for sample in range((count-1)*state.subsamples+1):
             i, subtick = divmod(sample, state.subsamples)
             check_cancel()
@@ -1622,13 +1686,24 @@ def process_video(video_path, config=None, *, clip_dir=None, render_dir=None, pr
                 render_sample(frame, row, state.boxes, destination)
             if progress:
                 progress(row, i + 1, count, state.skipped, time.monotonic() - started)
-            if live and time.monotonic() - last_live >= 2:
-                live(state.live_result())
+            if (live or recorder) and time.monotonic() - last_live >= 2:
+                snapshot = state.live_result()
+                if live:
+                    live(snapshot)
+                if recorder:
+                    state.offer_live_evidence(recorder, snapshot, check_cancel)
+                    recorder.advance(t)
                 last_live = time.monotonic()
         if decoder.wait() != 0:
             raise RuntimeError('Video decoding failed.')
+        if recorder and state.frames:
+            state.offer_live_evidence(recorder, state.live_result(), check_cancel)
+            recorder.advance(end, finished=True)
+        decoded = True
     finally:
         _shutdown_subprocess(decoder, close_stdout=True)
+        if recorder:
+            recorder.close(drain=decoded)
     if not state.frames:
         raise ValueError('The source contains no sampled frames.')
     wait_for_upload()

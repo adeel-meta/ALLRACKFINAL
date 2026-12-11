@@ -13,6 +13,7 @@ import { isOperator, operatorSession } from "./server/src/operatorSession";
 import { localMedia, MAX_SOURCE_BYTES } from "./server/src/localMedia";
 import { portraitDimensions } from "./server/src/memberPhotoValidation";
 import { findMemberPortrait, memberPortraitUpdates, portraitColumn } from "./server/src/memberPortraits";
+import { backgroundMetadata, finishBackgroundEvents, startBackgroundAnalysis, storeBackgroundEvent, type BackgroundSave } from "./server/src/analysisBackground";
 import { localApi } from "../console-export/local-api.js";
 
 const PORT = Number(process.env.CONSOLE_PORT ?? 8130);
@@ -26,6 +27,7 @@ const CLIPS_DIR = clipsDir(DATA_DIR);
 const MEMBER_PHOTOS_DIR = resolve(DATA_DIR, "member-photos");
 const MAX_CLIP_BYTES = 80 * 1024 * 1024;
 const MAX_MEMBER_PHOTOS_BYTES = 6 * 1024 * 1024;
+const backgroundJobs = new Map<string, { state: BackgroundSave; finishedAt?: number }>();
 
 mkdirSync(DATA_DIR, { recursive: true });
 mkdirSync(CLIPS_DIR, { recursive: true });
@@ -130,9 +132,14 @@ async function startVideoAnalysis(req: Request, url: URL) {
   if (!Number.isSafeInteger(size) || size < 1 || size > 1024 * 1024) {
     return Response.json({ error: "Invalid analysis configuration size." }, { status: 400 });
   }
-  const config = await req.json().catch(() => null);
-  if (!config || typeof config !== "object" || Array.isArray(config)) {
+  const body = await req.json().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
     return Response.json({ error: "Invalid analysis configuration." }, { status: 400 });
+  }
+  const { background, liveEvidence: _liveEvidence, ...config } = body;
+  const requested = background === undefined ? null : backgroundMetadata.safeParse(background);
+  if (requested && (!requested.success || config.equipmentOnly === true)) {
+    return Response.json({ error: "Invalid background rack analysis settings." }, { status: 400 });
   }
   const gallery = [];
   if (config.equipmentOnly !== true) {
@@ -147,10 +154,62 @@ async function startVideoAnalysis(req: Request, url: URL) {
   }
   const headers = new Headers(req.headers);
   headers.delete("content-length");
-  const forwarded = new Request(req.url, {
-    method: "POST", headers, body: JSON.stringify({ ...config, memberGallery: gallery }), signal: req.signal,
+  const create = (enableBackground: boolean) => localApi(new Request(req.url, { method: "POST", headers,
+    body: JSON.stringify({ ...config, memberGallery: gallery, ...(enableBackground ? { liveEvidence: true } : {}) }),
+    signal: req.signal,
+  }), url);
+  let response = await create(requested !== null);
+  if (requested?.success && response?.status === 422) {
+    // Older Python services reject the new config option before allocating a job.
+    await response.body?.cancel().catch(() => {});
+    response = await create(false);
+  }
+  if (!requested?.success || !response?.ok) return response;
+  const creation = await response.json().catch(() => null);
+  if (!creation || typeof creation.id !== "string" || !/^[a-f0-9]{32}$/.test(creation.id)) {
+    return Response.json({ error: "Python returned an invalid job receipt." }, { status: 502 });
+  }
+  if (creation.backgroundEvents !== true) return Response.json(creation, { status: response.status });
+
+  const jobId: string = creation.id;
+  const meta = requested.data;
+  for (const [id, job] of backgroundJobs) {
+    if (job.finishedAt !== undefined && Date.now() - job.finishedAt > 2 * 60 * 60_000) backgroundJobs.delete(id);
+  }
+  const watcher = startBackgroundAnalysis(jobId, meta, config, {
+    get: (path) => {
+      const endpoint = new URL(path, url);
+      return localApi(new Request(endpoint, { signal: AbortSignal.timeout(30_000) }), endpoint);
+    },
+    saveReport: async (args) => {
+      const result = await dispatch("saveLiveRun", args);
+      const data = result.body as { data?: { runId?: number }; error?: string };
+      if (result.status !== 200 || typeof data.data?.runId !== "number") throw new Error(data.error ?? "No saved report ID.");
+      return data.data.runId;
+    },
+    saveEvent: (event, clip, final) => storeBackgroundEvent(db, CLIPS_DIR, MAX_CLIP_BYTES, meta, event, clip, final),
+    finishEvents: (keys) => finishBackgroundEvents(db, meta, keys),
   });
-  return localApi(forwarded, url);
+  const job: { state: BackgroundSave; finishedAt?: number } = { state: watcher.state };
+  backgroundJobs.set(jobId, job);
+  void watcher.done.then(() => { job.finishedAt = Date.now(); });
+  return Response.json({ ...creation, backgroundSave: job.state }, { status: response.status });
+}
+
+async function handleVideoAnalysis(req: Request, url: URL) {
+  if (req.method === "POST" && url.pathname === "/api/video-analysis/jobs") return startVideoAnalysis(req, url);
+  const id = /^\/api\/video-analysis\/jobs\/([a-f0-9]{32})$/.exec(url.pathname)?.[1];
+  const job = id ? backgroundJobs.get(id) : undefined;
+  if (job?.state.saving && req.method === "DELETE") {
+    // Releasing a viewer must leave the worker running. The active-job route explicitly stops it.
+    return Response.json({ ok: true, backgroundEvents: true }, { status: 202 });
+  }
+  const response = await localApi(req, url);
+  if (job && req.method === "GET" && response?.ok) {
+    return Response.json({ ...await response.json(), backgroundEvents: true, backgroundSave: job.state },
+      { headers: { "Cache-Control": "no-store" } });
+  }
+  return response;
 }
 
 async function handleMemberPhotos(req: Request, url: URL): Promise<Response> {
@@ -387,8 +446,7 @@ try {
       if (url.pathname.startsWith("/api/video-analysis/")) {
         if (!sameOrigin(req, url)) return new Response("Forbidden", { status: 403 });
         server.timeout(req, 0);
-        const response = url.pathname === "/api/video-analysis/jobs" && req.method === "POST"
-          ? await startVideoAnalysis(req, url) : await localApi(req, url);
+        const response = await handleVideoAnalysis(req, url);
         return response ?? new Response("Backend unavailable", { status: 502 });
       }
       if (Number(req.headers.get("content-length")) > MAX_CLIP_BYTES) {

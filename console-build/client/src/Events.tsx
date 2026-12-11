@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
 import { encodeMedia, releaseSource, stageSource, uploadEventClip } from "./live/media";
 import { recordEventVideo } from "./live/videoPlayback";
+import { eventClipRevision } from "./live/eventEvidence";
 import {
 Avatar,
 fmtClock,
@@ -79,6 +80,7 @@ export function Events({ state }: { state: State }) {
 
   const selected: ConsoleEvent | undefined =
     filtered.find((e) => e.id === selId) ?? filtered[0];
+  const selectedClipRevision = selected ? eventClipRevision(selected, clipRevision) : "";
   const unmatchedReturn = selected?.type === "return" && selected.pts === 0
     && selected.source.includes("Matching pickup unresolved");
 
@@ -124,7 +126,7 @@ export function Events({ state }: { state: State }) {
     if (needsLiveLabMember && !memberId) return "Choose the gym member you verified in the footage.";
     return null;
   }, [selected, setStatus.isPending, videoError, needsLiveLabMember, memberId]);
-  useEffect(() => { setVideoError(false); }, [selected?.id, selected?.clip]);
+  useEffect(() => { setVideoError(false); }, [selected?.id, selected?.clip, selectedClipRevision]);
 
   useEffect(() => {
     if (manualSelection && selId && filtered.some((e) => e.id === selId)) return;
@@ -222,7 +224,7 @@ export function Events({ state }: { state: State }) {
                 <div className="evidence evidence-box">
                   {selected.clip && !videoError ? (
                     <>
-                      <video key={`${selected.id}:${selected.clip}:${clipRevision}`} src={`./clips/${encodeURIComponent(selected.clip)}?v=${clipRevision}`}
+                      <video key={`${selected.id}:${selected.clip}:${selectedClipRevision}`} src={`./clips/${encodeURIComponent(selected.clip)}?v=${encodeURIComponent(selectedClipRevision)}`}
                         controls playsInline preload="auto" onError={() => setVideoError(true)} />
                       <p className="evidence-cap">
                         {unmatchedReturn ? "Video at the reported placement time. No matching pickup was detected." : "Original source footage for this event"}
