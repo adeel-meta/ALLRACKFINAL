@@ -393,19 +393,14 @@ export function Evaluation({ state }: { state: State }) {
     setGrace(state.settings?.graceSeconds ?? 300);
   }, [state.settings?.graceSeconds]);
   const [personDetail, setPersonDetail] = useState(false);
-  const [sampleFps, setSampleFps] = useState(1);
-  const [allFrames, setAllFrames] = useState(true);
+  const [sampleFps, setSampleFps] = useState(5);
+  const [allFrames, setAllFrames] = useState(false);
   const [skipUnchanged, setSkipUnchanged] = useState(false);
 
   // --- processing ---
   const [processing, setProcessing] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number; frame: FrameResult; perFrameSec: number | null; etaSec: number | null; skipped: number; sourceFrames?: boolean; estimatedTotal?: boolean; framesComplete?: boolean } | null>(null);
   const stopRef = useRef(false);
-  // Pace measured on this machine during the latest run (s/frame),
-  // kept so the page can estimate a window's cost BEFORE the operator
-  // commits to it — the number that was missing when a 2-minute
-  // window silently meant a 15-minute wait.
-  const [lastPace, setLastPace] = useState<number | null>(null);
   const [liveFrame, setLiveFrame] = useState<FrameResult | null>(null);
   const [output, setOutput] = useState<PipelineOutput | null>(null);
   const [liveEvents, setLiveEvents] = useState<LiveEvent[]>([]);
@@ -467,6 +462,10 @@ export function Evaluation({ state }: { state: State }) {
     if (previewRef.current?.task !== task) {
       previewRef.current?.queue.close();
       setPreviewReady(false);
+      if (task.running) {
+        setAllFrames(task.config.allFrames === true);
+        setSampleFps(task.config.sampleFps);
+      }
       const queue = latestPreview<{ done: number; frame: FrameResult }, ImageBitmap>(
         async ({ done }, signal) => {
           if (!task.id) return null;
@@ -533,7 +532,6 @@ export function Evaluation({ state }: { state: State }) {
     }
     if (task.backgroundEvents && task.result) {
       setOutput(task.result);
-      setLastPace(task.result.elapsedSeconds / Math.max(1, task.result.analyzedFrames ?? task.result.frames.length));
       const save = task.backgroundSave;
       setRunNote(!save || save.saving ? "Analysis complete. The server is saving the report and event videos."
         : save.error ? `Analysis complete. Server save: ${save.error}`
@@ -967,7 +965,6 @@ export function Evaluation({ state }: { state: State }) {
         setBackendJobActive(false);
         if (id) void releaseAnalysis(id);
       }
-      setLastPace(out.elapsedSeconds / Math.max(1, task.progress?.done ?? out.frames.length));
       setOutput(out);
       setSelFrame(0);
       const first = out.frames[0];
@@ -1368,13 +1365,13 @@ export function Evaluation({ state }: { state: State }) {
                 <span className="num-input"><input type="number" aria-label="Carrying confirmation window in seconds" min={1} max={30} value={carryWindow} readOnly /><em>sec</em></span></div>
               <div className="set-row"><div><b>Carry-hold</b><span>New carrying state must hold this long · 1-sample gaps forgiven</span></div>
                 <span className="num-input"><input type="number" aria-label="Carry hold time in seconds" min={1} max={10} step={0.5} value={carryHold} readOnly /><em>sec</em></span></div>
-              <div className="set-row"><div><b>Frame processing</b><span>Run the detectors on every source frame, or use sampled analysis for comparison with earlier runs.</span></div>
+              <div className="set-row"><div><b>Frame processing</b><span>Sampled mode detects at the event cadence. Every-source-frame mode adds detections between event samples and takes more computing time.</span></div>
                 <select aria-label="Frame processing mode" value={allFrames ? "all" : "sampled"} disabled={processing}
                   onChange={e => { const all = e.target.value === "all"; setAllFrames(all); if (all) setSkipUnchanged(false); }}>
-                  <option value="all">Every source frame</option><option value="sampled">Sampled frames</option>
+                  <option value="sampled">Sampled frames</option><option value="all">Every source frame</option>
                 </select></div>
               <div className="set-row"><div><b>Event cadence</b><span>Event tracking and scoring samples per second. In sampled mode this is also the detector rate.</span></div>
-                <span className="num-input"><input type="number" aria-label="Sampling rate in frames per second" min={0.5} max={5} step={0.5} value={sampleFps} onChange={(e) => setSampleFps(Number(e.target.value))} /><em>fps</em></span></div>
+                <span className="num-input"><input type="number" aria-label="Sampling rate in frames per second" min={0.5} max={5} step={0.5} value={sampleFps} disabled={processing} onChange={(e) => setSampleFps(Number(e.target.value))} /><em>fps</em></span></div>
               <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5 }}>
                 <input type="checkbox" checked={personDetail} disabled={processing} onChange={event => setPersonDetail(event.target.checked)} />
                 Track people more frequently near the rack
@@ -1387,7 +1384,7 @@ export function Evaluation({ state }: { state: State }) {
                 <span className="num-input"><input type="number" aria-label="Rack detection confidence threshold" min={0.05} max={0.9} step={0.05} value={rackConf} readOnly /></span></div>
               <div className="set-row"><div><b>Person confidence</b><span>Person detector threshold (Python: 0.4, mirror fix)</span></div>
                 <span className="num-input"><input type="number" aria-label="Person detection confidence threshold" min={0.05} max={0.9} step={0.05} value={personConf} readOnly /></span></div>
-              <div className="set-row"><div><b>Run coverage</b><span>Every run analyses the whole video, from 0:00 to the end — there is no window or length setting anymore. For a long CCTV file, expect the run to take the time the estimate under the run button shows; press Stop if you only need a look at part of it (a stopped run scores nothing).</span></div>
+              <div className="set-row"><div><b>Run coverage</b><span>Every run analyses the whole video, from 0:00 to the end. Processing time is estimated during the run; press Stop if you only need a look at part of it (a stopped run scores nothing).</span></div>
                 <span className="chip gray" style={{ flex: "none" }}>Whole video</span></div>
               <p style={{ fontSize: 12, color: "var(--muted)", lineHeight: 1.6, marginTop: 10 }}>
                 The progress line shows measured Python processing time per sample.
@@ -1535,10 +1532,7 @@ export function Evaluation({ state }: { state: State }) {
                     const frames = Math.max(0, Math.round(videoMeta.dur * Math.max(0.5, sampleFps)));
                     return (
                       <p style={{ fontSize: 12, color: "var(--muted)", marginTop: 8 }}>
-                        A run covers the whole video — about {frames} frames at {sampleFps} fps
-                        {lastPace != null
-                          ? <> · at the ~{lastPace}s per frame measured on this machine, expect roughly {fmtClock(Math.round(frames * lastPace))} of processing{skipUnchanged ? " — less wherever frames are unchanged and get skipped" : ""}.</>
-                          : <> · the pace is measured on this machine as the run goes, and the estimate appears here after the first run.</>}
+                        A run covers the whole video — about {frames} frames at {sampleFps} fps. The time estimate appears during processing.
                       </p>
                     );
                   })())}
