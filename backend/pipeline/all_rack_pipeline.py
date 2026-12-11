@@ -7,6 +7,7 @@ from hashlib import blake2s
 import json
 import logging
 import math
+import os
 from pathlib import Path
 import statistics
 import subprocess
@@ -217,13 +218,50 @@ def probe(path, *, streaming=False):
     return width, height, duration
 
 
+@lru_cache(maxsize=1)
+def inference_threads():
+    """Use up to four CPU threads without ignoring an affinity or Docker CPU limit."""
+    try:
+        available = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        available = os.cpu_count() or 1
+
+    cgroups = Path('/sys/fs/cgroup')
+    relative = ''
+    try:
+        relative = next((line[3:] for line in Path('/proc/self/cgroup').read_text().splitlines()
+                         if line.startswith('0::')), '').lstrip('/')
+    except OSError:
+        pass
+    group = cgroups / relative
+    for path in (group, *(parent for parent in group.parents if parent.is_relative_to(cgroups))):
+        try:
+            quota, period = (path/'cpu.max').read_text().split()
+            if quota != 'max':
+                available = min(available, math.ceil(int(quota) / int(period)))
+        except (OSError, ValueError, ZeroDivisionError):
+            pass
+
+    # Older Docker hosts expose CPU quotas in a separate cgroup v1 controller.
+    for controller in ('cpu', 'cpu,cpuacct'):
+        try:
+            directory = cgroups / controller
+            quota = int((directory/'cpu.cfs_quota_us').read_text())
+            if quota > 0:
+                period = int((directory/'cpu.cfs_period_us').read_text())
+                available = min(available, math.ceil(quota / period))
+        except (OSError, ValueError, ZeroDivisionError):
+            pass
+    return max(1, min(available, 4))
+
+
 @lru_cache(maxsize=4)
 def session(index):
     model_path = ROOT / MODEL_PATHS[index]
     if not model_path.is_file():
         raise FileNotFoundError(f'Video analysis model is missing: {MODEL_PATHS[index]}')
     options = ort.SessionOptions()
-    options.intra_op_num_threads = 2
+    options.intra_op_num_threads = inference_threads()
     options.inter_op_num_threads = 1
     options.add_session_config_entry('session.intra_op.allow_spinning', '0')
     return ort.InferenceSession(str(model_path), options, providers=['CPUExecutionProvider'])
