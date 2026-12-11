@@ -6,11 +6,13 @@ import subprocess
 from tempfile import TemporaryDirectory
 import threading
 import time
+from types import SimpleNamespace
 from urllib.request import Request as HttpRequest, urlopen
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
 
 from fastapi import FastAPI
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from backend.video_pipeline_api import Job, jobs, router, stream_source
@@ -20,6 +22,52 @@ from backend.streaming_source import serve_source
 
 @skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'FFmpeg is required')
 class StreamingUploadTests(TestCase):
+    def test_deferred_upload_accepts_concurrent_ranges_and_starts_once(self):
+        class Request:
+            def __init__(self, start, payload, total, gate=None):
+                self.headers = {'content-range': f'bytes {start}-{start + len(payload) - 1}/{total}'}
+                self.payload, self.gate = payload, gate
+
+            async def stream(self):
+                if self.gate is not None:
+                    yield self.payload[:1]
+                    await self.gate.wait()
+                    yield self.payload[1:]
+                else:
+                    yield self.payload
+
+        async def upload(key, job):
+            started = []
+            with patch('backend.video_pipeline_api.executor.submit', side_effect=lambda *args: started.append(args)):
+                await stream_source(key, Request(0, b'abcd', 12))
+                self.assertEqual(job.status, 'uploading')
+                gate = asyncio.Event()
+                left = asyncio.create_task(stream_source(key, Request(4, b'efgh', 12, gate)))
+                right = asyncio.create_task(stream_source(key, Request(8, b'ijkl', 12, gate)))
+                await asyncio.sleep(0)
+                self.assertEqual(job.active_writes, 2)
+                self.assertEqual(job.status, 'uploading')
+                self.assertEqual(len(started), 0)
+                with self.assertRaises(HTTPException) as overlap:
+                    await stream_source(key, Request(6, b'gh', 12))
+                self.assertEqual(overlap.exception.status_code, 409)
+                gate.set()
+                await asyncio.gather(left, right)
+                self.assertEqual(job.received_bytes, 12)
+                self.assertEqual((job.directory / 'source').read_bytes(), b'abcdefghijkl')
+                self.assertEqual(job.status, 'running')
+                self.assertEqual(len(started), 1)
+                self.assertEqual(job.active_writes, 0)
+
+        with TemporaryDirectory() as directory:
+            key = 'deferred-upload-test'
+            job = Job(Path(directory), SimpleNamespace(equipmentOnly=True), upload_first=True)
+            jobs[key] = job
+            try:
+                asyncio.run(upload(key, job))
+            finally:
+                jobs.pop(key, None)
+
     def test_ordered_upload_starts_analysis_after_final_chunk(self):
         class Analysis:
             def __init__(self, config, width, height, recognition):
@@ -43,8 +91,11 @@ class StreamingUploadTests(TestCase):
             subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=96x64:rate=10',
                             '-t', '2', '-c:v', 'mpeg4', str(video)], check=True)
             data = video.read_bytes()
-            job_id = client.post('/api/video-analysis/jobs', json={'sampleFps': 1, 'equipmentOnly': True,
-                'evidence': False}).json()['id']
+            created = client.post('/api/video-analysis/jobs', json={'sampleFps': 1, 'equipmentOnly': True,
+                'evidence': False, 'uploadFirst': True})
+            self.assertEqual(created.status_code, 201)
+            self.assertTrue(created.json()['deferredInference'])
+            job_id = created.json()['id']
             job = '/api/video-analysis/jobs/' + job_id
             middle = len(data) // 2
             try:

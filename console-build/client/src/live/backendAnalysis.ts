@@ -222,23 +222,27 @@ export async function analyzeUpload<T extends { frames: unknown[] } = BackendRes
   signal.throwIfAborted();
   let id = options?.resumeJobId;
   let streamSource = false;
+  let parallelUpload = false;
   let backgroundEvents = false;
   if (!id) {
-    const createJob = (withBackground: boolean) => fetch(`${path}/jobs`, {
-      method: "POST", body: JSON.stringify({ ...config, ...(withBackground && options?.background ? { background: options.background } : {}) }),
+    const createJob = (withMetadata: boolean) => fetch(`${path}/jobs`, {
+      method: "POST", body: JSON.stringify({ ...config,
+        ...(withMetadata && options?.background ? { background: options.background } : {}),
+        ...(withMetadata && options?.uploadFirst ? { uploadFirst: true } : {}) }),
       headers: { "Content-Type": "application/json" }, signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
     });
-    let response = await createJob(!!options?.background);
+    let response = await createJob(!!options?.background || !!options?.uploadFirst);
     // Older Python services reject unknown job fields. A 422 is a validation
     // failure before job creation, so retry without optional metadata.
-    if (options?.background && response.status === 422) {
+    if ((options?.background || options?.uploadFirst) && response.status === 422) {
       await response.body?.cancel().catch(() => undefined);
       response = await createJob(false);
     }
     const created = await checked(response);
     const newJob = await created.json();
     id = newJob.id;
-    streamSource = newJob.streamSource === true && !options?.uploadFirst;
+    parallelUpload = !!options?.uploadFirst && newJob.streamSource === true && newJob.deferredInference === true;
+    streamSource = newJob.streamSource === true && (!options?.uploadFirst || parallelUpload);
     backgroundEvents = newJob.backgroundEvents === true;
   }
   if (typeof id !== "string" || !/^[a-f0-9]{32}$/.test(id)) throw new Error("Invalid analysis job ID.");
@@ -260,8 +264,8 @@ export async function analyzeUpload<T extends { frames: unknown[] } = BackendRes
     let finalEvidence: AnalysisStatus<T["frames"][number]>["evidence"];
     const upload = async () => {
       if (options?.resumeJobId) return;
-      // Streaming jobs send the head and tail first for MP4 metadata. An
-      // upload-first job sends contiguous ranges to the legacy source route.
+      // Streaming jobs send head and tail first for MP4 metadata. Older
+      // upload-first servers receive ordered ranges through the source route.
       const headEnd = streamSource ? Math.min(BOOTSTRAP_CHUNK_BYTES, Math.ceil(file.size / 4)) : 0;
       const tailStart = Math.max(headEnd, file.size - headEnd);
       const ranges: Array<[number, number]> = [];
@@ -273,15 +277,17 @@ export async function analyzeUpload<T extends { frames: unknown[] } = BackendRes
       const uploadStarted = performance.now();
       let uploadedBytes = 0;
       let chunk = 1;
+      let completedChunks = 0;
       const totalChunks = ranges.length;
       const reportUpload = () => options?.onUploadProgress?.({ uploadedBytes, totalBytes: file.size,
         chunk, totalChunks, elapsedSeconds: (performance.now() - uploadStarted) / 1000 });
       reportUpload();
       const heartbeat = setInterval(reportUpload, 1000);
       try {
-        for (const [index, [offset, end]] of ranges.entries()) {
+        const sendRange = async (index: number) => {
+          const [offset, end] = ranges[index]!;
           workSignal.throwIfAborted();
-          chunk = index + 1;
+          if (!parallelUpload) chunk = index + 1;
           reportUpload();
           const timeout = AbortSignal.timeout(UPLOAD_REQUEST_TIMEOUT_MS);
           try {
@@ -308,7 +314,23 @@ export async function analyzeUpload<T extends { frames: unknown[] } = BackendRes
             }
           }
           uploadedBytes += end - offset;
+          completedChunks++;
+          if (parallelUpload) chunk = completedChunks;
           reportUpload();
+        };
+        if (parallelUpload) {
+          const bootstrapCount = Math.min(2, ranges.length);
+          for (let index = 0; index < bootstrapCount; index++) await sendRange(index);
+          let next = bootstrapCount;
+          const worker = async () => {
+            while (next < ranges.length) {
+              const index = next++;
+              await sendRange(index);
+            }
+          };
+          await Promise.all(Array.from({ length: Math.min(3, ranges.length - bootstrapCount) }, () => worker()));
+        } else {
+          for (let index = 0; index < ranges.length; index++) await sendRange(index);
         }
       } finally {
         clearInterval(heartbeat);

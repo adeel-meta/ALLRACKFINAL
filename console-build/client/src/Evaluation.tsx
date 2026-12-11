@@ -394,7 +394,7 @@ export function Evaluation({ state }: { state: State }) {
   const [personDetail, setPersonDetail] = useState(false);
   const [sampleFps, setSampleFps] = useState(1);
   const [allFrames, setAllFrames] = useState(true);
-  const [previewMode, setPreviewMode] = useState<"footage" | "follow">("footage");
+  const [previewMode, setPreviewMode] = useState<"footage" | "follow">("follow");
   const previewModeRef = useRef(previewMode);
   previewModeRef.current = previewMode;
   const [skipUnchanged, setSkipUnchanged] = useState(false);

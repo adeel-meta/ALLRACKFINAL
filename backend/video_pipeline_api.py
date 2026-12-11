@@ -43,6 +43,9 @@ class Job:
     received_bytes: int = 0
     total_bytes: int | None = None
     writing: bool = False
+    active_writes: int = 0
+    uploading_ranges: list = field(default_factory=list)
+    upload_first: bool = False
     streaming: bool = False
     received_ranges: list = field(default_factory=list)
     range_changed: Condition = field(default_factory=Condition)
@@ -86,7 +89,8 @@ def request_stop(key, job):
         job.status = 'stopping'
     else:
         job.status = 'cancelled'
-        discard(key, job)
+        if not job.writing:
+            discard(key, job)
 
 
 def config_type():
@@ -146,6 +150,9 @@ async def create(request: Request):
         document = json.loads(body)
         if not isinstance(document, dict):
             raise ValueError('Expected an analysis configuration.')
+        upload_first = document.pop('uploadFirst', False)
+        if type(upload_first) is not bool:
+            raise ValueError('Invalid upload mode.')
         gallery = gallery_files(document.pop('memberGallery', []))
         config = Config(**document)
     except (ValueError, TypeError, KeyError) as error:
@@ -168,8 +175,10 @@ async def create(request: Request):
             _, key, job = min(eligible)
             discard(key, job)
         key = uuid4().hex
-        jobs[key] = Job(Path(tempfile.mkdtemp(prefix='allrack-video-')), config, gallery)
-    return {'id': key, 'streamSource': True, 'backgroundEvents': config.liveEvidence and not config.equipmentOnly}
+        jobs[key] = Job(Path(tempfile.mkdtemp(prefix='allrack-video-')), config, gallery,
+                        upload_first=upload_first)
+    return {'id': key, 'streamSource': True, 'deferredInference': upload_first,
+            'backgroundEvents': config.liveEvidence and not config.equipmentOnly}
 
 
 def remember_preview(job, done, jpeg):
@@ -225,7 +234,7 @@ def run(job):
         options = dict(clip_dir=job.directory/'clips', progress=progress, preview=preview,
                        live=live, report_ready=publish_report, check_cancel=check_cancel,
                        live_evidence=publish_clip, member_recognition=recognition)
-        if job.streaming:
+        if job.streaming and not job.upload_first:
             def wait_for_upload():
                 with job.range_changed:
                     while job.received_bytes != job.total_bytes:
@@ -279,7 +288,7 @@ def run(job):
         with lock:
             for key, current in list(jobs.items()):
                 if current is job:
-                    if job.cancelled.is_set():
+                    if job.cancelled.is_set() and not job.writing:
                         discard(key, job)
                     break
 
@@ -298,7 +307,7 @@ async def source(key: str, request: Request):
     else:
         start, end, total = 0, None, None
     with lock:
-        if job.writing or job.status not in ('created', 'uploading') or start != job.received_bytes:
+        if job.writing or job.streaming or job.status not in ('created', 'uploading') or start != job.received_bytes:
             raise HTTPException(409, 'Video upload is out of order or already complete.')
         if job.total_bytes is not None and total != job.total_bytes:
             raise HTTPException(409, 'Video size changed during upload.')
@@ -328,7 +337,10 @@ async def source(key: str, request: Request):
             raise
         raise HTTPException(400,job.error) from error
     finally:
-        job.writing = False
+        with lock:
+            job.writing = False
+            if job.cancelled.is_set() and jobs.get(key) is job:
+                discard(key, job)
     with lock:
         job.received_bytes += size
         if job.cancelled.is_set():
@@ -344,7 +356,7 @@ async def source(key: str, request: Request):
 
 @router.put('/jobs/{key}/stream-source', status_code=202)
 async def stream_source(key: str, request: Request):
-    """Accept non-overlapping ranges and start decoding after the first chunk."""
+    """Commit disjoint ranges, starting inference at the configured boundary."""
     job = get_job(key)
     match = re.fullmatch(r'bytes (\d+)-(\d+)/(\d+)', request.headers.get('content-range', ''))
     if not match:
@@ -353,11 +365,12 @@ async def stream_source(key: str, request: Request):
     if start > end or end >= total or total > MAX_BYTES:
         raise HTTPException(413 if total > MAX_BYTES else 400, 'Invalid video size or upload range.')
     with lock:
-        if job.writing or job.status not in ('created', 'running') or (job.status == 'running' and not job.streaming):
+        if job.status not in ('created', 'uploading', 'running') or (job.status != 'created' and not job.streaming):
             raise HTTPException(409, 'Video upload is unavailable.')
         if job.total_bytes is not None and total != job.total_bytes:
             raise HTTPException(409, 'Video size changed during upload.')
-        if any(start < right and end + 1 > left for left, right in job.received_ranges):
+        if any(start < right and end + 1 > left for left, right in
+               [*job.received_ranges, *job.uploading_ranges]):
             raise HTTPException(409, 'Video upload range overlaps received data.')
         if job.status == 'created' and start != 0:
             raise HTTPException(409, 'The first upload range must start at zero.')
@@ -367,6 +380,8 @@ async def stream_source(key: str, request: Request):
         if job.status == 'created':
             job.status = 'uploading'
         job.total_bytes = total
+        job.uploading_ranges.append((start, end + 1))
+        job.active_writes += 1
         job.writing = True
         job.upload_activity = time.monotonic()
     size = 0
@@ -399,7 +414,7 @@ async def stream_source(key: str, request: Request):
                 job.received_bytes += size
                 job.upload_activity = time.monotonic()
                 job.range_changed.notify_all()
-            if job.status == 'uploading':
+            if job.status == 'uploading' and (not job.upload_first or job.received_bytes == total):
                 job.status = 'running'
                 executor.submit(run, job)
             return {'status': job.status, 'received': job.received_bytes}
@@ -416,7 +431,12 @@ async def stream_source(key: str, request: Request):
             raise
         raise HTTPException(400, 'Video upload could not be saved.') from error
     finally:
-        job.writing = False
+        with lock:
+            job.uploading_ranges.remove((start, end + 1))
+            job.active_writes -= 1
+            job.writing = job.active_writes > 0
+            if job.cancelled.is_set() and not job.writing and jobs.get(key) is job and job.status == 'cancelled':
+                discard(key, job)
 
 
 @router.get('/jobs/{key}')

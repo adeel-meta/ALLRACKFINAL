@@ -23,12 +23,58 @@ test("upload-first uses ordered source chunks even when streaming is available",
   try {
     await analyzeUpload(new File([new Uint8Array(size)], "test.mp4"), { sampleFps: 1 },
       new AbortController().signal, () => {}, { uploadFirst: true, retainJob: true });
-    expect(config).toEqual({ sampleFps: 1 });
+    expect(config).toEqual({ sampleFps: 1, uploadFirst: true });
     expect(requests).toEqual([
       { url: `/api/video-analysis/jobs/${id}/source`, range: `bytes 0-${8 * 1024 * 1024 - 1}/${size}` },
       { url: `/api/video-analysis/jobs/${id}/source`, range: `bytes ${8 * 1024 * 1024}-${size - 1}/${size}` },
     ]);
   } finally { globalThis.fetch = original; }
+});
+
+test("upload-first uses three parallel middle ranges only when the server defers inference", async () => {
+  const original = globalThis.fetch;
+  const id = "f".repeat(32);
+  const size = 29 * 1024 * 1024;
+  const requests: string[] = [];
+  const progress: number[] = [];
+  let concurrent = 0;
+  let maximum = 0;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let config: unknown;
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (init?.method === "POST") {
+      config = JSON.parse(String(init.body));
+      return Response.json({ id, streamSource: true, deferredInference: true });
+    }
+    if (init?.method === "PUT") {
+      expect(url).toEndWith("/stream-source");
+      requests.push(new Headers(init.headers).get("Content-Range")!);
+      if (requests.length > 2) {
+        concurrent++;
+        maximum = Math.max(maximum, concurrent);
+        if (concurrent === 3) release();
+        await gate;
+        concurrent--;
+      }
+      return Response.json({ status: "uploading" });
+    }
+    if (url.endsWith("/result")) return Response.json({ frames: [] });
+    return Response.json({ status: "done" });
+  };
+  try {
+    await analyzeUpload(new File([new Uint8Array(size)], "test.mp4"), { sampleFps: 1 },
+      new AbortController().signal, () => {}, { uploadFirst: true, retainJob: true,
+        onUploadProgress: value => progress.push(value.uploadedBytes) });
+    expect(config).toEqual({ sampleFps: 1, uploadFirst: true });
+    expect(requests[0]).toBe(`bytes 0-${512 * 1024 - 1}/${size}`);
+    expect(requests[1]).toBe(`bytes ${size - 512 * 1024}-${size - 1}/${size}`);
+    expect(requests).toHaveLength(6);
+    expect(maximum).toBe(3);
+    expect(progress.at(-1)).toBe(size);
+    expect(progress.every((value, index) => index === 0 || value >= progress[index - 1]!)).toBe(true);
+  } finally { release(); globalThis.fetch = original; }
 });
 
 test("full-frame status polls advance the preview cursor and forward native rows", async () => {
