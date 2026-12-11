@@ -1,6 +1,31 @@
 import { expect, spyOn, test } from "bun:test";
 import { activeAnalysis, analysisPreview, analyzeUpload, stopActiveAnalysis } from "../src/live/backendAnalysis";
 
+test("full-frame status polls advance the preview cursor and forward native rows", async () => {
+  const original = globalThis.fetch;
+  const id = "b".repeat(32);
+  const cursors: string[] = [];
+  const rows: number[] = [];
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (init?.method === "POST") return Response.json({ id });
+    if (init?.method === "PUT") return Response.json({ status: "running" });
+    if (url.endsWith("/result")) return Response.json({ frames: [] });
+    const cursor = new URL(url, "http://local").searchParams.get("after")!;
+    cursors.push(cursor);
+    return cursor === "0" ? Response.json({ status: "running", previewFrames: [
+      { done: 1, frame: { t: 0 } }, { done: 2, frame: { t: 0.04 } },
+    ] }) : Response.json({ status: "done", previewFrames: [{ done: 3, frame: { t: 0.08 } }] });
+  };
+  try {
+    await analyzeUpload<{ frames: Array<{ t: number }> }>(new File(["v"], "test.mp4"),
+      { sampleFps: 1, allFrames: true }, new AbortController().signal, () => {},
+      { retainJob: true, onPreviewFrames: batch => rows.push(...batch.map(row => row.done)) });
+    expect(cursors).toEqual(["0", "2"]);
+    expect(rows).toEqual([1, 2, 3]);
+  } finally { globalThis.fetch = original; }
+});
+
 test("older services rejecting background metadata use browser persistence", async () => {
   const original = globalThis.fetch;
   const id = "a".repeat(32);

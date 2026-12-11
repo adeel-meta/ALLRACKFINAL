@@ -1,8 +1,7 @@
-import { analyzeUpload, type AnalysisConfig, type BackgroundSave, type UploadProgress } from "./backendAnalysis";
+import { analyzeUpload, type AnalysisConfig, type BackgroundSave, type Progress, type UploadProgress } from "./backendAnalysis";
 import type { FrameResult, PipelineOutput } from "./pipeline";
 
 export type RackReport = PipelineOutput & { width: number; height: number; duration: number; elapsedSeconds: number; skipped: number };
-type Progress = { frame: FrameResult; done: number; total: number; skipped: number; elapsedSeconds: number };
 export interface RackTask {
   file: File;
   config: AnalysisConfig;
@@ -15,7 +14,8 @@ export interface RackTask {
   backgroundSave?: BackgroundSave;
   stage: string;
   upload?: UploadProgress;
-  progress?: Progress;
+  progress?: Progress<FrameResult>;
+  previewFrames: Array<{ done: number; frame: FrameResult }>;
   live?: { events: PipelineOutput["events"]; log: string[] };
   report?: RackReport;
   result?: RackReport;
@@ -43,20 +43,24 @@ export function startRackTask(file: File, config: AnalysisConfig, meta: RackTask
   background: { runKey: string; videoName: string }, resumeJobId?: string): RackTask {
   if (current?.running) throw new Error("A rack analysis is already running in this tab.");
   const controller = new AbortController();
-  const task: RackTask = { file, config, meta, background, controller, running: true, id: null,
+  const task: RackTask = { file, config, meta, background, controller, running: true, id: null, previewFrames: [],
     backgroundEvents: false, stage: "Connecting to the Python analysis service…", promise: Promise.resolve() };
   current = task;
   const update = (values: Partial<RackTask>) => { Object.assign(task, values); emit(task); };
   task.promise = (async () => {
     try {
       const response = await analyzeUpload<RackReport>(file, config, controller.signal,
-        (progress) => update({ progress }), {
+        (progress) => {
+          if (!config.allFrames) task.previewFrames = [...task.previewFrames, { done: progress.done, frame: progress.frame }].slice(-2400);
+          update({ progress });
+        }, {
           retainJob: true, resumeJobId, background,
           onJob: ({ id, backgroundEvents }) => update({ id, backgroundEvents }),
           onBackgroundSave: backgroundSave => update({ backgroundSave }),
           onStage: stage => update({ stage }),
           onUploadProgress: upload => update({ upload }),
           onLiveUpdate: live => update({ live }),
+          onPreviewFrames: frames => update({ previewFrames: [...task.previewFrames, ...frames].slice(-2400) }),
           onReport: report => update({ report }),
         });
       update({ id: response.id, backgroundEvents: response.backgroundEvents, result: response.result });

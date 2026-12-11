@@ -18,15 +18,25 @@ from backend.video_pipeline_api import router
 @skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'FFmpeg is required')
 class ReportEvidenceTests(TestCase):
     def test_report_survives_an_encoder_failure_and_remaining_clip_downloads(self):
+        self.assert_report_and_clip(all_frames=False)
+
+    def test_full_frame_report_and_clip_download_remain_available(self):
+        self.assert_report_and_clip(all_frames=True)
+
+    def assert_report_and_clip(self, *, all_frames):
         blocked = Event()
         resume = Event()
 
         class Analysis:
             def __init__(self, config, width, height, recognition):
+                self.config, self.width, self.height = config, width, height
                 self.frames, self.boxes = [], []
                 self.subsamples, self.skipped, self.person_probes = 1, 0, 0
 
-            def sample(self, frame, t):
+            def predictions(self, frame):
+                return None, [], []
+
+            def sample(self, frame, t, predictions=None):
                 return {'t': t}
 
             def live_result(self):
@@ -50,7 +60,7 @@ class ReportEvidenceTests(TestCase):
             video = Path(directory) / 'source.mp4'
             subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=160x120:rate=10',
                             '-t', '14', '-c:v', 'mpeg4', str(video)], check=True)
-            created = client.post('/api/video-analysis/jobs', json={'sampleFps': 1})
+            created = client.post('/api/video-analysis/jobs', json={'sampleFps': 1, 'allFrames': all_frames})
             self.assertEqual(created.status_code, 201)
             job = '/api/video-analysis/jobs/' + created.json()['id']
             try:
@@ -65,6 +75,11 @@ class ReportEvidenceTests(TestCase):
                     self.assertIn('windows', early['events'][0])
                     self.assertNotIn('clip', early['events'][0])
                     self.assertEqual(client.get(job + '/result').status_code, 409)
+                    if all_frames:
+                        self.assertEqual(early['analyzedFrames'], 140)
+                        status = client.get(job, params={'after': 138}).json()
+                        self.assertTrue(status['progress']['framesComplete'])
+                        self.assertEqual([row['done'] for row in status['previewFrames']], [139, 140])
 
                     with self.assertLogs(level='ERROR'):
                         resume.set()

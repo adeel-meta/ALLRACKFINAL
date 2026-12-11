@@ -10,6 +10,7 @@ const UPLOAD_REQUEST_TIMEOUT_MS = 180_000;
 export const MAX_ANALYSIS_SOURCE_BYTES = 1024 ** 3;
 export interface AnalysisConfig {
   sampleFps: number;
+  allFrames?: boolean;
   graceSeconds?: number;
   holdSeconds?: number;
   rackFull?: number;
@@ -22,12 +23,16 @@ export interface AnalysisConfig {
   slotBoxes?: SlotBox[];
   emptyReferences?: Array<number[] | null>;
 }
-interface Progress<T> {
+export interface Progress<T> {
   frame: T;
   done: number;
   total: number;
   skipped: number;
   elapsedSeconds: number;
+  sourceFrames?: boolean;
+  estimatedTotal?: boolean;
+  framesComplete?: boolean;
+  preview?: { done: number; frame: T };
 }
 interface AnalysisStatus<T> {
   status: "created" | "uploading" | "running" | "stopping" | "done" | "failed" | "cancelled";
@@ -41,6 +46,7 @@ interface AnalysisStatus<T> {
   reportReady?: boolean;
   evidence?: { clips: Array<string | null>; errors: number[]; elapsedSeconds: number };
   backgroundSave?: BackgroundSave;
+  previewFrames?: Array<{ done: number; frame: T }>;
 }
 export interface BackgroundSave { saving: boolean; runId: number | null; savedEvents: number; error: string | null }
 export interface UploadProgress {
@@ -202,7 +208,8 @@ export async function analyzeUpload<T extends { frames: unknown[] } = BackendRes
     onReport?: (report: T) => void;
     background?: { runKey: string; videoName: string };
     onJob?: (job: { id: string; backgroundEvents: boolean }) => void;
-    onBackgroundSave?: (save: BackgroundSave) => void }) {
+    onBackgroundSave?: (save: BackgroundSave) => void;
+    onPreviewFrames?: (frames: Array<{ done: number; frame: T["frames"][number] }>) => void }) {
   const retainJob = options?.retainJob ?? false;
   if (file.size === 0) throw new Error("This video file is empty. Choose a playable video and run again.");
   if (file.size > MAX_ANALYSIS_SOURCE_BYTES) {
@@ -242,7 +249,8 @@ export async function analyzeUpload<T extends { frames: unknown[] } = BackendRes
     const job = `${path}/jobs/${id}`;
     const work = new AbortController();
     const workSignal = AbortSignal.any([signal, work.signal]);
-    const readStatus = () => jobRead<AnalysisStatus<T["frames"][number]>>(job, id, "checking analysis progress", workSignal,
+    const readStatus = (after?: number) => jobRead<AnalysisStatus<T["frames"][number]>>(
+      after === undefined ? job : `${job}?after=${after}`, id, "checking analysis progress", workSignal,
       45_000, options?.onStage, response => response.json());
     let uploadComplete = !!options?.resumeJobId;
     let earlyReport: T | undefined;
@@ -308,9 +316,15 @@ export async function analyzeUpload<T extends { frames: unknown[] } = BackendRes
     };
     const poll = async () => {
       let seen = 0;
+      let previewCursor = 0;
       while (true) {
         workSignal.throwIfAborted();
-        const data = await readStatus();
+        const data = await readStatus(config.allFrames ? previewCursor : undefined);
+        if (data.previewFrames?.length) {
+          const newFrames = data.previewFrames.filter(item => item.done > previewCursor);
+          for (const item of newFrames) previewCursor = Math.max(previewCursor, item.done);
+          if (newFrames.length) options?.onPreviewFrames?.(newFrames);
+        }
         if (data.backgroundSave) options?.onBackgroundSave?.(data.backgroundSave);
         if (data.liveEvents || data.liveLog) {
           options?.onLiveUpdate?.({ events: data.liveEvents ?? [], log: data.liveLog ?? [] });
@@ -344,7 +358,7 @@ export async function analyzeUpload<T extends { frames: unknown[] } = BackendRes
         }
         if (data.status === "stopping" || data.status === "cancelled") throw new Error("The server job was stopped.");
         if (!["created", "uploading", "running"].includes(data.status)) throw new Error(data.error || "Analysis stopped.");
-        if (data.progress && data.progress.done >= data.progress.total) {
+        if (data.progress && (data.progress.framesComplete || (!data.progress.sourceFrames && data.progress.done >= data.progress.total))) {
           options?.onStage?.("Frames analyzed. Python is preparing the results and event videos…");
         }
         await pause(500, workSignal);

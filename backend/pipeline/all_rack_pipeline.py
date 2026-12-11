@@ -2,6 +2,7 @@
 from collections import Counter, defaultdict, deque
 from copy import deepcopy
 from dataclasses import dataclass, field
+from fractions import Fraction
 from functools import lru_cache
 from hashlib import blake2s
 import json
@@ -9,6 +10,7 @@ import logging
 import math
 import os
 from pathlib import Path
+import re
 import statistics
 import subprocess
 from tempfile import TemporaryFile
@@ -70,6 +72,7 @@ class Config:
     equipmentZones: list = field(default_factory=list)
     evidence: bool = True
     liveEvidence: bool = False
+    allFrames: bool = False
 
     def __post_init__(self):
         if self.personRecovery is None:
@@ -80,6 +83,8 @@ class Config:
             raise ValueError('Invalid CAM 04 slot evidence setting.')
         if type(self.liveEvidence) is not bool:
             raise ValueError('Invalid live evidence setting.')
+        if type(self.allFrames) is not bool or (self.allFrames and self.skipUnchanged):
+            raise ValueError('Full-frame analysis cannot skip unchanged frames.')
         if not .5 <= self.sampleFps <= 5:
             raise ValueError('Invalid sampling rate.')
         for value, low, high in ((self.graceSeconds, 10, 900),
@@ -205,16 +210,23 @@ def box_json(box, label, confidence):
     return dict(zip(('x0', 'y0', 'x1', 'y1', 'cls', 'conf'), (*box, label, confidence)))
 
 
-def probe(path, *, streaming=False):
+def probe(path, *, streaming=False, frame_metadata=False):
     input_options = ['-protocol_whitelist', 'http,tcp', '-format_whitelist', FORMATS] if streaming else INPUT
     data = json.loads(subprocess.check_output(['ffprobe', '-v', 'error', *input_options, '-select_streams', 'v:0',
-        '-show_entries', 'stream=width,height:format=duration', '-of', 'json', str(path)],
+        '-show_entries', 'stream=width,height,avg_frame_rate,nb_frames:format=duration', '-of', 'json', str(path)],
         timeout=None if streaming else 20))
     stream = data['streams'][0]
     width, height = stream['width'], stream['height']
     duration = float(data['format']['duration'])
     if not (2 <= width <= 4096 and 2 <= height <= 2160 and 0 < duration <= 86400):
         raise ValueError('Unsupported video dimensions or duration.')
+    if frame_metadata:
+        try:
+            rate = float(Fraction(stream.get('avg_frame_rate', '0/0')))
+        except (ValueError, ZeroDivisionError):
+            rate = 0
+        count = stream.get('nb_frames', '')
+        return width, height, duration, rate, int(count) if str(count).isdigit() else 0
     return width, height, duration
 
 
@@ -1255,9 +1267,13 @@ class VideoAnalysis:
             self.peers[tid].update(ids - {tid})
         return people
 
-    def person_detections(self, rgb, prepared, t):
-        primary = [d for d in detect(session(1), rgb, prepared, .18, ['person'], person=True)
-                   if not self.contains('mirror', centre(d[0]))]
+    def primary_people(self, rgb, prepared):
+        return [d for d in detect(session(1), rgb, prepared, .18, ['person'], person=True)
+                if not self.contains('mirror', centre(d[0]))]
+
+    def person_detections(self, rgb, prepared, t, primary=None):
+        if primary is None:
+            primary = self.primary_people(rgb, prepared)
         if not self.config.personRecovery:
             return primary
         rack = self.polys['rackMain']
@@ -1281,16 +1297,17 @@ class VideoAnalysis:
         self.person_recovery_added += len(merged) - len(primary)
         return merged
 
-    def intermediate(self, rgb, t):
+    def intermediate(self, rgb, t, predictions=None):
         if self.appearance is not None:
             self.appearance_step = self.step / self.subsamples
             self.read_appearance(rgb, t)
         if self.nearby and not self.config.skipUnchanged:
-            self.crossing_review.update(detect(session(0), rgb, prepare(rgb),
-                self.config.confidence, ['dumbbell','weight_plate','barbell']), t)
+            equipment = predictions[1] if predictions is not None else self.equipment_detections(rgb, prepare(rgb))
+            self.crossing_review.update(equipment, t)
         if self.nearby and (self.config.personDetail or
                 (self.config.personRecovery and t <= self.person_recovery_until)):
-            self.people(rgb, self.person_detections(rgb, prepare(rgb), t), t, record=False)
+            prepared, primary = (predictions[0], predictions[2]) if predictions is not None else (prepare(rgb), None)
+            self.people(rgb, self.person_detections(rgb, prepared, t, primary), t, record=False)
             self.person_probes += 1
         else:
             self.tracker.frame_id += 1
@@ -1324,10 +1341,19 @@ class VideoAnalysis:
             reading = read_cam04_position(rgb, position, self.appearance_view) if registered else 'unknown'
             self.appearance_reads[position['id']].append((t, reading))
 
-    def sample(self, rgb, t):
+    def equipment_detections(self, rgb, prepared):
+        return detect(session(0), rgb, prepared, self.config.confidence, ['dumbbell','weight_plate','barbell'])
+
+    def predictions(self, rgb):
+        prepared = prepare(rgb)
+        equipment = self.equipment_detections(rgb, prepared)
+        primary = None if self.config.equipmentOnly else self.primary_people(rgb, prepared)
+        return prepared, equipment, primary
+
+    def sample(self, rgb, t, predictions=None):
         if self.appearance is not None:
             self.read_appearance(rgb, t)
-        reused, prepared = False, None
+        reused, prepared, primary = False, None, None
         if self.config.skipUnchanged:
             small = cv2.resize(rgb, (160,90)).astype(np.int16)
             sig = (small.astype(np.int32) @ [77,150,29]) >> 8
@@ -1342,8 +1368,11 @@ class VideoAnalysis:
             all_dets = self.previous_detections
         else:
             self.consecutive_skips = 0
-            prepared = prepare(rgb)
-            all_dets = detect(session(0), rgb, prepared, self.config.confidence, ['dumbbell','weight_plate','barbell'])
+            if predictions is None:
+                prepared = prepare(rgb)
+                all_dets = self.equipment_detections(rgb, prepared)
+            else:
+                prepared, all_dets, primary = predictions
             self.previous_detections = all_dets
         plates = [box_json(*d) for d in all_dets if d[1] == 'weight_plate']
         if self.config.equipmentOnly:
@@ -1360,7 +1389,7 @@ class VideoAnalysis:
                 else:
                     unassigned += 1
             return dict(t=t, plates=plates, reused=reused, zoneCounts=dict(counts=counts, unassigned=unassigned))
-        raw_people = [] if reused else self.person_detections(rgb, prepared, t)
+        raw_people = [] if reused else self.person_detections(rgb, prepared, t, primary)
         if reused:
             self.tracker.frame_id += 1
             people = []
@@ -1658,6 +1687,103 @@ def render_sample(rgb, frame, physical_boxes, destination):
         raise OSError('Could not write annotated sample.')
 
 
+def native_frames(decoder, width, height, check_cancel):
+    """Read timestamped RGB frames without the CFR resampling filter."""
+    time_base = None
+    frame_bytes = width * height * 3
+    for line in decoder.stderr:
+        check_cancel()
+        if b'Parsed_showinfo_' not in line:
+            continue
+        base = re.search(rb'config in time_base: (\d+)/(\d+)', line)
+        if base:
+            time_base = float(Fraction(int(base[1]), int(base[2])))
+            continue
+        sample = re.search(rb'\bn:\s*\d+\s+pts:\s*(-?\d+)\b', line)
+        if sample is None:
+            if b'pts_time:NOPTS' in line:
+                raise RuntimeError('Video frame is missing a presentation timestamp.')
+            continue
+        data = decoder.stdout.read(frame_bytes)
+        if time_base is None or len(data) != frame_bytes:
+            raise RuntimeError('Video decoder did not return a complete timestamped frame.')
+        duration = re.search(rb'\bduration:\s*(\d+)', line)
+        yield (int(sample[1]) * time_base, int(duration[1]) * time_base if duration else 0,
+               np.frombuffer(data, np.uint8).reshape(height, width, 3))
+
+
+def native_preview(state, pts, predictions, matched_row):
+    if matched_row is not None:
+        return dict(matched_row, t=pts)
+    previous = state.frames[-1] if state.frames else dict(
+        rackRaw=0, rackDetected=0, rackCounted=0, rackSmooth=0, rackHeld=0, slotsOccupied=0,
+        slotStates=[], slotPending=[], slotObservations=['unknown'] * FULL, carrierMode='person')
+    equipment = [box_json(*d) for d in predictions[1]
+                 if d[1] != 'weight_plate' and not state.contains('mirror', centre(d[0]))]
+    preview_people = [box_json(*d) for d in predictions[2] or () if d[2] >= PERSON_CONF]
+    return dict(previous, t=pts, equipment=equipment, displayEquipment=None,
+                dumbbells=[d for d in equipment if d['cls'] == 'dumbbell'],
+                barbellDets=[d for d in equipment if d['cls'] == 'barbell'], persons=[], carryingIds=[],
+                previewPeople=preview_people)
+
+
+def analyze_native_frames(decoder, state, end, count, source_rate, check_cancel):
+    """Detect on every picture and feed the existing rule clock from those predictions."""
+    start, rate = state.config.start, state.config.sampleFps
+    subsamples = state.subsamples
+    limit = (count - 1) * subsamples + 1
+    frames = native_frames(decoder, state.width, state.height, check_cancel)
+    tick = 0
+    interval = 1 / source_rate if source_rate > 0 else 0
+    current = next(frames, None)
+    while current is not None:
+        next_frame = next(frames, None)
+        t, duration, rgb = current
+        check_cancel()
+        predictions = state.predictions(rgb)
+        if next_frame is None:
+            boundary = min(end - start, t + max(duration or interval, 1e-7))
+        else:
+            boundary = next_frame[0]
+            if boundary > t:
+                interval = boundary - t
+        matched = None
+        # FFmpeg's sampled path uses fps:start_time=0:round=up. A rule tick
+        # sees the latest decoded frame at or before that tick's timestamp.
+        while tick < limit and tick / (rate * subsamples) < boundary - 1e-9:
+            i, subtick = divmod(tick, subsamples)
+            sample_time = start + i / rate
+            if subtick:
+                state.intermediate(rgb, sample_time + subtick / (rate * subsamples), predictions)
+            else:
+                matched = state.sample(rgb, sample_time, predictions)
+                state.frames.append(matched)
+            tick += 1
+        yield rgb, native_preview(state, start + t, predictions, matched), next_frame is None
+        current = next_frame
+
+
+def analyze_sampled_frames(decoder, state, config, width, height, count, check_cancel):
+    frame_bytes = width * height * 3
+    subsamples, rate = state.subsamples, config.sampleFps
+    for sample in range((count - 1) * subsamples + 1):
+        i, subtick = divmod(sample, subsamples)
+        check_cancel()
+        data = decoder.stdout.read(frame_bytes)
+        if len(data) != frame_bytes:
+            if not data and i == count - 1 and decoder.wait() == 0:
+                break
+            raise RuntimeError(f'Video decode ended at sample {i + 1} of {count}.')
+        t = config.start + i / rate
+        rgb = np.frombuffer(data, np.uint8).reshape(height, width, 3)
+        if subtick:
+            state.intermediate(rgb, t + subtick / (rate * subsamples))
+            continue
+        row = state.sample(rgb, t)
+        state.frames.append(row)
+        yield rgb, row, False
+
+
 def process_video(video_path, config=None, *, clip_dir=None, render_dir=None, progress=None,
                   preview=None, live=None, check_cancel=lambda: None, member_recognition=None,
                   stream_url=None, wait_for_upload=lambda: None, report_ready=None, live_evidence=None):
@@ -1666,7 +1792,10 @@ def process_video(video_path, config=None, *, clip_dir=None, render_dir=None, pr
     source = Path(video_path).resolve(strict=True)
     started = time.monotonic()
     input_source = stream_url or source
-    width,height,duration = probe(input_source, streaming=True) if stream_url else probe(source)
+    if config.allFrames:
+        width, height, duration, source_rate, source_count = probe(input_source, streaming=bool(stream_url), frame_metadata=True)
+    else:
+        width,height,duration = probe(input_source, streaming=True) if stream_url else probe(source)
     end = min(config.end or duration,duration)
     count = math.ceil((end-config.start)*config.sampleFps)
     if count <= 0:
@@ -1677,14 +1806,21 @@ def process_video(video_path, config=None, *, clip_dir=None, render_dir=None, pr
         render_dir = Path(render_dir)
         render_dir.mkdir(parents=True,exist_ok=True)
     input_options = ['-protocol_whitelist', 'http,tcp', '-format_whitelist', FORMATS] if stream_url else INPUT
-    cmd = ['ffmpeg', '-nostdin', '-v', 'error', '-filter_threads', '1', '-threads', '2', *input_options]
+    cmd = ['ffmpeg', '-nostdin', '-hide_banner', '-nostats', '-v', 'info' if config.allFrames else 'error',
+           '-filter_threads', '1', '-threads', '2', *input_options]
     # Even seeking to zero can require WebM cues in ranges that are still uploading.
     if not stream_url or config.start > 0:
         cmd += ['-ss', str(config.start)]
-    cmd += ['-i', str(input_source), '-an', '-vf',
-            f'fps={config.sampleFps * state.subsamples}:start_time=0:round=up:eof_action=pass',
-            '-frames:v', str((count-1)*state.subsamples+1),
-            '-threads', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-']
+    cmd += ['-i', str(input_source), '-an']
+    if config.allFrames:
+        filters = 'showinfo=checksum=0'
+        if end < duration:
+            filters = f'trim=end={end - config.start},{filters}'
+        cmd += ['-map', '0:v:0', '-vf', filters, '-fps_mode', 'passthrough']
+    else:
+        cmd += ['-vf', f'fps={config.sampleFps * state.subsamples}:start_time=0:round=up:eof_action=pass',
+                '-frames:v', str((count-1)*state.subsamples+1)]
+    cmd += ['-threads', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-']
     recorder = None
     if config.liveEvidence and config.evidence and not config.equipmentOnly and not config.skipUnchanged:
         if live_evidence is not None and clip_dir is not None:
@@ -1692,45 +1828,56 @@ def process_video(video_path, config=None, *, clip_dir=None, render_dir=None, pr
             cmd += recorder.encoder_arguments()
     decoder = None
     decoded = False
+    analyzed = 0
+    last_preview = -math.inf
     try:
-        decoder = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        for sample in range((count-1)*state.subsamples+1):
-            i, subtick = divmod(sample, state.subsamples)
-            check_cancel()
-            data = decoder.stdout.read(width * height * 3)
-            if len(data) != width * height * 3:
-                if not data and i == count - 1 and decoder.wait() == 0:
-                    break
-                raise RuntimeError(f'Video decode ended at sample {i + 1} of {count}.')
-            t = config.start + i / config.sampleFps
-            frame = np.frombuffer(data, np.uint8).reshape(height, width, 3)
-            if subtick:
-                state.intermediate(frame, t + subtick / (config.sampleFps * state.subsamples))
-                continue
-            row = state.sample(frame, t)
-            state.frames.append(row)
-            if preview is not None:
+        decoder = subprocess.Popen(cmd, stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE if config.allFrames else subprocess.DEVNULL)
+        if config.allFrames:
+            estimated_count = source_count if config.start == 0 and end == duration else 0
+            estimated_count = estimated_count or round((end - config.start) * source_rate)
+            rows = analyze_native_frames(decoder, state, end, count, source_rate, check_cancel)
+        else:
+            rows = analyze_sampled_frames(decoder, state, config, width, height, count, check_cancel)
+        first_frame_time = None
+        for analyzed, (frame, row, last_source_frame) in enumerate(rows, 1):
+            now = time.monotonic()
+            if preview is not None and (not config.allFrames or now - last_preview >= .2 or last_source_frame):
                 # Publish pixels from the exact decoded sample used for this row.
                 # The console draws this JPEG with the matching tracking overlay.
                 ok, jpeg = cv2.imencode('.jpg', cv2.cvtColor(frame, cv2.COLOR_RGB2BGR),
                                         [cv2.IMWRITE_JPEG_QUALITY, 82])
                 if not ok:
                     raise RuntimeError('Could not encode the analysis preview frame.')
-                preview(i + 1, jpeg.tobytes())
+                preview(analyzed, jpeg.tobytes())
+                last_preview = now
             if render_dir is not None:
-                destination = render_dir / f'f{i + 1:05d}.jpg'
+                destination = render_dir / f'f{analyzed:05d}.jpg'
                 if destination.exists():
                     raise ValueError('Use a new render directory.')
                 render_sample(frame, row, state.boxes, destination)
             if progress:
-                progress(row, i + 1, count, state.skipped, time.monotonic() - started)
-            if (live or recorder) and time.monotonic() - last_live >= 2:
+                if config.allFrames:
+                    if first_frame_time is None:
+                        first_frame_time = row['t']
+                    covered = row['t'] - first_frame_time
+                    estimate = estimated_count
+                    if not estimate and covered >= .5:
+                        estimate = 1 + round((analyzed - 1) * (end - first_frame_time) / covered)
+                    total = analyzed if last_source_frame else 0
+                    if not last_source_frame and estimate:
+                        total = max(analyzed + 1, estimate)
+                    progress(row, analyzed, total, state.skipped, now - started,
+                             estimated_total=not last_source_frame)
+                else:
+                    progress(row, analyzed, count, state.skipped, now - started)
+            if (live or recorder) and now - last_live >= 2:
                 snapshot = state.live_result()
                 if live:
                     live(snapshot)
                 if recorder:
                     state.offer_live_evidence(recorder, snapshot, check_cancel)
-                    recorder.advance(t)
+                    recorder.advance(row['t'])
                 last_live = time.monotonic()
         if decoder.wait() != 0:
             raise RuntimeError('Video decoding failed.')
@@ -1740,6 +1887,8 @@ def process_video(video_path, config=None, *, clip_dir=None, render_dir=None, pr
         decoded = True
     finally:
         _shutdown_subprocess(decoder, close_stdout=True)
+        if decoder is not None and decoder.stderr is not None:
+            decoder.stderr.close()
         if recorder:
             recorder.close(drain=decoded)
     if not state.frames:
@@ -1748,6 +1897,8 @@ def process_video(video_path, config=None, *, clip_dir=None, render_dir=None, pr
     result = state.result(source, end, check_cancel)
     result.update(width=width,height=height,duration=duration,sampleFps=config.sampleFps,
                   graceSeconds=config.graceSeconds, skipped=state.skipped, personProbes=state.person_probes)
+    if config.allFrames:
+        result.update(allFrames=True, analyzedFrames=analyzed)
     evidence = []
     if config.evidence and clip_dir is not None and not state.skipped:
         for index, event in enumerate(result['events']):

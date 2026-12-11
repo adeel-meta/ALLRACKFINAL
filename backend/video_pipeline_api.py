@@ -1,6 +1,6 @@
 """Local video jobs. The authenticated console proxies this loopback service."""
 from concurrent.futures import ThreadPoolExecutor
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 import json
 import logging
@@ -21,6 +21,7 @@ executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='allrack-video')
 lock = Lock()
 MAX_BYTES = 1024**3
 PREVIEW_HISTORY = 32
+PREVIEW_FRAME_HISTORY = 120
 
 
 @dataclass
@@ -35,6 +36,7 @@ class Job:
     proposals: dict = field(default_factory=dict)
     cancelled: Event = field(default_factory=Event)
     progress: dict = field(default_factory=dict)
+    preview_frames: deque = field(default_factory=lambda: deque(maxlen=PREVIEW_FRAME_HISTORY))
     live: dict = field(default_factory=lambda: {'events': [], 'log': []})
     previews: OrderedDict[int, bytes] = field(default_factory=OrderedDict)
     error: str | None = None
@@ -188,8 +190,17 @@ def run(job):
         if job.cancelled.is_set():
             raise InterruptedError('Cancelled')
 
-    def progress(frame, done, total, skipped, elapsed):
-        job.progress = dict(frame=frame, done=done, total=total, skipped=skipped, elapsedSeconds=elapsed)
+    def progress(frame, done, total, skipped, elapsed, *, estimated_total=False):
+        current = dict(frame=frame, done=done, total=total, skipped=skipped, elapsedSeconds=elapsed)
+        if not getattr(job.config, 'allFrames', False):
+            job.progress = current
+            return
+        entry = dict(done=done, frame=frame)
+        with lock:
+            job.preview_frames.append(entry)
+            current.update(sourceFrames=True, estimatedTotal=estimated_total, framesComplete=not estimated_total,
+                           preview=entry if done in job.previews else job.progress.get('preview'))
+            job.progress = current
 
     def preview(done, jpeg):
         remember_preview(job, done, jpeg)
@@ -409,13 +420,15 @@ async def stream_source(key: str, request: Request):
 
 
 @router.get('/jobs/{key}')
-async def status(key: str):
+async def status(key: str, after: int | None = None):
     job = get_job(key)
     live = job.live
-    return dict(status=job.status, progress=job.progress, error=job.error,
-                liveEvents=live['events'], liveLog=live['log'],
-                receivedBytes=job.received_bytes, totalBytes=job.total_bytes,
-                receivedRanges=job.received_ranges, reportReady=job.report_ready, evidence=job.evidence)
+    with lock:
+        feed = {} if after is None else {'previewFrames': [row for row in job.preview_frames if row['done'] > after]}
+        return dict(status=job.status, progress=job.progress, error=job.error,
+                    liveEvents=live['events'], liveLog=live['log'],
+                    receivedBytes=job.received_bytes, totalBytes=job.total_bytes,
+                    receivedRanges=job.received_ranges, reportReady=job.report_ready, evidence=job.evidence, **feed)
 
 
 @router.get('/jobs/{key}/preview/{done}')

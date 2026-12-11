@@ -66,6 +66,8 @@ export interface FrameResult {
   equipment: Det[];
   displayEquipment?: Array<{ det: Det; observedAt: number; stale: boolean }>;
   persons: TrackedPerson[];
+  /** Raw person detections on native frames between tracking samples. */
+  previewPeople?: Det[];
   carryingIds: number[];
   carrierMode: "person" | "dumbbell";
 }
@@ -206,6 +208,7 @@ export interface RunDiagnostics {
 
 export interface PipelineOutput {
   width?: number; height?: number; duration?: number; elapsedSeconds?: number; skipped?: number;
+  analyzedFrames?: number;
   physicalSlots?: SlotBox[];
   frames: FrameResult[];
   events: LiveEvent[];
