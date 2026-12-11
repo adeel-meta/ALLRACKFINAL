@@ -1712,7 +1712,26 @@ def native_frames(decoder, width, height, check_cancel):
                np.frombuffer(data, np.uint8).reshape(height, width, 3))
 
 
-def native_preview(state, pts, predictions, matched_row):
+def preview_person_tracks(detections, previous):
+    """Associate display boxes across source frames without changing event tracks."""
+    used = set()
+    display = []
+    for box, label, confidence in detections or ():
+        if confidence < PERSON_CONF:
+            continue
+        nearest = max(((iou(box, old['box']), index, old) for index, old in enumerate(previous)
+                       if index not in used), default=None)
+        person = box_json(box, label, confidence)
+        if nearest and nearest[0] >= .25:
+            _, index, old = nearest
+            used.add(index)
+            if old.get('trackId') is not None:
+                person['trackId'] = old['trackId']
+        display.append(person)
+    return display
+
+
+def native_preview(state, pts, predictions, matched_row, preview_people):
     if matched_row is not None:
         return dict(matched_row, t=pts)
     previous = state.frames[-1] if state.frames else dict(
@@ -1720,7 +1739,6 @@ def native_preview(state, pts, predictions, matched_row):
         slotStates=[], slotPending=[], slotObservations=['unknown'] * FULL, carrierMode='person')
     equipment = [box_json(*d) for d in predictions[1]
                  if d[1] != 'weight_plate' and not state.contains('mirror', centre(d[0]))]
-    preview_people = [box_json(*d) for d in predictions[2] or () if d[2] >= PERSON_CONF]
     return dict(previous, t=pts, equipment=equipment, displayEquipment=None,
                 dumbbells=[d for d in equipment if d['cls'] == 'dumbbell'],
                 barbellDets=[d for d in equipment if d['cls'] == 'barbell'], persons=[], carryingIds=[],
@@ -1736,6 +1754,7 @@ def analyze_native_frames(decoder, state, end, count, source_rate, check_cancel)
     tick = 0
     interval = 1 / source_rate if source_rate > 0 else 0
     current = next(frames, None)
+    previous_people = []
     while current is not None:
         next_frame = next(frames, None)
         t, duration, rgb = current
@@ -1759,7 +1778,15 @@ def analyze_native_frames(decoder, state, end, count, source_rate, check_cancel)
                 matched = state.sample(rgb, sample_time, predictions)
                 state.frames.append(matched)
             tick += 1
-        yield rgb, native_preview(state, start + t, predictions, matched), next_frame is None
+        display_people = []
+        if matched is not None:
+            previous_people = [dict(box=person['box'], trackId=person['trackId'])
+                               for person in matched.get('persons', ())]
+        else:
+            display_people = preview_person_tracks(predictions[2], previous_people)
+            previous_people = [dict(box=(person['x0'], person['y0'], person['x1'], person['y1']),
+                                    trackId=person.get('trackId')) for person in display_people]
+        yield rgb, native_preview(state, start + t, predictions, matched, display_people), next_frame is None
         current = next_frame
 
 

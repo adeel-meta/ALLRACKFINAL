@@ -8,11 +8,19 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
 
-from backend.pipeline.all_rack_pipeline import Config, VideoAnalysis, process_video
+from backend.pipeline.all_rack_pipeline import Config, VideoAnalysis, preview_person_tracks, process_video
 
 
 @skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'FFmpeg is required')
 class NativeFrameTests(TestCase):
+    def test_dense_person_preview_keeps_rule_track_label(self):
+        previous = [dict(box=(10, 10, 30, 40), trackId=7)]
+        boxes = preview_person_tracks([((11, 10, 31, 40), 'person', .9),
+                                       ((60, 10, 80, 40), 'person', .8)], previous)
+        self.assertEqual(boxes[0]['trackId'], 7)
+        self.assertNotIn('trackId', boxes[1])
+        self.assertEqual(previous, [dict(box=(10, 10, 30, 40), trackId=7)])
+
     def test_variable_rate_video_runs_inference_for_each_native_picture(self):
         class Analysis(VideoAnalysis):
             def __init__(self, config, width, height, recognition):

@@ -102,6 +102,25 @@ test("full-frame status polls advance the preview cursor and forward native rows
   } finally { globalThis.fetch = original; }
 });
 
+test("full-frame polling omits preview batches when no consumer needs them", async () => {
+  const original = globalThis.fetch;
+  const statusUrls: string[] = [];
+  const id = "a".repeat(32);
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (init?.method === "POST") return Response.json({ id });
+    if (init?.method === "PUT") return Response.json({ status: "running" });
+    if (url.endsWith("/result")) return Response.json({ frames: [] });
+    statusUrls.push(url);
+    return Response.json({ status: "done" });
+  };
+  try {
+    await analyzeUpload(new File(["v"], "test.mp4"), { sampleFps: 1, allFrames: true },
+      new AbortController().signal, () => {}, { retainJob: true });
+    expect(statusUrls).toEqual([`/api/video-analysis/jobs/${id}`]);
+  } finally { globalThis.fetch = original; }
+});
+
 test("older services rejecting background metadata use browser persistence", async () => {
   const original = globalThis.fetch;
   const id = "a".repeat(32);

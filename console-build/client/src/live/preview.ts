@@ -13,3 +13,7 @@ export function presentCapturedFrame(
   context.drawImage(captured, 0, 0);
   paintMarks();
 }
+
+export function previewPersonLabel(person: { trackId?: number | null }): string {
+  return person.trackId == null ? "Person" : `Track ${person.trackId}`;
+}

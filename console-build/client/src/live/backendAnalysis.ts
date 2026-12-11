@@ -343,7 +343,7 @@ export async function analyzeUpload<T extends { frames: unknown[] } = BackendRes
       let previewCursor = 0;
       while (true) {
         workSignal.throwIfAborted();
-        const data = await readStatus(config.allFrames ? previewCursor : undefined);
+        const data = await readStatus(config.allFrames && options?.onPreviewFrames ? previewCursor : undefined);
         if (data.previewFrames?.length) {
           const newFrames = data.previewFrames.filter(item => item.done > previewCursor);
           for (const item of newFrames) previewCursor = Math.max(previewCursor, item.done);

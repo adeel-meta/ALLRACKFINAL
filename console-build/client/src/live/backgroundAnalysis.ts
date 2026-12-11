@@ -15,7 +15,6 @@ export interface RackTask {
   stage: string;
   upload?: UploadProgress;
   progress?: Progress<FrameResult>;
-  previewFrames: Array<{ done: number; frame: FrameResult }>;
   live?: { events: PipelineOutput["events"]; log: string[] };
   report?: RackReport;
   result?: RackReport;
@@ -43,24 +42,20 @@ export function startRackTask(file: File, config: AnalysisConfig, meta: RackTask
   background: { runKey: string; videoName: string }, resumeJobId?: string): RackTask {
   if (current?.running) throw new Error("A rack analysis is already running in this tab.");
   const controller = new AbortController();
-  const task: RackTask = { file, config, meta, background, controller, running: true, id: null, previewFrames: [],
+  const task: RackTask = { file, config, meta, background, controller, running: true, id: null,
     backgroundEvents: false, stage: "Connecting to the Python analysis service…", promise: Promise.resolve() };
   current = task;
   const update = (values: Partial<RackTask>) => { Object.assign(task, values); emit(task); };
   task.promise = (async () => {
     try {
       const response = await analyzeUpload<RackReport>(file, config, controller.signal,
-        (progress) => {
-          if (!config.allFrames) task.previewFrames = [...task.previewFrames, { done: progress.done, frame: progress.frame }].slice(-2400);
-          update({ progress });
-        }, {
+        (progress) => update({ progress }), {
           retainJob: true, resumeJobId, background, uploadFirst: true,
           onJob: ({ id, backgroundEvents }) => update({ id, backgroundEvents }),
           onBackgroundSave: backgroundSave => update({ backgroundSave }),
           onStage: stage => update({ stage }),
           onUploadProgress: upload => update({ upload }),
           onLiveUpdate: live => update({ live }),
-          onPreviewFrames: frames => update({ previewFrames: [...task.previewFrames, ...frames].slice(-2400) }),
           onReport: report => update({ report }),
         });
       update({ id: response.id, backgroundEvents: response.backgroundEvents, result: response.result });

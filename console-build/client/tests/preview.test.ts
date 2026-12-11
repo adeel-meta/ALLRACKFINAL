@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { presentCapturedFrame } from "../src/live/preview";
+import { presentCapturedFrame, previewPersonLabel } from "../src/live/preview";
 
 // Model bitmap copying to expose capture reuse without a second media decoder.
 function canvas(width: number, height: number, pixels: number[]) {
@@ -42,4 +42,11 @@ test("missing preview context cannot publish boxes over stale pixels", () => {
     canvas(2, 1, [10, 11]) as unknown as HTMLCanvasElement, () => { marked = true; }))
     .toThrow("Live preview canvas unavailable");
   expect(marked).toBe(false);
+});
+
+test("dense person detections display their track when available", () => {
+  expect(previewPersonLabel({ trackId: 12 })).toBe("Track 12");
+  expect(previewPersonLabel({ trackId: 0 })).toBe("Track 0");
+  expect(previewPersonLabel({ trackId: null })).toBe("Person");
+  expect(previewPersonLabel({})).toBe("Person");
 });

@@ -6,7 +6,8 @@ import { canSaveEvent, hasEventEvidence, hasReviewClip, isReviewCue } from "./li
 import { AnalysisConnectionError, activeAnalysis, analysisClip, analysisHealth, analysisPreview, cam04Calibration, isRememberedAnalysis, releaseAnalysis, stopActiveAnalysis, type AnalysisConfig, type BackgroundSave, type UploadProgress } from "./live/backendAnalysis";
 import { activeRackTask, clearFinishedRackTask, startRackTask, subscribeRackTask, type RackReport, type RackTask } from "./live/backgroundAnalysis";
 import { latestPreview } from "./live/latestPreview";
-import { inferencePercent, matchingFootageFrame } from "./live/footageSync";
+import { inferencePercent } from "./live/footageSync";
+import { previewPersonLabel } from "./live/preview";
 import { CAM04_OVERRIDE_KEY, cameraOverride, parseCameraProfile } from './live/cameraCalibration';
 import { encodeMedia, ExpiredAnalysisVideo, releaseSource, saveAnalysisClips, stageSource } from "./live/media";
 import { recordMarkedVideo, seekVideo } from "./live/videoPlayback";
@@ -394,9 +395,6 @@ export function Evaluation({ state }: { state: State }) {
   const [personDetail, setPersonDetail] = useState(false);
   const [sampleFps, setSampleFps] = useState(1);
   const [allFrames, setAllFrames] = useState(true);
-  const [previewMode, setPreviewMode] = useState<"footage" | "follow">("follow");
-  const previewModeRef = useRef(previewMode);
-  previewModeRef.current = previewMode;
   const [skipUnchanged, setSkipUnchanged] = useState(false);
 
   // --- processing ---
@@ -526,7 +524,7 @@ export function Evaluation({ state }: { state: State }) {
       setProgress({ done, total, frame, skipped, perFrameSec: Math.round(pace * 10) / 10,
         etaSec: total > 0 ? Math.max(0, Math.round(pace * (total - done))) : null, sourceFrames, estimatedTotal, framesComplete });
       const preview = sourceFrames ? task.progress.preview : { done, frame };
-      if (previewModeRef.current === "follow" && task.id && task.running && preview) previewRef.current.queue.offer(preview);
+      if (task.id && task.running && preview) previewRef.current.queue.offer(preview);
     }
     if (task.report && task.report !== taskReportRef.current) {
       taskReportRef.current = task.report;
@@ -549,35 +547,8 @@ export function Evaluation({ state }: { state: State }) {
 
   useEffect(() => {
     const video = videoRef.current;
-    const task = activeRackTask();
-    if (!processing || !video || !task || !task.running) return;
-    if (previewMode === "follow") {
-      video.pause();
-      taskUpdateRef.current(task);
-      return;
-    }
-    previewRef.current?.queue.close();
-    previewRef.current = null;
-    setPreviewReady(false);
-    drawLiveOverlayRef.current(null, task.meta.w, task.meta.h);
-    video.muted = true;
-    void video.play().catch(() => undefined);
-    let stopped = false;
-    let callbackId: number | undefined;
-    const draw = (_now: number, metadata: VideoFrameCallbackMetadata) => {
-      if (stopped || activeRackTask() !== task || task.controller.signal.aborted || !task.running) return;
-      const match = matchingFootageFrame(task.previewFrames, metadata.mediaTime);
-      drawLiveOverlayRef.current(match, task.meta.w, task.meta.h);
-      callbackId = video.requestVideoFrameCallback(draw);
-    };
-    if (typeof video.requestVideoFrameCallback === "function") callbackId = video.requestVideoFrameCallback(draw);
-    // Without presentation timestamps, leave only the static rack zones visible.
-    return () => {
-      stopped = true;
-      if (callbackId !== undefined) video.cancelVideoFrameCallback(callbackId);
-      video.pause();
-    };
-  }, [processing, previewMode, videoUrl]);
+    if (processing && video) video.pause();
+  }, [processing, videoUrl]);
 
   const onVideo = async (f: File | undefined) => {
     if (!f) return;
@@ -721,9 +692,17 @@ export function Evaluation({ state }: { state: State }) {
     }
     if (frame.previewPeople) {
       for (const person of frame.previewPeople) {
-        g.strokeStyle = "#f0a064";
+        const label = previewPersonLabel(person);
+        const color = person.trackId == null ? "#f0a064" : trackColor(person.trackId);
+        g.strokeStyle = color;
         g.lineWidth = lw * 1.2;
         g.strokeRect(person.x0, person.y0, person.x1 - person.x0, person.y1 - person.y0);
+        g.font = `800 ${fs}px Inter, sans-serif`;
+        const tw = g.measureText(label).width + 14;
+        g.fillStyle = color;
+        g.fillRect(person.x0, Math.max(0, person.y0 - fs - 10), tw, fs + 8);
+        g.fillStyle = "#fff";
+        g.fillText(label, person.x0 + 7, Math.max(fs, person.y0 - 6));
       }
       return;
     }
@@ -1159,8 +1138,7 @@ export function Evaluation({ state }: { state: State }) {
     return { d, reasons };
   }, [output, hold, grace]);
 
-  const sel = processing ? (previewMode === "follow" ? liveFrame : null) : output?.frames[selFrame] ?? liveFrame;
-  const slotFrame = processing && previewMode === "footage" ? progress?.frame ?? null : sel;
+  const sel = processing ? liveFrame : output?.frames[selFrame] ?? liveFrame;
   const progressPercent = progress
     ? inferencePercent(progress.done, progress.total, progress.framesComplete ?? !progress.sourceFrames) : null;
   const rackAppearance = output?.diagnostics.cam04SlotAppearance;
@@ -1435,16 +1413,15 @@ export function Evaluation({ state }: { state: State }) {
               {videoUrl && (
                 <div style={{ marginTop: 12 }}>
                   <div className="live-stage">
-                    <video ref={videoRef} src={videoUrl} controls={(!processing || previewMode === "footage") && !exporting} preload="metadata" playsInline muted={processing}
-                      style={{ visibility: processing && previewMode === "follow" && previewReady ? "hidden" : "visible" }}
+                    <video ref={videoRef} src={videoUrl} controls={!processing && !exporting} preload="metadata" playsInline muted={processing}
+                      style={{ visibility: processing && previewReady ? "hidden" : "visible" }}
                       onLoadedMetadata={(e) => {
                         const v = e.currentTarget;
                         setVideoMeta({ dur: v.duration || 0, w: v.videoWidth || 1280, h: v.videoHeight || 720 });
                       }}
-                      onSeeking={() => { if (processing && previewMode === "footage" && videoMeta) drawOverlay(null, videoMeta.w, videoMeta.h); }}
                       onSeeked={() => { if (!processing && sel) drawOverlay(sel, videoMeta?.w ?? 1280, videoMeta?.h ?? 720, idMap); }} />
                     <canvas ref={livePreviewRef} aria-label="Latest analyzed video frame"
-                      style={{ display: processing && previewMode === "follow" && previewReady ? "block" : "none", position: "absolute", inset: 0, width: "100%", height: "100%", pointerEvents: "none" }} />
+                      style={{ display: processing && previewReady ? "block" : "none", position: "absolute", inset: 0, width: "100%", height: "100%", pointerEvents: "none" }} />
                     <canvas ref={overlayRef}
                       className={`live-overlay${(editing || editingSlots) && !processing ? " editing" : ""}`}
                       aria-label={editingSlots ? "Physical slot calibration. Drag to draw the selected slot." : editing ? "Calibration overlay. Click to add a corner of the selected zone. Drag a corner to move it." : "Detection overlay: rack zones, mirror exclusion zone, dumbbell boxes and person tracks"}
@@ -1453,16 +1430,14 @@ export function Evaluation({ state }: { state: State }) {
                       onPointerUp={onCalibUp}
                       onPointerCancel={() => { dragRef.current = null; slotAnchor.current = null; setSlotDraft(null); }} />
                   </div>
-                  {processing && <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 8 }} role="group" aria-label="Live preview mode">
-                    <button type="button" className={`btn sm ${previewMode === "footage" ? "" : "ghost"}`} onClick={() => setPreviewMode("footage")}>Footage</button>
-                    <button type="button" className={`btn sm ${previewMode === "follow" ? "" : "ghost"}`} onClick={() => setPreviewMode("follow")}>Follow analysis</button>
-                    <span className="sub">{previewMode === "footage" ? "Footage plays independently; detections appear only when their video time matches." : "Shows the latest frame actually analysed by Python."}</span>
-                  </div>}
+                  {processing && <p className="sub" style={{ marginTop: 8 }}>{previewReady
+                    ? "Showing the latest frame analysed by Python with its matching detections."
+                    : "Video paused. Waiting for the first analysed frame."}</p>}
                   <p style={{ fontSize: 12, color: "var(--muted)", fontWeight: 600, marginTop: 8 }}>
                     {videoName}{videoMeta ? ` · ${fmtClock(videoMeta.dur)} long · ${videoMeta.w}×${videoMeta.h}` : ""}
-                    {sel ? ` · showing ${fmtClock(sel.t)}${sel.reused ? " (reused detections)" : ""} — slots ${sel.slotsOccupied}/32 occupied · rack raw ${sel.rackRaw} · held ${sel.rackHeld} · ${sel.persons.length} person track(s) · carrying: ${sel.carryingIds.length ? sel.carryingIds.map((id) => (output?.trackIdentity[id] ? `${output.trackIdentity[id]} (T${id})` : `Track ${id}`)).join(", ") : "none"}` : ""}
+                    {sel ? ` · showing ${fmtClock(sel.t)}${sel.reused ? " (reused detections)" : ""} — slots ${sel.slotsOccupied}/32 occupied · rack raw ${sel.rackRaw} · held ${sel.rackHeld} · ${sel.previewPeople?.length ?? sel.persons.length} person(s) · carrying: ${sel.carryingIds.length ? sel.carryingIds.map((id) => (output?.trackIdentity[id] ? `${output.trackIdentity[id]} (T${id})` : `Track ${id}`)).join(", ") : "none"}` : ""}
                   </p>
-                  <SlotStrip frame={slotFrame} />
+                  <SlotStrip frame={sel} />
                   <div style={{ display: "flex", gap: 12, flexWrap: "wrap", fontSize: 12.5, marginTop: 6 }}>
                     <label style={{ display: "inline-flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={showBoxes} onChange={(e) => { setShowBoxes(e.target.checked); if (sel && videoMeta) setTimeout(() => drawOverlay(sel, videoMeta.w, videoMeta.h, idMap), 0); }} /> Detection boxes</label>
                     <label style={{ display: "inline-flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={steadyBoxes} onChange={e => setSteadyBoxes(e.target.checked)} /> Stabilise equipment boxes</label>

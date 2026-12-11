@@ -5,6 +5,7 @@ export interface Det {
   x0: number; y0: number; x1: number; y1: number;
   conf: number;
   cls: string;
+  trackId?: number | null;
 }
 
 export interface FrameInput {
