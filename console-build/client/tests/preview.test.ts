@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { presentCapturedFrame, previewPersonLabel } from "../src/live/preview";
+import { presentCapturedFrame, previewPersonLabel, previewRetryCooldown, previewWithFallback } from "../src/live/preview";
 
 // Model bitmap copying to expose capture reuse without a second media decoder.
 function canvas(width: number, height: number, pixels: number[]) {
@@ -49,4 +49,44 @@ test("dense person detections display their track when available", () => {
   expect(previewPersonLabel({ trackId: 0 })).toBe("Track 0");
   expect(previewPersonLabel({ trackId: null })).toBe("Person");
   expect(previewPersonLabel({})).toBe("Person");
+});
+
+test("failed or missing server preview falls back locally, then recovers to the server", async () => {
+  const signal = new AbortController().signal;
+  let localCalls = 0;
+  const local = async () => { localCalls++; return "local-frame"; };
+  expect(await previewWithFallback(signal, async () => { throw new Error("JPEG failed"); }, local))
+    .toEqual({ image: "local-frame", source: "local" });
+  expect(await previewWithFallback(signal, async () => null, local))
+    .toEqual({ image: "local-frame", source: "local" });
+  expect(await previewWithFallback(signal, async () => "server-frame", local))
+    .toEqual({ image: "server-frame", source: "server" });
+  expect(localCalls).toBe(2);
+});
+
+test("cancelled server preview does not start local decoding", async () => {
+  const controller = new AbortController();
+  let attempted = false;
+  await expect(previewWithFallback(controller.signal, async () => {
+    controller.abort(new Error("Stopped"));
+    throw new Error("cancelled fetch");
+  }, async () => { attempted = true; return "frame"; })).rejects.toThrow("Stopped");
+  expect(attempted).toBe(false);
+});
+
+test("failed server previews cool down while local decode failure permits immediate recovery", () => {
+  let now = 100;
+  const retry = previewRetryCooldown(() => now);
+  expect(retry.canTryServer()).toBe(true);
+  retry.serverFailed();
+  now += 4999;
+  expect(retry.canTryServer()).toBe(false);
+  now++;
+  expect(retry.canTryServer()).toBe(true);
+  retry.serverFailed();
+  retry.localFailed();
+  expect(retry.canTryServer()).toBe(true);
+  retry.serverFailed();
+  retry.serverSucceeded();
+  expect(retry.canTryServer()).toBe(true);
 });

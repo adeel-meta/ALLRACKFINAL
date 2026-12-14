@@ -44,6 +44,7 @@ interface AnalysisStatus<T> {
   totalBytes?: number | null;
   receivedRanges?: Array<[number, number]>;
   reportReady?: boolean;
+  backgroundEvents?: boolean;
   evidence?: { clips: Array<string | null>; errors: number[]; elapsedSeconds: number };
   backgroundSave?: BackgroundSave;
   previewFrames?: Array<{ done: number; frame: T }>;
@@ -172,27 +173,60 @@ function pause(ms: number, signal: AbortSignal) {
 }
 
 async function jobRead<T>(url: string, id: string, stage: string, signal: AbortSignal, timeoutMs: number,
-  onStage: ((message: string) => void) | undefined, decode: (response: Response) => Promise<T>): Promise<T> {
+  onStage: ((message: string) => void) | undefined,
+  decode: (response: Response, onActivity: () => void) => Promise<T>, idleMs?: number): Promise<T> {
   for (let attempt = 0; attempt < 3; attempt++) {
     signal.throwIfAborted();
     const timeout = AbortSignal.timeout(timeoutMs);
+    const idle = new AbortController();
+    let idleTimer: ReturnType<typeof setTimeout> | undefined;
+    const onActivity = () => {
+      clearTimeout(idleTimer);
+      if (idleMs !== undefined) idleTimer = setTimeout(() => idle.abort(), idleMs);
+    };
+    onActivity();
     try {
-      const response = await fetch(url, { signal: AbortSignal.any([signal, timeout]), cache: "no-store" });
-      if (!TRANSIENT_READ_STATUSES.has(response.status)) return await decode(await checked(response));
+      const response = await fetch(url, { signal: AbortSignal.any([signal, timeout, idle.signal]), cache: "no-store" });
+      if (!TRANSIENT_READ_STATUSES.has(response.status)) return await decode(await checked(response), onActivity);
       await response.body?.cancel().catch(() => undefined);
     } catch (error) {
       signal.throwIfAborted();
-      if (!timeout.aborted && !(error instanceof TypeError) && !(error instanceof SyntaxError)
+      if (!timeout.aborted && !idle.signal.aborted && !(error instanceof TypeError) && !(error instanceof SyntaxError)
         && !(error instanceof DOMException && ["NetworkError", "TimeoutError", "AbortError"].includes(error.name))) {
         throw error;
       }
-    }
+    } finally { clearTimeout(idleTimer); }
     if (attempt < 2) {
       onStage?.(`Connection interrupted while ${stage}. Reconnecting…`);
       await pause(800 * (attempt + 1), signal);
     }
   }
   throw new AnalysisConnectionError(id, stage);
+}
+
+async function readResult<T>(response: Response, onActivity: () => void,
+  onStage: ((message: string) => void) | undefined): Promise<T> {
+  if (!response.body) return response.json();
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let received = 0;
+  let lastUpdate = -Infinity;
+  onActivity();
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      onActivity();
+      chunks.push(value);
+      received += value.byteLength;
+      const now = performance.now();
+      if (now - lastUpdate >= 500) {
+        onStage?.(`Downloading the analysis report · ${(received / 1024 ** 2).toFixed(1)} MiB received`);
+        lastUpdate = now;
+      }
+    }
+  } finally { reader.releaseLock(); }
+  return JSON.parse(await new Blob(chunks).text()) as T;
 }
 
 function formatGiB(bytes: number) {
@@ -344,6 +378,10 @@ export async function analyzeUpload<T extends { frames: unknown[] } = BackendRes
       while (true) {
         workSignal.throwIfAborted();
         const data = await readStatus(config.allFrames && options?.onPreviewFrames ? previewCursor : undefined);
+        if (!backgroundEvents && data.backgroundEvents === true) {
+          backgroundEvents = true;
+          options?.onJob?.({ id, backgroundEvents });
+        }
         if (data.previewFrames?.length) {
           const newFrames = data.previewFrames.filter(item => item.done > previewCursor);
           for (const item of newFrames) previewCursor = Math.max(previewCursor, item.done);
@@ -409,7 +447,7 @@ export async function analyzeUpload<T extends { frames: unknown[] } = BackendRes
           ...(manifest.clips[index] ? { clip: manifest.clips[index] } : {}) })),
           evidenceErrors: manifest.errors, elapsedSeconds: manifest.elapsedSeconds } as T
       : await jobRead<T>(`${job}/result`, id, "downloading analysis results", signal, 300_000,
-        options?.onStage, response => response.json());
+        options?.onStage, (response, onActivity) => readResult<T>(response, onActivity, options?.onStage), 20_000);
     completed = true;
     if (!retainJob) {
       await releaseAnalysis(id);

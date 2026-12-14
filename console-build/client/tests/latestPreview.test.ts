@@ -38,3 +38,21 @@ test("slow previews keep painting matching samples with one request in flight", 
   expect(disposed).toEqual(["image-1", "image-3", "image-5"]);
   expect(maxActive).toBe(1);
 });
+
+test("a failed sample reports the failure and can be retried when the decoder recovers", async () => {
+  const painted: string[] = [];
+  const failures: number[] = [];
+  let failed = true;
+  const queue = latestPreview<{ done: number }, string>(async () => {
+    if (failed) throw new Error("decode failed");
+    return "recovered";
+  }, (_sample, image) => painted.push(image), () => {}, sample => failures.push(sample.done));
+  queue.offer({ done: 4 });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(failures).toEqual([4]);
+  failed = false;
+  queue.offer({ done: 4 });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(painted).toEqual(["recovered"]);
+  queue.close();
+});

@@ -7,7 +7,7 @@ import { AnalysisConnectionError, activeAnalysis, analysisClip, analysisHealth, 
 import { activeRackTask, clearFinishedRackTask, startRackTask, subscribeRackTask, type RackReport, type RackTask } from "./live/backgroundAnalysis";
 import { latestPreview } from "./live/latestPreview";
 import { inferencePercent } from "./live/footageSync";
-import { previewPersonLabel } from "./live/preview";
+import { previewPersonLabel, previewRetryCooldown, previewWithFallback } from "./live/preview";
 import { CAM04_OVERRIDE_KEY, cameraOverride, parseCameraProfile } from './live/cameraCalibration';
 import { encodeMedia, ExpiredAnalysisVideo, releaseSource, saveAnalysisClips, stageSource } from "./live/media";
 import { recordMarkedVideo, seekVideo } from "./live/videoPlayback";
@@ -21,6 +21,8 @@ import { MIRROR_POLY, NATIVE_H, NATIVE_W, RACK_CENTER, RACK_MAIN, pointInPolygon
 
 type Verdict = "accepted" | "rejected" | "check";
 type ModelStatus = "idle" | "loading" | "ready" | "error";
+type PreviewSample = { done: number; frame: FrameResult; jpeg?: { done: number; frame: FrameResult } };
+type PreviewPixels = { image: ImageBitmap | HTMLCanvasElement; source: "server" | "local"; frame: FrameResult };
 const ACTIVE_ANALYSIS_QUERY = ["video-analysis", "active"];
 type EventSave = {
   request: Parameters<typeof api.pushLiveEvents>[0];
@@ -435,8 +437,10 @@ export function Evaluation({ state }: { state: State }) {
   const [backgroundSave, setBackgroundSave] = useState<BackgroundSave | undefined>();
   const taskUpdateRef = useRef<(task: RackTask) => void>(() => {});
   const taskReportRef = useRef<RackReport | undefined>(undefined);
-  const previewRef = useRef<{ task: RackTask; queue: ReturnType<typeof latestPreview<{ done: number; frame: FrameResult }, ImageBitmap>> } | null>(null);
+  const previewRef = useRef<{ task: RackTask; queue: ReturnType<typeof latestPreview<PreviewSample, PreviewPixels>> } | null>(null);
   const [previewReady, setPreviewReady] = useState(false);
+  const [previewStatus, setPreviewStatus] = useState<"waiting" | "server" | "local" | "failed">("waiting");
+  const failedPreviewDoneRef = useRef<number | null>(null);
   const drawLiveOverlayRef = useRef<(frame: FrameResult | null, width: number, height: number) => void>(() => {});
   const [compare, setCompare] = useState<CsvCompare | null>(null);
   const csvRef = useRef<HTMLInputElement>(null);
@@ -462,30 +466,69 @@ export function Evaluation({ state }: { state: State }) {
     if (previewRef.current?.task !== task) {
       previewRef.current?.queue.close();
       setPreviewReady(false);
+      setPreviewStatus("waiting");
+      failedPreviewDoneRef.current = null;
       if (task.running) {
         setAllFrames(task.config.allFrames === true);
         setSampleFps(task.config.sampleFps);
       }
-      const queue = latestPreview<{ done: number; frame: FrameResult }, ImageBitmap>(
-        async ({ done }, signal) => {
+      const retry = previewRetryCooldown();
+      let lastPaintedTime = -Infinity;
+      let lastServerJpegDone = 0;
+      let forceServer = false;
+      const queue = latestPreview<PreviewSample, PreviewPixels>(
+        async ({ frame, jpeg }, signal) => {
           if (!task.id) return null;
-          const response = await analysisPreview(task.id, done, AbortSignal.any([signal, task.controller.signal, AbortSignal.timeout(12_000)]));
-          return response ? createImageBitmap(await response.blob()) : null;
+          const activeSignal = AbortSignal.any([signal, task.controller.signal]);
+          const tryServer = !!jpeg && (forceServer || (jpeg.done !== lastServerJpegDone && jpeg.frame.t >= lastPaintedTime)) && retry.canTryServer();
+          const pixels = await previewWithFallback<ImageBitmap | HTMLCanvasElement>(activeSignal, async () => {
+            if (!tryServer || !jpeg) return null;
+            const response = await analysisPreview(task.id!, jpeg.done,
+              AbortSignal.any([activeSignal, AbortSignal.timeout(4000)]));
+            return response ? createImageBitmap(await response.blob()) : null;
+          }, async () => {
+            const video = videoRef.current;
+            if (!video) throw new Error("The source video is not ready.");
+            video.pause();
+            await seekVideo(video, frame.t, activeSignal, 4500, 0.005);
+            activeSignal.throwIfAborted();
+            const capture = document.createElement("canvas");
+            capture.width = task.meta.w;
+            capture.height = task.meta.h;
+            const context = capture.getContext("2d");
+            if (!context) throw new Error("Could not capture the local video frame.");
+            context.drawImage(video, 0, 0, capture.width, capture.height);
+            return capture;
+          });
+          if (pixels.source === "server") { retry.serverSucceeded(); lastServerJpegDone = jpeg!.done; }
+          else if (tryServer) retry.serverFailed();
+          forceServer = false;
+          return { ...pixels, frame: pixels.source === "server" ? jpeg!.frame : frame };
         },
-        ({ frame }, bitmap) => {
+        (_sample, { image, source, frame }) => {
           if (!mountedRef.current || activeRackTask() !== task || task.controller.signal.aborted || !task.running) return;
           const canvas = livePreviewRef.current;
-          if (!canvas) return;
+          if (!canvas) throw new Error("The preview canvas is not ready.");
           if (canvas.width !== task.meta.w) canvas.width = task.meta.w;
           if (canvas.height !== task.meta.h) canvas.height = task.meta.h;
           const context = canvas.getContext("2d");
-          if (!context) return;
-          context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+          if (!context) throw new Error("The preview canvas is unavailable.");
+          context.drawImage(image, 0, 0, canvas.width, canvas.height);
           setLiveFrame(frame);
           drawLiveOverlayRef.current(frame, task.meta.w, task.meta.h);
           setPreviewReady(true);
+          lastPaintedTime = frame.t;
+          failedPreviewDoneRef.current = null;
+          setPreviewStatus(source);
         },
-        bitmap => bitmap.close(),
+        ({ image }) => { if ("close" in image) image.close(); },
+        (sample) => {
+          if (!mountedRef.current || activeRackTask() !== task || task.controller.signal.aborted) return;
+          retry.localFailed();
+          forceServer = true;
+          failedPreviewDoneRef.current = sample.done;
+          setPreviewStatus("failed");
+        },
       );
       previewRef.current = { task, queue };
     }
@@ -522,8 +565,8 @@ export function Evaluation({ state }: { state: State }) {
       const pace = elapsedSeconds / done;
       setProgress({ done, total, frame, skipped, perFrameSec: Math.round(pace * 10) / 10,
         etaSec: total > 0 ? Math.max(0, Math.round(pace * (total - done))) : null, sourceFrames, estimatedTotal, framesComplete });
-      const preview = sourceFrames ? task.progress.preview : { done, frame };
-      if (task.id && task.running && preview) previewRef.current.queue.offer(preview);
+      const jpeg = sourceFrames ? task.progress.preview : { done, frame };
+      if (task.id && task.running && done !== failedPreviewDoneRef.current) previewRef.current.queue.offer({ done, frame, jpeg });
     }
     if (task.report && task.report !== taskReportRef.current) {
       taskReportRef.current = task.report;
@@ -563,6 +606,8 @@ export function Evaluation({ state }: { state: State }) {
     previewRef.current?.queue.close();
     previewRef.current = null;
     setPreviewReady(false);
+    setPreviewStatus("waiting");
+    failedPreviewDoneRef.current = null;
     await dismissBackendJob();
     clearFinishedRackTask();
     const prev = mediaSourceRef.current;
@@ -941,8 +986,9 @@ export function Evaluation({ state }: { state: State }) {
       const task = startRackTask(file, config, videoMeta, { runKey: liveRunKeyRef.current!, videoName: videoName.slice(0, 200) }, recovery?.id);
       runAbortRef.current = task.controller;
       await task.promise;
-      if (!mountedRef.current || task.backgroundEvents) return;
+      if (!mountedRef.current) return;
       if (task.error) throw task.error;
+      if (task.backgroundEvents) return;
       const id = task.id;
       const out = task.result;
       if (!out) throw new Error("Analysis ended without a result.");
@@ -1427,9 +1473,11 @@ export function Evaluation({ state }: { state: State }) {
                       onPointerUp={onCalibUp}
                       onPointerCancel={() => { dragRef.current = null; slotAnchor.current = null; setSlotDraft(null); }} />
                   </div>
-                  {processing && <p className="sub" style={{ marginTop: 8 }}>{previewReady
-                    ? "Showing the latest frame analysed by Python with its matching detections."
-                    : "Video paused. Waiting for the first analysed frame."}</p>}
+                  {processing && <p className="sub" style={{ marginTop: 8 }} role={previewStatus === "failed" ? "alert" : "status"}>
+                    {previewStatus === "failed" ? "The video preview could not be loaded. Analysis is continuing."
+                      : previewStatus === "local" ? "Showing the analysed timestamp from the local video with matching detections."
+                      : previewStatus === "server" ? "Showing the latest frame analysed by Python with its matching detections."
+                      : "Video paused. Waiting for the first analysed frame."}</p>}
                   <p style={{ fontSize: 12, color: "var(--muted)", fontWeight: 600, marginTop: 8 }}>
                     {videoName}{videoMeta ? ` · ${fmtClock(videoMeta.dur)} long · ${videoMeta.w}×${videoMeta.h}` : ""}
                     {sel ? ` · showing ${fmtClock(sel.t)}${sel.reused ? " (reused detections)" : ""} — slots ${sel.slotsOccupied}/32 occupied · rack raw ${sel.rackRaw} · held ${sel.rackHeld} · ${sel.previewPeople?.length ?? sel.persons.length} person(s) · carrying: ${sel.carryingIds.length ? sel.carryingIds.map((id) => (output?.trackIdentity[id] ? `${output.trackIdentity[id]} (T${id})` : `Track ${id}`)).join(", ") : "none"}` : ""}

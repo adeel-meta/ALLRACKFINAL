@@ -23,9 +23,9 @@ function waitForVideo(video: HTMLVideoElement, event: "seeked" | "loadeddata", r
   });
 }
 
-export function seekVideo(video: HTMLVideoElement, t: number, signal?: AbortSignal, timeoutMs = 12000) {
+export function seekVideo(video: HTMLVideoElement, t: number, signal?: AbortSignal, timeoutMs = 12000, tolerance = 0.04) {
   const target = Math.max(0, Math.min(t, Math.max(0, (video.duration || t) - 0.01)));
-  const ready = () => !video.seeking && video.readyState >= 2 && Math.abs(video.currentTime - target) < 0.04;
+  const ready = () => !video.seeking && video.readyState >= 2 && Math.abs(video.currentTime - target) < tolerance;
   if (ready()) return Promise.resolve();
   video.currentTime = target;
   return waitForVideo(video, "seeked", ready, signal, timeoutMs);

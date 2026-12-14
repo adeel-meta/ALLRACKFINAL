@@ -3,6 +3,7 @@ export function latestPreview<S extends { done: number }, T>(
   load: (sample: S, signal: AbortSignal) => Promise<T | null>,
   paint: (sample: S, image: T) => void,
   dispose: (image: T) => void,
+  onFailure?: (sample: S, error: unknown) => void,
 ) {
   const controller = new AbortController();
   let closed = false;
@@ -18,7 +19,12 @@ export function latestPreview<S extends { done: number }, T>(
     try {
       image = await load(sample, controller.signal);
       if (!closed && image !== null) paint(sample, image);
-    } catch { /* The next sample may still be available. */ }
+    } catch (error) {
+      if (!closed) {
+        if (!pending && newest === sample.done) newest = sample.done - 1;
+        onFailure?.(sample, error);
+      }
+    }
     finally {
       if (image !== null) dispose(image);
       busy = false;

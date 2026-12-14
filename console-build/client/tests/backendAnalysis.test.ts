@@ -187,6 +187,27 @@ test("a failed optional report fetch falls back to the complete result", async (
   } finally { globalThis.fetch = original; }
 });
 
+test("resuming a finished background job reports download progress and preserves server ownership", async () => {
+  const original = globalThis.fetch;
+  const id = "7".repeat(32);
+  const ownership: boolean[] = [];
+  const stages: string[] = [];
+  globalThis.fetch = async (input) => String(input).endsWith("/result")
+    ? Response.json({ frames: [42] })
+    : Response.json({ status: "done", backgroundEvents: true });
+  try {
+    const response = await analyzeUpload<{ frames: number[] }>(new File(["v"], "test.mp4"), { sampleFps: 5 },
+      new AbortController().signal, () => {}, {
+        retainJob: true, resumeJobId: id,
+        onJob: job => ownership.push(job.backgroundEvents),
+        onStage: stage => stages.push(stage),
+      });
+    expect(response).toEqual({ id, result: { frames: [42] }, backgroundEvents: true });
+    expect(ownership.at(-1)).toBe(true);
+    expect(stages.some(stage => stage.includes("MiB received"))).toBe(true);
+  } finally { globalThis.fetch = original; }
+});
+
 test("a report survives a job that fails while preparing event videos", async () => {
   const original = globalThis.fetch;
   const id = "4".repeat(32);
