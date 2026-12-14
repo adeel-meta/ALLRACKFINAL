@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { presentCapturedFrame, previewPersonLabel, previewRetryCooldown, previewWithFallback } from "../src/live/preview";
+import { presentCapturedFrame, previewPersonLabel, previewWithFallback } from "../src/live/preview";
+import { seekVideo } from "../src/live/videoPlayback";
 
 // Model bitmap copying to expose capture reuse without a second media decoder.
 function canvas(width: number, height: number, pixels: number[]) {
@@ -51,42 +52,40 @@ test("dense person detections display their track when available", () => {
   expect(previewPersonLabel({})).toBe("Person");
 });
 
-test("failed or missing server preview falls back locally, then recovers to the server", async () => {
+test("the selected video displays without waiting on the server", async () => {
   const signal = new AbortController().signal;
-  let localCalls = 0;
-  const local = async () => { localCalls++; return "local-frame"; };
-  expect(await previewWithFallback(signal, async () => { throw new Error("JPEG failed"); }, local))
+  let remoteCalls = 0;
+  const remote = async () => { remoteCalls++; return "server-frame"; };
+  expect(await previewWithFallback(signal, async () => "local-frame", remote))
     .toEqual({ image: "local-frame", source: "local" });
-  expect(await previewWithFallback(signal, async () => null, local))
-    .toEqual({ image: "local-frame", source: "local" });
-  expect(await previewWithFallback(signal, async () => "server-frame", local))
-    .toEqual({ image: "server-frame", source: "server" });
-  expect(localCalls).toBe(2);
+  expect(remoteCalls).toBe(0);
 });
 
-test("cancelled server preview does not start local decoding", async () => {
+test("a browser decode failure uses the server frame or still displays detection marks", async () => {
+  const signal = new AbortController().signal;
+  const localFailure = async () => { throw new Error("Decode failed"); };
+  expect(await previewWithFallback(signal, localFailure, async () => "server-frame"))
+    .toEqual({ image: "server-frame", source: "server" });
+  expect(await previewWithFallback(signal, localFailure, async () => null))
+    .toEqual({ image: null, source: "marks" });
+});
+
+test("cancelling the local seek does not start a server preview download", async () => {
   const controller = new AbortController();
   let attempted = false;
   await expect(previewWithFallback(controller.signal, async () => {
     controller.abort(new Error("Stopped"));
-    throw new Error("cancelled fetch");
+    throw new Error("cancelled seek");
   }, async () => { attempted = true; return "frame"; })).rejects.toThrow("Stopped");
   expect(attempted).toBe(false);
 });
 
-test("failed server previews cool down while local decode failure permits immediate recovery", () => {
-  let now = 100;
-  const retry = previewRetryCooldown(() => now);
-  expect(retry.canTryServer()).toBe(true);
-  retry.serverFailed();
-  now += 4999;
-  expect(retry.canTryServer()).toBe(false);
-  now++;
-  expect(retry.canTryServer()).toBe(true);
-  retry.serverFailed();
-  retry.localFailed();
-  expect(retry.canTryServer()).toBe(true);
-  retry.serverFailed();
-  retry.serverSucceeded();
-  expect(retry.canTryServer()).toBe(true);
+test("the first preview can decode at zero without a seeked event", async () => {
+  const video = Object.assign(new EventTarget(), {
+    currentTime: 0, readyState: 1, duration: 5, seeking: false, error: null,
+  });
+  const result = seekVideo(video as unknown as HTMLVideoElement, 0, undefined, 50, 0.005);
+  video.readyState = 2;
+  video.dispatchEvent(new Event("loadeddata"));
+  await expect(result).resolves.toBeUndefined();
 });

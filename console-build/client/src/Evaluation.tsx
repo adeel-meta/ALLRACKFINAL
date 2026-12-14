@@ -7,7 +7,7 @@ import { AnalysisConnectionError, activeAnalysis, analysisClip, analysisHealth, 
 import { activeRackTask, clearFinishedRackTask, startRackTask, subscribeRackTask, type RackReport, type RackTask } from "./live/backgroundAnalysis";
 import { latestPreview } from "./live/latestPreview";
 import { inferencePercent } from "./live/footageSync";
-import { previewPersonLabel, previewRetryCooldown, previewWithFallback } from "./live/preview";
+import { previewPersonLabel, previewWithFallback } from "./live/preview";
 import { CAM04_OVERRIDE_KEY, cameraOverride, parseCameraProfile } from './live/cameraCalibration';
 import { encodeMedia, ExpiredAnalysisVideo, releaseSource, saveAnalysisClips, stageSource } from "./live/media";
 import { recordMarkedVideo, seekVideo } from "./live/videoPlayback";
@@ -22,7 +22,7 @@ import { MIRROR_POLY, NATIVE_H, NATIVE_W, RACK_CENTER, RACK_MAIN, pointInPolygon
 type Verdict = "accepted" | "rejected" | "check";
 type ModelStatus = "idle" | "loading" | "ready" | "error";
 type PreviewSample = { done: number; frame: FrameResult; jpeg?: { done: number; frame: FrameResult } };
-type PreviewPixels = { image: ImageBitmap | HTMLCanvasElement; source: "server" | "local"; frame: FrameResult };
+type PreviewPixels = { image: ImageBitmap | HTMLVideoElement | null; source: "server" | "local" | "marks"; frame: FrameResult };
 const ACTIVE_ANALYSIS_QUERY = ["video-analysis", "active"];
 type EventSave = {
   request: Parameters<typeof api.pushLiveEvents>[0];
@@ -468,7 +468,7 @@ export function Evaluation({ state }: { state: State }) {
   const taskReportRef = useRef<RackReport | undefined>(undefined);
   const previewRef = useRef<{ task: RackTask; queue: ReturnType<typeof latestPreview<PreviewSample, PreviewPixels>> } | null>(null);
   const [previewReady, setPreviewReady] = useState(false);
-  const [previewStatus, setPreviewStatus] = useState<"waiting" | "server" | "local" | "failed">("waiting");
+  const [previewStatus, setPreviewStatus] = useState<"waiting" | "server" | "local" | "marks" | "failed">("waiting");
   const failedPreviewDoneRef = useRef<number | null>(null);
   const drawLiveOverlayRef = useRef<(frame: FrameResult | null, width: number, height: number) => void>(() => {});
   const [compare, setCompare] = useState<CsvCompare | null>(null);
@@ -502,37 +502,32 @@ export function Evaluation({ state }: { state: State }) {
         setAllFrames(task.config.allFrames === true);
         setSampleFps(task.config.sampleFps);
       }
-      const retry = previewRetryCooldown();
       let lastPaintedTime = -Infinity;
-      let lastServerJpegDone = 0;
-      let forceServer = false;
+      let nextServerAttempt = 0;
       const queue = latestPreview<PreviewSample, PreviewPixels>(
         async ({ frame, jpeg }, signal) => {
-          if (!task.id) return null;
+          const id = task.id;
+          if (!id) return null;
           const activeSignal = AbortSignal.any([signal, task.controller.signal]);
-          const tryServer = !!jpeg && (forceServer || (jpeg.done !== lastServerJpegDone && jpeg.frame.t >= lastPaintedTime)) && retry.canTryServer();
-          const pixels = await previewWithFallback<ImageBitmap | HTMLCanvasElement>(activeSignal, async () => {
-            if (!tryServer || !jpeg) return null;
-            const response = await analysisPreview(task.id!, jpeg.done,
-              AbortSignal.any([activeSignal, AbortSignal.timeout(4000)]));
-            return response ? createImageBitmap(await response.blob()) : null;
-          }, async () => {
+          const pixels = await previewWithFallback<ImageBitmap | HTMLVideoElement>(activeSignal, async () => {
             const video = videoRef.current;
             if (!video) throw new Error("The source video is not ready.");
             video.pause();
-            await seekVideo(video, frame.t, activeSignal, 4500, 0.005);
+            await seekVideo(video, frame.t, activeSignal, 1500, 0.005);
             activeSignal.throwIfAborted();
-            const capture = document.createElement("canvas");
-            capture.width = task.meta.w;
-            capture.height = task.meta.h;
-            const context = capture.getContext("2d");
-            if (!context) throw new Error("Could not capture the local video frame.");
-            context.drawImage(video, 0, 0, capture.width, capture.height);
-            return capture;
+            return video;
+          }, async () => {
+            if (!jpeg || jpeg.frame.t < lastPaintedTime || performance.now() < nextServerAttempt) return null;
+            let bitmap: ImageBitmap | null = null;
+            try {
+              const response = await analysisPreview(id, jpeg.done,
+                AbortSignal.any([activeSignal, AbortSignal.timeout(4000)]));
+              bitmap = response ? await createImageBitmap(await response.blob()) : null;
+              return bitmap;
+            } finally {
+              if (!bitmap) nextServerAttempt = performance.now() + 3000;
+            }
           });
-          if (pixels.source === "server") { retry.serverSucceeded(); lastServerJpegDone = jpeg!.done; }
-          else if (tryServer) retry.serverFailed();
-          forceServer = false;
           return { ...pixels, frame: pixels.source === "server" ? jpeg!.frame : frame };
         },
         (_sample, { image, source, frame }) => {
@@ -543,7 +538,8 @@ export function Evaluation({ state }: { state: State }) {
           if (canvas.height !== task.meta.h) canvas.height = task.meta.h;
           const context = canvas.getContext("2d");
           if (!context) throw new Error("The preview canvas is unavailable.");
-          context.drawImage(image, 0, 0, canvas.width, canvas.height);
+          if (image) context.drawImage(image, 0, 0, canvas.width, canvas.height);
+          else context.clearRect(0, 0, canvas.width, canvas.height);
           setLiveFrame(frame);
           drawLiveOverlayRef.current(frame, task.meta.w, task.meta.h);
           setPreviewReady(true);
@@ -551,11 +547,9 @@ export function Evaluation({ state }: { state: State }) {
           failedPreviewDoneRef.current = null;
           setPreviewStatus(source);
         },
-        ({ image }) => { if ("close" in image) image.close(); },
+        ({ image }) => { if (image && "close" in image) image.close(); },
         (sample) => {
           if (!mountedRef.current || activeRackTask() !== task || task.controller.signal.aborted) return;
-          retry.localFailed();
-          forceServer = true;
           failedPreviewDoneRef.current = sample.done;
           setPreviewStatus("failed");
         },
@@ -1510,7 +1504,7 @@ export function Evaluation({ state }: { state: State }) {
               {videoUrl && (
                 <div style={{ marginTop: 12 }}>
                   <div className="live-stage">
-                    <video ref={videoRef} src={videoUrl} controls={!processing && !exporting} preload="metadata" playsInline muted={processing}
+                    <video ref={videoRef} src={videoUrl} controls={!processing && !exporting} preload="auto" playsInline muted={processing}
                       style={{ visibility: processing && previewReady ? "hidden" : "visible" }}
                       onLoadedMetadata={(e) => {
                         const v = e.currentTarget;
@@ -1528,10 +1522,12 @@ export function Evaluation({ state }: { state: State }) {
                       onPointerCancel={() => { dragRef.current = null; slotAnchor.current = null; setSlotDraft(null); }} />
                   </div>
                   {processing && <p className="sub" style={{ marginTop: 8 }} role={previewStatus === "failed" ? "alert" : "status"}>
-                    {previewStatus === "failed" ? "The video preview could not be loaded. Analysis is continuing."
-                      : previewStatus === "local" ? "Showing the analysed timestamp from the local video with matching detections."
-                      : previewStatus === "server" ? "Showing the latest frame analysed by Python with its matching detections."
-                      : "Video paused. Waiting for the first analysed frame."}</p>}
+                    {previewStatus === "failed" ? "The video preview could not be displayed. Analysis is continuing."
+                      : previewStatus === "marks" ? "Live detections · footage unavailable"
+                      : previewReady && liveFrame ? `Live analysis · video time ${liveFrame.t.toFixed(1)}s`
+                      : uploadProgress && uploadProgress.uploadedBytes < uploadProgress.totalBytes
+                        ? "Uploading video. Live analysis starts when the upload finishes."
+                        : "Waiting for the first analysed frame."}</p>}
                   <p style={{ fontSize: 12, color: "var(--muted)", fontWeight: 600, marginTop: 8 }}>
                     {videoName}{videoMeta ? ` · ${fmtClock(videoMeta.dur)} long · ${videoMeta.w}×${videoMeta.h}` : ""}
                     {sel ? ` · showing ${fmtClock(sel.t)}${sel.reused ? " (reused detections)" : ""} — slots ${sel.slotsOccupied}/32 occupied · rack raw ${sel.rackRaw} · held ${sel.rackHeld} · ${sel.previewPeople?.length ?? sel.persons.length} person(s) · carrying: ${sel.carryingIds.length ? sel.carryingIds.map((id) => (output?.trackIdentity[id] ? `${output.trackIdentity[id]} (T${id})` : `Track ${id}`)).join(", ") : "none"}` : ""}

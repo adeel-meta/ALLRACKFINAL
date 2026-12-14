@@ -1,14 +1,16 @@
 import { fmtClock } from "../shared";
 import type { FrameResult, LiveEvent } from "./pipeline";
 
-function waitForVideo(video: HTMLVideoElement, event: "seeked" | "loadeddata", ready: () => boolean, signal?: AbortSignal, timeoutMs = 12000) {
+function waitForVideo(video: HTMLVideoElement, ready: () => boolean, signal?: AbortSignal, timeoutMs = 12000) {
   if (signal?.aborted) return Promise.reject(signal.reason);
+  if (video.error) return Promise.reject(new Error("Could not decode this video."));
   if (ready()) return Promise.resolve();
   return new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => finish(new Error("The browser did not decode the requested video frame. Try the local media service.")), timeoutMs);
     function finish(error?: unknown) {
       clearTimeout(timer);
-      video.removeEventListener(event, onReady);
+      video.removeEventListener("seeked", onReady);
+      video.removeEventListener("loadeddata", onReady);
       video.removeEventListener("error", onError);
       signal?.removeEventListener("abort", onAbort);
       if (error) reject(error);
@@ -17,22 +19,25 @@ function waitForVideo(video: HTMLVideoElement, event: "seeked" | "loadeddata", r
     function onReady() { if (ready()) finish(); }
     function onError() { finish(new Error("Could not decode this video.")); }
     function onAbort() { finish(signal?.reason); }
-    video.addEventListener(event, onReady);
+    video.addEventListener("seeked", onReady);
+    video.addEventListener("loadeddata", onReady);
     video.addEventListener("error", onError);
     signal?.addEventListener("abort", onAbort, { once: true });
   });
 }
 
 export function seekVideo(video: HTMLVideoElement, t: number, signal?: AbortSignal, timeoutMs = 12000, tolerance = 0.04) {
+  if (signal?.aborted) return Promise.reject(signal.reason);
+  if (video.error) return Promise.reject(new Error("Could not decode this video."));
   const target = Math.max(0, Math.min(t, Math.max(0, (video.duration || t) - 0.01)));
   const ready = () => !video.seeking && video.readyState >= 2 && Math.abs(video.currentTime - target) < tolerance;
   if (ready()) return Promise.resolve();
-  video.currentTime = target;
-  return waitForVideo(video, "seeked", ready, signal, timeoutMs);
+  if (video.currentTime !== target) video.currentTime = target;
+  return waitForVideo(video, ready, signal, timeoutMs);
 }
 
 export function waitReady(video: HTMLVideoElement, signal?: AbortSignal) {
-  return waitForVideo(video, "loadeddata", () => !video.seeking && video.readyState >= 2, signal);
+  return waitForVideo(video, () => !video.seeking && video.readyState >= 2, signal);
 }
 
 const LIVE_PREVIEW_TIMEOUT_MS = 4500;
