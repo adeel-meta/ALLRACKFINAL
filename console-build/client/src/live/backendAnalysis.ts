@@ -1,3 +1,5 @@
+import { analysisStage } from "./analysisLifecycle";
+import { authenticatedFetch, HttpError } from "@hatch/space-sdk/client";
 import type { Det, LabZones, PipelineOutput } from "./pipeline";
 import type { EquipmentZone } from "./equipmentZones";
 import type { SlotBox } from "./physicalSlots";
@@ -11,6 +13,7 @@ export const MAX_ANALYSIS_SOURCE_BYTES = 1024 ** 3;
 export interface AnalysisConfig {
   sampleFps: number;
   allFrames?: boolean;
+  previewJpeg?: boolean;
   graceSeconds?: number;
   holdSeconds?: number;
   rackFull?: number;
@@ -34,10 +37,15 @@ export interface Progress<T> {
   framesComplete?: boolean;
   preview?: { done: number; frame: T };
 }
-interface AnalysisStatus<T> {
+export interface AnalysisStatus<T> {
   status: "created" | "uploading" | "running" | "stopping" | "done" | "failed" | "cancelled";
   progress?: Progress<T>;
   error?: string;
+  recoverable?: boolean;
+  stage?: string;
+  streaming?: boolean;
+  sourceIdentity?: string | null;
+  uploadFirst?: boolean;
   liveEvents?: PipelineOutput["events"];
   liveLog?: string[];
   receivedBytes?: number;
@@ -49,7 +57,10 @@ interface AnalysisStatus<T> {
   backgroundSave?: BackgroundSave;
   previewFrames?: Array<{ done: number; frame: T }>;
 }
-export interface BackgroundSave { saving: boolean; runId: number | null; savedEvents: number; error: string | null }
+export interface BackgroundSave {
+  saving: boolean; runId: number | null; savedEvents: number; error: string | null;
+  status?: "save_pending" | "saving" | "saved" | "retryable_error" | "supervisor_missing";
+}
 export interface UploadProgress {
   uploadedBytes: number;
   totalBytes: number;
@@ -74,33 +85,33 @@ async function checked(response: Response) {
     const data = await response.json().catch(() => null);
     const detail = typeof data?.detail === "string" ? data.detail : data?.error;
     if (response.status === 409) {
-      throw new Error(detail ?? "A video job is active. Check its progress or stop it in Evaluation.");
+      throw new HttpError(response.status, detail ?? "A video job is active. Check its progress or stop it in Evaluation.");
     }
     if (response.status === 429) {
-      throw new Error(detail ?? "Too many analysis requests. Delete the previous server job, wait a few seconds, then try again.");
+      throw new HttpError(response.status, detail ?? "Too many analysis requests. Wait a few seconds, then try again.");
     }
-    throw new Error(detail ?? `Python analysis returned HTTP ${response.status}.`);
+    throw new HttpError(response.status, detail ?? `Python analysis returned HTTP ${response.status}.`);
   }
   return response;
 }
 
 export async function analysisHealth(signal?: AbortSignal) {
-  await checked(await fetch(`${path}/health`, { signal, cache: "no-store" }));
+  await checked(await authenticatedFetch(`${path}/health`, { signal, cache: "no-store" }));
 }
 
 export async function cam04Calibration(signal?: AbortSignal): Promise<unknown> {
-  return (await checked(await fetch(`${path}/calibration/cam04`, { signal, cache: 'no-store' }))).json();
+  return (await checked(await authenticatedFetch(`${path}/calibration/cam04`, { signal, cache: 'no-store' }))).json();
 }
 
 export async function activeAnalysis(signal: AbortSignal): Promise<ActiveAnalysis | null> {
-  const response = await checked(await fetch(`${path}/active-job`, {
+  const response = await checked(await authenticatedFetch(`${path}/active-job`, {
     signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]), cache: "no-store",
   }));
   return (await response.json()).job;
 }
 
 export async function stopActiveAnalysis(id: string): Promise<boolean> {
-  const response = await checked(await fetch(`${path}/active-job/${encodeURIComponent(id)}`, {
+  const response = await checked(await authenticatedFetch(`${path}/active-job/${encodeURIComponent(id)}`, {
     method: "DELETE", signal: AbortSignal.timeout(15_000),
   }));
   const { stopped } = await response.json();
@@ -133,7 +144,7 @@ function forgetAnalysisJobId(id: string) {
 }
 
 export async function releaseAnalysis(id: string) {
-  const response = await fetch(`${path}/jobs/${id}`, { method: "DELETE", signal: AbortSignal.timeout(5000) }).catch(() => null);
+  const response = await authenticatedFetch(`${path}/jobs/${id}`, { method: "DELETE", signal: AbortSignal.timeout(5000) }).catch(() => null);
   // A delayed cleanup must not erase the ID of a newer run.
   if (response?.ok || response?.status === 404) forgetAnalysisJobId(id);
 }
@@ -144,7 +155,7 @@ export function analysisClip(id: string, name: string) {
 
 /** Pixels and progress row are produced from the same decoded sample. */
 export async function analysisPreview(id: string, done: number, signal: AbortSignal) {
-  const response = await fetch(`${path}/jobs/${id}/preview/${done}`, {
+  const response = await authenticatedFetch(`${path}/jobs/${id}/preview/${done}`, {
     signal, cache: "no-store",
   });
   // This sample may have aged out of the server's bounded preview buffer.
@@ -159,6 +170,28 @@ export class AnalysisConnectionError extends Error {
   constructor(readonly jobId: string, stage: string) {
     super(`Could not reach the server while ${stage}. Resume analysis to reconnect to this job.`);
   }
+}
+
+export class AnalysisInterruptedError extends AnalysisConnectionError {
+  constructor(jobId: string, message = "Analysis was interrupted. Retry the saved video.") {
+    super(jobId, "recovering analysis");
+    this.message = message;
+  }
+}
+
+export async function retryAnalysis(id: string) {
+  return (await checked(await authenticatedFetch(`${path}/jobs/${encodeURIComponent(id)}/retry`, {
+    method: "POST", signal: AbortSignal.timeout(30_000),
+  }))).json();
+}
+
+export async function retryAnalysisSave(id: string): Promise<BackgroundSave> {
+  const response = await checked(await authenticatedFetch(`${path}/jobs/${encodeURIComponent(id)}/retry-save`, {
+    method: "POST", signal: AbortSignal.timeout(30_000),
+  }));
+  const data = await response.json();
+  if (!data.backgroundSave) throw new Error("The server did not return report save status.");
+  return data.backgroundSave;
 }
 
 const TRANSIENT_READ_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
@@ -193,11 +226,14 @@ async function jobRead<T>(url: string, id: string, stage: string, signal: AbortS
     onActivity();
     try {
       const signals = timeout ? [signal, idle.signal, timeout] : [signal, idle.signal];
-      const response = await fetch(url, { signal: AbortSignal.any(signals), cache: "no-store" });
+      const response = await authenticatedFetch(url, { signal: AbortSignal.any(signals), cache: "no-store" });
       if (!TRANSIENT_READ_STATUSES.has(response.status)) return await decode(await checked(response), onActivity);
       await response.body?.cancel().catch(() => undefined);
     } catch (error) {
       signal.throwIfAborted();
+      if (error instanceof HttpError && error.status === 401) {
+        throw new AnalysisConnectionError(id, "waiting for sign-in; sign in again to reconnect");
+      }
       if (!timeout?.aborted && !idle.signal.aborted && !(error instanceof TypeError) && !(error instanceof SyntaxError)
         && !(error instanceof DOMException && ["NetworkError", "TimeoutError", "AbortError"].includes(error.name))) {
         throw error;
@@ -247,6 +283,15 @@ function formatGiB(bytes: number) {
   return `${(bytes / 1024 ** 3).toFixed(2)} GiB`;
 }
 
+async function sourceIdentity(file: File): Promise<string> {
+  // Resume identity for accidental source changes, not a cryptographic integrity claim.
+  let hash = 2166136261;
+  for (const part of [file.slice(0, 65536), file.slice(Math.max(65536, file.size - 65536))]) {
+    for (const byte of new Uint8Array(await part.arrayBuffer())) hash = Math.imul(hash ^ byte, 16777619) >>> 0;
+  }
+  return JSON.stringify([file.name, file.size, file.lastModified, hash.toString(16)]);
+}
+
 export async function analyzeUpload<T extends { frames: unknown[] } = BackendResult>(file: File,
   config: AnalysisConfig, signal: AbortSignal,
   onProgress: (progress: Progress<T["frames"][number]>, jobId: string) => void | Promise<void>,
@@ -273,9 +318,11 @@ export async function analyzeUpload<T extends { frames: unknown[] } = BackendRes
   let streamSource = false;
   let parallelUpload = false;
   let backgroundEvents = false;
+  const identity = await sourceIdentity(file);
   if (!id) {
-    const createJob = (withMetadata: boolean) => fetch(`${path}/jobs`, {
+    const createJob = (withMetadata: boolean) => authenticatedFetch(`${path}/jobs`, {
       method: "POST", body: JSON.stringify({ ...config,
+        ...(withMetadata ? { sourceIdentity: identity } : {}),
         ...(withMetadata && options?.background ? { background: options.background } : {}),
         ...(withMetadata && options?.uploadFirst ? { uploadFirst: true } : {}) }),
       headers: { "Content-Type": "application/json" }, signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
@@ -308,11 +355,28 @@ export async function analyzeUpload<T extends { frames: unknown[] } = BackendRes
       after === undefined ? job : `${job}?after=${after}`, id, "checking analysis progress", workSignal,
       45_000, options?.onStage, response => response.json());
     let uploadComplete = !!options?.resumeJobId;
+    let committedRanges: Array<[number, number]> = [];
+    if (options?.resumeJobId) {
+      const saved = await readStatus();
+      if (saved.status === "failed" && saved.recoverable) throw new AnalysisInterruptedError(id, saved.error);
+      if (saved.status === "running" && saved.totalBytes != null && (saved.receivedBytes ?? 0) < saved.totalBytes) {
+        throw new Error("The upload was incomplete. Run analysis again to upload a new copy.");
+      }
+      if (saved.status === "created" || saved.status === "uploading") {
+        if ((saved.status !== "created" && !saved.streaming) || !saved.uploadFirst || saved.sourceIdentity !== identity
+            || (saved.totalBytes != null && saved.totalBytes !== file.size)) {
+          throw new AnalysisConnectionError(id, "resuming upload; select the original video used for this run");
+        }
+        committedRanges = saved.receivedRanges ?? [];
+        streamSource = parallelUpload = true;
+        uploadComplete = uploadFinished = false;
+      }
+    }
     let earlyReport: T | undefined;
     let reportRequest: Promise<void> | undefined;
     let finalEvidence: AnalysisStatus<T["frames"][number]>["evidence"];
     const upload = async () => {
-      if (options?.resumeJobId) return;
+      if (uploadComplete) return;
       // Streaming jobs send head and tail first for MP4 metadata. Older
       // upload-first servers receive ordered ranges through the source route.
       const headEnd = streamSource ? Math.min(BOOTSTRAP_CHUNK_BYTES, Math.ceil(file.size / 4)) : 0;
@@ -333,19 +397,29 @@ export async function analyzeUpload<T extends { frames: unknown[] } = BackendRes
       reportUpload();
       const heartbeat = setInterval(reportUpload, 1000);
       try {
-        const sendRange = async (index: number) => {
+        const sendRange = async (index: number, attempt = 0): Promise<void> => {
           const [offset, end] = ranges[index]!;
           workSignal.throwIfAborted();
+          if (committedRanges.some(([left, right]) => left <= offset && end <= right)) {
+            uploadedBytes += end - offset;
+            completedChunks++;
+            chunk = completedChunks;
+            reportUpload();
+            return;
+          }
           if (!parallelUpload) chunk = index + 1;
           reportUpload();
           const timeout = AbortSignal.timeout(UPLOAD_REQUEST_TIMEOUT_MS);
           try {
-            await checked(await fetch(`${job}/${streamSource ? "stream-source" : "source"}`, {
+            await checked(await authenticatedFetch(`${job}/${streamSource ? "stream-source" : "source"}`, {
               method: "PUT", body: file.slice(offset, end), signal: AbortSignal.any([workSignal, timeout]),
               headers: { "Content-Range": `bytes ${offset}-${end - 1}/${file.size}` },
             }));
           } catch (error) {
             workSignal.throwIfAborted();
+            if (error instanceof HttpError && error.status === 401) {
+              throw new AnalysisConnectionError(id, "waiting for sign-in; sign in again to resume upload");
+            }
             // A running job no longer proves that the upload finished.
             const current = await readStatus().catch(statusError => {
               if (statusError instanceof AnalysisConnectionError) throw statusError;
@@ -359,6 +433,10 @@ export async function analyzeUpload<T extends { frames: unknown[] } = BackendRes
               if (current?.status === "failed") throw new Error(current.error || "Python analysis failed.");
               const reason = timeout.aborted ? "This chunk timed out after 3 minutes."
                 : error instanceof Error ? error.message : "The connection was interrupted.";
+              if (streamSource && current?.status === "uploading" && current.uploadFirst === true) {
+                if (attempt < 2) { await pause(800 * (attempt + 1), workSignal); return sendRange(index, attempt + 1); }
+                throw new AnalysisConnectionError(id, "uploading video; resume to send the remaining chunks");
+              }
               throw new Error(`Video upload stopped after ${(uploadedBytes / 1024 ** 2).toFixed(1)} of ${(file.size / 1024 ** 2).toFixed(1)} MiB received. ${reason} Check your connection, then press Run to upload again from the beginning.`);
             }
           }
@@ -414,7 +492,7 @@ export async function analyzeUpload<T extends { frames: unknown[] } = BackendRes
         if ((data.status === "running" || data.status === "failed") && data.reportReady && options?.onReport && !reportRequest) {
           reportRequest = (async () => {
             try {
-              const response = await checked(await fetch(`${job}/report${options.summaryFirst ? "?view=summary" : ""}`, {
+              const response = await checked(await authenticatedFetch(`${job}/report${options.summaryFirst ? "?view=summary" : ""}`, {
                 signal: AbortSignal.any([workSignal, AbortSignal.timeout(30_000)]), cache: "no-store",
               }));
               const report = await response.json() as T;
@@ -428,16 +506,11 @@ export async function analyzeUpload<T extends { frames: unknown[] } = BackendRes
         }
         if (data.status === "done") { finalEvidence = data.evidence; break; }
         if (data.status === "failed" && reportRequest) await reportRequest;
-        if (options?.resumeJobId && (data.status === "created"
-          || (data.totalBytes != null && data.receivedBytes != null && data.receivedBytes < data.totalBytes)
-          || (data.status === "uploading" && data.totalBytes == null))) {
-          throw new Error("The upload was incomplete. Run analysis again to upload a new copy.");
-        }
+        if (data.status === "failed" && data.recoverable) throw new AnalysisInterruptedError(id, data.error);
         if (data.status === "stopping" || data.status === "cancelled") throw new Error("The server job was stopped.");
         if (!["created", "uploading", "running"].includes(data.status)) throw new Error(data.error || "Analysis stopped.");
-        if (data.progress && (data.progress.framesComplete || (!data.progress.sourceFrames && data.progress.done >= data.progress.total))) {
-          options?.onStage?.("Frames analyzed. Python is preparing the results and event videos…");
-        }
+        const stage = analysisStage(data);
+        if (stage) options?.onStage?.(stage);
         await pause(500, workSignal);
       }
     };
@@ -445,10 +518,6 @@ export async function analyzeUpload<T extends { frames: unknown[] } = BackendRes
       await Promise.all([upload(), poll()]);
     } catch (error) {
       work.abort(error);
-      // A partially uploaded job cannot be resumed without the original uploader.
-      if (!uploadComplete && error instanceof AnalysisConnectionError) {
-        throw new Error("Connection lost during upload. Run analysis again to upload a new copy.");
-      }
       throw error;
     }
     options?.onStage?.("Analysis complete. Downloading the results…");
@@ -472,7 +541,7 @@ export async function analyzeUpload<T extends { frames: unknown[] } = BackendRes
     keepForReconnect = retainJob && error instanceof AnalysisConnectionError && !signal.aborted;
     throw error;
   } finally {
-    if (!completed && backgroundEvents && (signal.aborted || !uploadFinished)) void stopActiveAnalysis(id);
+    if (!completed && backgroundEvents && (signal.aborted || (!uploadFinished && !keepForReconnect))) void stopActiveAnalysis(id);
     else if (!completed && !keepForReconnect && !backgroundEvents) void releaseAnalysis(id);
   }
 }

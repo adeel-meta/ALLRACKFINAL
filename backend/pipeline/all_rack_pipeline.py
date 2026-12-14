@@ -73,8 +73,11 @@ class Config:
     evidence: bool = True
     liveEvidence: bool = False
     allFrames: bool = False
+    previewJpeg: bool = False
 
     def __post_init__(self):
+        if type(self.previewJpeg) is not bool:
+            raise ValueError('Invalid preview setting.')
         if self.personRecovery is None:
             self.personRecovery = self.personDetail
         if type(self.personRecovery) is not bool or type(self.personDetail) is not bool:
@@ -264,6 +267,15 @@ def inference_threads():
                 available = min(available, math.ceil(quota / period))
         except (OSError, ValueError, ZeroDivisionError):
             pass
+    requested = os.environ.get('ALLRACK_INFERENCE_THREADS')
+    if requested is not None:
+        try:
+            requested = int(requested)
+        except ValueError as error:
+            raise ValueError('ALLRACK_INFERENCE_THREADS must be a positive integer.') from error
+        if requested < 1:
+            raise ValueError('ALLRACK_INFERENCE_THREADS must be a positive integer.')
+        return max(1, min(available, requested))
     return max(1, min(available, 4))
 
 
@@ -1813,7 +1825,8 @@ def analyze_sampled_frames(decoder, state, config, width, height, count, check_c
 
 def process_video(video_path, config=None, *, clip_dir=None, render_dir=None, progress=None,
                   preview=None, live=None, check_cancel=lambda: None, member_recognition=None,
-                  stream_url=None, wait_for_upload=lambda: None, report_ready=None, live_evidence=None):
+                  stream_url=None, wait_for_upload=lambda: None, report_ready=None, live_evidence=None,
+                  stage=lambda value: None):
     """Analyze presentation-clock samples. API and CLI share this entry point."""
     config = config or Config()
     source = Path(video_path).resolve(strict=True)
@@ -1851,7 +1864,8 @@ def process_video(video_path, config=None, *, clip_dir=None, render_dir=None, pr
     recorder = None
     if config.liveEvidence and config.evidence and not config.equipmentOnly and not config.skipUnchanged:
         if live_evidence is not None and clip_dir is not None:
-            recorder = LiveEvidence(clip_dir, config.start, end, live_evidence, check_cancel)
+            recorder = LiveEvidence(clip_dir, config.start, end, live_evidence, check_cancel,
+                                    source=None if stream_url else source)
             cmd += recorder.encoder_arguments()
     decoder = None
     decoded = False
@@ -1917,10 +1931,12 @@ def process_video(video_path, config=None, *, clip_dir=None, render_dir=None, pr
         if decoder is not None and decoder.stderr is not None:
             decoder.stderr.close()
         if recorder:
+            stage('verifying_events')
             recorder.close(drain=decoded)
     if not state.frames:
         raise ValueError('The source contains no sampled frames.')
     wait_for_upload()
+    stage('verifying_events')
     result = state.result(source, end, check_cancel)
     result.update(width=width,height=height,duration=duration,sampleFps=config.sampleFps,
                   graceSeconds=config.graceSeconds, skipped=state.skipped, personProbes=state.person_probes)
@@ -1937,9 +1953,10 @@ def process_video(video_path, config=None, *, clip_dir=None, render_dir=None, pr
             event['windows'] = windows
             evidence.append((index, event, windows))
     result['elapsedSeconds'] = round(time.monotonic()-started,3)
-    if report_ready and evidence:
+    if report_ready:
         report_ready(result)
     if evidence:
+        stage('completing_evidence')
         clip_dir = Path(clip_dir)
         clip_dir.mkdir(parents=True, exist_ok=True)
         clips = {}

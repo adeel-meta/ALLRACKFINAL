@@ -3,6 +3,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 const COOKIE = "allrack_session";
 const MAX_AGE = 12 * 60 * 60;
 const sessions = new Map<string, number>();
+const failedLogins = new Map<string, { count: number; until: number }>();
 const password = process.env.ALLRACK_OPERATOR_PASSWORD?.trim() || undefined;
 const configuredEmail = process.env.ALLRACK_OPERATOR_EMAIL?.trim().toLowerCase() || undefined;
 const digest = (value: string) => createHash("sha256").update(value).digest();
@@ -45,11 +46,20 @@ export async function operatorSession(request: Request, url: URL, trustedLocal: 
     return Response.json({ error: "Enter your operator email and password." }, { status: 400, headers });
   }
   const email = body.email.trim().toLowerCase();
+  const now = Date.now();
+  for (const [key, record] of failedLogins) if (record.until <= now) failedLogins.delete(key);
+  if ((failedLogins.get(email)?.count ?? 0) >= 10) {
+    headers.set("Retry-After", String(Math.max(1, Math.ceil((failedLogins.get(email)!.until - now) / 1000))));
+    return Response.json({ error: "Too many sign-in attempts. Wait a minute and try again." }, { status: 429, headers });
+  }
   const valid = password ? timingSafeEqual(digest(password), digest(body.password)) : body.password.length > 0;
   if (!email || !valid || (configuredEmail && email !== configuredEmail)) {
+    if (failedLogins.size >= 1000 && !failedLogins.has(email)) failedLogins.delete(failedLogins.keys().next().value!);
+    const previous = failedLogins.get(email);
+    failedLogins.set(email, { count: (previous?.count ?? 0) + 1, until: previous?.until ?? now + 60_000 });
     return Response.json({ error: "Operator credentials did not match." }, { status: 401, headers });
   }
-  const now = Date.now();
+  failedLogins.delete(email);
   for (const [id, expiry] of sessions) if (expiry <= now) sessions.delete(id);
   if (sessions.size >= 64) sessions.delete(sessions.keys().next().value!);
   const token = crypto.randomUUID() + crypto.randomUUID();

@@ -1,3 +1,5 @@
+See [the current runtime and recovery contract](../../docs/RUNTIME.md). Finish/save an active run before upgrading from an older release. The backend image now uses `native_app`, and all public `/api` routes pass through authenticated Bun.
+
 # Deploy ALL Rack on cPanel
 
 This stack is **not suitable for typical shared cPanel** (no SSH, no Docker, MySQL-only, no long-running Bun/Python). Use a **VPS or dedicated server with cPanel + SSH**, at least **4 GB RAM** and **20 GB disk** for models and job output.

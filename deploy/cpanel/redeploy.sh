@@ -24,11 +24,18 @@ if [[ -f console-build/deploy-client.sh ]] && command -v bun >/dev/null; then
   bash console-build/deploy-client.sh
 fi
 
+# Do not interrupt a run from a pre-durable release or a source upload.
+if docker compose ps --status running --services | grep -qx backend; then
+  if ! docker compose exec -T backend python -c 'import json,urllib.request; data=json.load(urllib.request.urlopen("http://127.0.0.1:8000/api/video-analysis/active-job",timeout=10)); raise SystemExit(1 if data.get("job") else 0)'; then
+    echo "An analysis/upload is active, or its status cannot be checked. Finish/save it before redeploying." >&2
+    exit 1
+  fi
+fi
+
 echo "Rebuilding and starting stack…"
 docker compose --profile postgres up -d --build
 # Caddy's bind-mounted file can change without Compose detecting a service change.
 docker compose up -d --no-deps --force-recreate caddy
-sleep 2
 docker compose ps
 
 if command -v curl >/dev/null; then

@@ -1,3 +1,4 @@
+import { authenticatedFetch } from "@hatch/space-sdk/client";
 import { useEffect, useRef, useState } from "react";
 
 export const PORTRAIT_POSES = ["front", "right", "left"] as const;
@@ -129,7 +130,7 @@ export function MemberPortraitCapture({ onComplete, onClose }: {
         canvas.height = Math.round(640 * video.videoHeight / video.videoWidth);
         canvas.getContext("2d", { willReadFrequently: true })?.drawImage(video, 0, 0, canvas.width, canvas.height);
         const jpeg = await new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("Camera frame unavailable.")), "image/jpeg", .78));
-        const response = await fetch(`/api/member-capture/check?pose=${PORTRAIT_POSES[step]}`, {
+        const response = await authenticatedFetch(`/api/member-capture/check?pose=${PORTRAIT_POSES[step]}`, {
           method: "POST", body: jpeg, headers: { "Content-Type": "image/jpeg" }, credentials: "same-origin",
         });
         if (!response.ok) throw new Error(`Automatic pose check unavailable (HTTP ${response.status}).`);

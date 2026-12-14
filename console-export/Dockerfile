@@ -1,4 +1,4 @@
-FROM oven/bun:1 AS client-build
+FROM oven/bun:1.4.5 AS client-build
 WORKDIR /app/console-build
 COPY console-build/package.json console-build/bun.lock ./
 COPY console-build/local-packages/ ./local-packages/
@@ -8,7 +8,7 @@ COPY console-build/client/src/ ./client/src/
 COPY model-manifest.json ../model-manifest.json
 RUN bun ./client/build-local.mjs
 
-FROM oven/bun:1 AS runtime
+FROM oven/bun:1.4.5 AS runtime
 WORKDIR /app/console-build
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core \

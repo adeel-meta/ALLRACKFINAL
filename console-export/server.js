@@ -22,20 +22,21 @@ __export(exports_schema, {
   events: () => events,
   liveEventBatches: () => liveEventBatches,
   members: () => members,
+  portraitCleanup: () => portraitCleanup,
   settings: () => settings
 });
 
 // server-local.ts
 import { chmodSync, existsSync as existsSync3, mkdirSync, renameSync as renameSync2, unlinkSync as unlinkSync3 } from "fs";
-import { resolve as resolve4, sep } from "path";
+import { resolve as resolve6, sep } from "path";
 
 // server/src/postgres.ts
 var {SQL: SQL3 } = globalThis.Bun;
 
-// node_modules/drizzle-orm/bun-sql/driver.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/bun-sql/driver.js
 var {SQL: SQL2 } = globalThis.Bun;
 
-// node_modules/drizzle-orm/entity.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/entity.js
 var entityKind = Symbol.for("drizzle:entityKind");
 var hasOwnEntityKind = Symbol.for("drizzle:hasOwnEntityKind");
 function is(value, type) {
@@ -60,7 +61,7 @@ function is(value, type) {
   return false;
 }
 
-// node_modules/drizzle-orm/logger.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/logger.js
 class ConsoleLogWriter {
   static [entityKind] = "ConsoleLogWriter";
   write(message) {
@@ -92,7 +93,7 @@ class NoopLogger {
   logQuery() {}
 }
 
-// node_modules/drizzle-orm/query-promise.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/query-promise.js
 class QueryPromise {
   static [entityKind] = "QueryPromise";
   [Symbol.toStringTag] = "QueryPromise";
@@ -113,7 +114,7 @@ class QueryPromise {
   }
 }
 
-// node_modules/drizzle-orm/column.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/column.js
 class Column {
   constructor(table, config) {
     this.table = table;
@@ -163,7 +164,7 @@ class Column {
   }
 }
 
-// node_modules/drizzle-orm/column-builder.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/column-builder.js
 class ColumnBuilder {
   static [entityKind] = "ColumnBuilder";
   config;
@@ -219,10 +220,10 @@ class ColumnBuilder {
   }
 }
 
-// node_modules/drizzle-orm/table.utils.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/table.utils.js
 var TableName = Symbol.for("drizzle:Name");
 
-// node_modules/drizzle-orm/pg-core/foreign-keys.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/foreign-keys.js
 class ForeignKeyBuilder {
   static [entityKind] = "PgForeignKeyBuilder";
   reference;
@@ -276,17 +277,17 @@ class ForeignKey {
   }
 }
 
-// node_modules/drizzle-orm/tracing-utils.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/tracing-utils.js
 function iife(fn, ...args) {
   return fn(...args);
 }
 
-// node_modules/drizzle-orm/pg-core/unique-constraint.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/unique-constraint.js
 function uniqueKeyName(table, columns) {
   return `${table[TableName]}_${columns.join("_")}_unique`;
 }
 
-// node_modules/drizzle-orm/pg-core/utils/array.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/utils/array.js
 function parsePgArrayValue(arrayString, startFrom, inQuotes) {
   for (let i = startFrom;i < arrayString.length; i++) {
     const char = arrayString[i];
@@ -362,7 +363,7 @@ function makePgArray(array) {
   }).join(",")}}`;
 }
 
-// node_modules/drizzle-orm/pg-core/columns/common.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/common.js
 class PgColumnBuilder extends ColumnBuilder {
   foreignKeyConfigs = [];
   static [entityKind] = "PgColumnBuilder";
@@ -495,7 +496,7 @@ class PgArray extends PgColumn {
   }
 }
 
-// node_modules/drizzle-orm/pg-core/columns/enum.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/enum.js
 class PgEnumObjectColumnBuilder extends PgColumnBuilder {
   static [entityKind] = "PgEnumObjectColumnBuilder";
   constructor(name, enumInstance) {
@@ -566,7 +567,7 @@ function pgEnumObjectWithSchema(enumName, values, schema) {
   return enumInstance;
 }
 
-// node_modules/drizzle-orm/subquery.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/subquery.js
 class Subquery {
   static [entityKind] = "Subquery";
   constructor(sql, fields, alias, isWith = false, usedTables = []) {
@@ -585,10 +586,10 @@ class WithSubquery extends Subquery {
   static [entityKind] = "WithSubquery";
 }
 
-// node_modules/drizzle-orm/version.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/version.js
 var version = "0.45.2";
 
-// node_modules/drizzle-orm/tracing.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/tracing.js
 var otel;
 var rawTracer;
 var tracer = {
@@ -615,10 +616,10 @@ var tracer = {
   }
 };
 
-// node_modules/drizzle-orm/view-common.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/view-common.js
 var ViewBaseConfig = Symbol.for("drizzle:ViewBaseConfig");
 
-// node_modules/drizzle-orm/table.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/table.js
 var Schema = Symbol.for("drizzle:Schema");
 var Columns = Symbol.for("drizzle:Columns");
 var ExtraConfigColumns = Symbol.for("drizzle:ExtraConfigColumns");
@@ -662,7 +663,7 @@ function getTableUniqueName(table) {
   return `${table[Schema] ?? "public"}.${table[TableName]}`;
 }
 
-// node_modules/drizzle-orm/sql/sql.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/sql/sql.js
 function isSQLWrapper(value) {
   return value !== null && value !== undefined && typeof value.getSQL === "function";
 }
@@ -1042,7 +1043,7 @@ Subquery.prototype.getSQL = function() {
   return new SQL([this]);
 };
 
-// node_modules/drizzle-orm/alias.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/alias.js
 class ColumnAliasProxyHandler {
   constructor(table) {
     this.table = table;
@@ -1121,7 +1122,7 @@ function mapColumnsInSQLToAlias(query, alias) {
   }));
 }
 
-// node_modules/drizzle-orm/selection-proxy.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/selection-proxy.js
 class SelectionProxyHandler {
   static [entityKind] = "SelectionProxyHandler";
   config;
@@ -1173,7 +1174,7 @@ class SelectionProxyHandler {
   }
 }
 
-// node_modules/drizzle-orm/utils.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/utils.js
 function mapResultRow(columns, row, joinsNotNullableMap) {
   const nullifyMap = {};
   const result = columns.reduce((result2, { path, field }, columnIndex) => {
@@ -1327,7 +1328,7 @@ function isConfig(data) {
 }
 var textDecoder = typeof TextDecoder === "undefined" ? null : new TextDecoder;
 
-// node_modules/drizzle-orm/pg-core/columns/int.common.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/int.common.js
 class PgIntColumnBaseBuilder extends PgColumnBuilder {
   static [entityKind] = "PgIntColumnBaseBuilder";
   generatedAlwaysAsIdentity(sequence) {
@@ -1366,7 +1367,7 @@ class PgIntColumnBaseBuilder extends PgColumnBuilder {
   }
 }
 
-// node_modules/drizzle-orm/pg-core/columns/bigint.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/bigint.js
 class PgBigInt53Builder extends PgIntColumnBaseBuilder {
   static [entityKind] = "PgBigInt53Builder";
   constructor(name) {
@@ -1417,7 +1418,7 @@ function bigint(a, b) {
   return new PgBigInt64Builder(name);
 }
 
-// node_modules/drizzle-orm/pg-core/columns/bigserial.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/bigserial.js
 class PgBigSerial53Builder extends PgColumnBuilder {
   static [entityKind] = "PgBigSerial53Builder";
   constructor(name) {
@@ -1471,7 +1472,7 @@ function bigserial(a, b) {
   return new PgBigSerial64Builder(name);
 }
 
-// node_modules/drizzle-orm/pg-core/columns/boolean.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/boolean.js
 class PgBooleanBuilder extends PgColumnBuilder {
   static [entityKind] = "PgBooleanBuilder";
   constructor(name) {
@@ -1492,7 +1493,7 @@ function boolean(name) {
   return new PgBooleanBuilder(name ?? "");
 }
 
-// node_modules/drizzle-orm/pg-core/columns/char.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/char.js
 class PgCharBuilder extends PgColumnBuilder {
   static [entityKind] = "PgCharBuilder";
   constructor(name, config) {
@@ -1518,7 +1519,7 @@ function char(a, b = {}) {
   return new PgCharBuilder(name, config);
 }
 
-// node_modules/drizzle-orm/pg-core/columns/cidr.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/cidr.js
 class PgCidrBuilder extends PgColumnBuilder {
   static [entityKind] = "PgCidrBuilder";
   constructor(name) {
@@ -1539,7 +1540,7 @@ function cidr(name) {
   return new PgCidrBuilder(name ?? "");
 }
 
-// node_modules/drizzle-orm/pg-core/columns/custom.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/custom.js
 class PgCustomColumnBuilder extends PgColumnBuilder {
   static [entityKind] = "PgCustomColumnBuilder";
   constructor(name, fieldConfig, customTypeParams) {
@@ -1580,7 +1581,7 @@ function customType(customTypeParams) {
   };
 }
 
-// node_modules/drizzle-orm/pg-core/columns/date.common.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/date.common.js
 class PgDateColumnBaseBuilder extends PgColumnBuilder {
   static [entityKind] = "PgDateColumnBaseBuilder";
   defaultNow() {
@@ -1588,7 +1589,7 @@ class PgDateColumnBaseBuilder extends PgColumnBuilder {
   }
 }
 
-// node_modules/drizzle-orm/pg-core/columns/date.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/date.js
 class PgDateBuilder extends PgDateColumnBaseBuilder {
   static [entityKind] = "PgDateBuilder";
   constructor(name) {
@@ -1643,7 +1644,7 @@ function date(a, b) {
   return new PgDateStringBuilder(name);
 }
 
-// node_modules/drizzle-orm/pg-core/columns/double-precision.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/double-precision.js
 class PgDoublePrecisionBuilder extends PgColumnBuilder {
   static [entityKind] = "PgDoublePrecisionBuilder";
   constructor(name) {
@@ -1670,7 +1671,7 @@ function doublePrecision(name) {
   return new PgDoublePrecisionBuilder(name ?? "");
 }
 
-// node_modules/drizzle-orm/pg-core/columns/inet.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/inet.js
 class PgInetBuilder extends PgColumnBuilder {
   static [entityKind] = "PgInetBuilder";
   constructor(name) {
@@ -1691,7 +1692,7 @@ function inet(name) {
   return new PgInetBuilder(name ?? "");
 }
 
-// node_modules/drizzle-orm/pg-core/columns/integer.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/integer.js
 class PgIntegerBuilder extends PgIntColumnBaseBuilder {
   static [entityKind] = "PgIntegerBuilder";
   constructor(name) {
@@ -1718,7 +1719,7 @@ function integer(name) {
   return new PgIntegerBuilder(name ?? "");
 }
 
-// node_modules/drizzle-orm/pg-core/columns/interval.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/interval.js
 class PgIntervalBuilder extends PgColumnBuilder {
   static [entityKind] = "PgIntervalBuilder";
   constructor(name, intervalConfig) {
@@ -1745,7 +1746,7 @@ function interval(a, b = {}) {
   return new PgIntervalBuilder(name, config);
 }
 
-// node_modules/drizzle-orm/pg-core/columns/json.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/json.js
 class PgJsonBuilder extends PgColumnBuilder {
   static [entityKind] = "PgJsonBuilder";
   constructor(name) {
@@ -1782,7 +1783,7 @@ function json(name) {
   return new PgJsonBuilder(name ?? "");
 }
 
-// node_modules/drizzle-orm/pg-core/columns/jsonb.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/jsonb.js
 class PgJsonbBuilder extends PgColumnBuilder {
   static [entityKind] = "PgJsonbBuilder";
   constructor(name) {
@@ -1819,7 +1820,7 @@ function jsonb(name) {
   return new PgJsonbBuilder(name ?? "");
 }
 
-// node_modules/drizzle-orm/pg-core/columns/line.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/line.js
 class PgLineBuilder extends PgColumnBuilder {
   static [entityKind] = "PgLineBuilder";
   constructor(name) {
@@ -1875,7 +1876,7 @@ function line(a, b) {
   return new PgLineABCBuilder(name);
 }
 
-// node_modules/drizzle-orm/pg-core/columns/macaddr.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/macaddr.js
 class PgMacaddrBuilder extends PgColumnBuilder {
   static [entityKind] = "PgMacaddrBuilder";
   constructor(name) {
@@ -1896,7 +1897,7 @@ function macaddr(name) {
   return new PgMacaddrBuilder(name ?? "");
 }
 
-// node_modules/drizzle-orm/pg-core/columns/macaddr8.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/macaddr8.js
 class PgMacaddr8Builder extends PgColumnBuilder {
   static [entityKind] = "PgMacaddr8Builder";
   constructor(name) {
@@ -1917,7 +1918,7 @@ function macaddr8(name) {
   return new PgMacaddr8Builder(name ?? "");
 }
 
-// node_modules/drizzle-orm/pg-core/columns/numeric.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/numeric.js
 class PgNumericBuilder extends PgColumnBuilder {
   static [entityKind] = "PgNumericBuilder";
   constructor(name, precision, scale) {
@@ -2032,7 +2033,7 @@ function numeric(a, b) {
   return mode === "number" ? new PgNumericNumberBuilder(name, config?.precision, config?.scale) : mode === "bigint" ? new PgNumericBigIntBuilder(name, config?.precision, config?.scale) : new PgNumericBuilder(name, config?.precision, config?.scale);
 }
 
-// node_modules/drizzle-orm/pg-core/columns/point.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/point.js
 class PgPointTupleBuilder extends PgColumnBuilder {
   static [entityKind] = "PgPointTupleBuilder";
   constructor(name) {
@@ -2094,7 +2095,7 @@ function point(a, b) {
   return new PgPointObjectBuilder(name);
 }
 
-// node_modules/drizzle-orm/pg-core/columns/postgis_extension/utils.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/postgis_extension/utils.js
 function hexToBytes(hex) {
   const bytes = [];
   for (let c = 0;c < hex.length; c += 2) {
@@ -2133,7 +2134,7 @@ function parseEWKB(hex) {
   throw new Error("Unsupported geometry type");
 }
 
-// node_modules/drizzle-orm/pg-core/columns/postgis_extension/geometry.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/postgis_extension/geometry.js
 class PgGeometryBuilder extends PgColumnBuilder {
   static [entityKind] = "PgGeometryBuilder";
   constructor(name) {
@@ -2188,7 +2189,7 @@ function geometry(a, b) {
   return new PgGeometryObjectBuilder(name);
 }
 
-// node_modules/drizzle-orm/pg-core/columns/real.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/real.js
 class PgRealBuilder extends PgColumnBuilder {
   static [entityKind] = "PgRealBuilder";
   constructor(name, length) {
@@ -2219,7 +2220,7 @@ function real(name) {
   return new PgRealBuilder(name ?? "");
 }
 
-// node_modules/drizzle-orm/pg-core/columns/serial.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/serial.js
 class PgSerialBuilder extends PgColumnBuilder {
   static [entityKind] = "PgSerialBuilder";
   constructor(name) {
@@ -2242,7 +2243,7 @@ function serial(name) {
   return new PgSerialBuilder(name ?? "");
 }
 
-// node_modules/drizzle-orm/pg-core/columns/smallint.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/smallint.js
 class PgSmallIntBuilder extends PgIntColumnBaseBuilder {
   static [entityKind] = "PgSmallIntBuilder";
   constructor(name) {
@@ -2269,7 +2270,7 @@ function smallint(name) {
   return new PgSmallIntBuilder(name ?? "");
 }
 
-// node_modules/drizzle-orm/pg-core/columns/smallserial.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/smallserial.js
 class PgSmallSerialBuilder extends PgColumnBuilder {
   static [entityKind] = "PgSmallSerialBuilder";
   constructor(name) {
@@ -2292,7 +2293,7 @@ function smallserial(name) {
   return new PgSmallSerialBuilder(name ?? "");
 }
 
-// node_modules/drizzle-orm/pg-core/columns/text.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/text.js
 class PgTextBuilder extends PgColumnBuilder {
   static [entityKind] = "PgTextBuilder";
   constructor(name, config) {
@@ -2316,7 +2317,7 @@ function text(a, b = {}) {
   return new PgTextBuilder(name, config);
 }
 
-// node_modules/drizzle-orm/pg-core/columns/time.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/time.js
 class PgTimeBuilder extends PgDateColumnBaseBuilder {
   constructor(name, withTimezone, precision) {
     super(name, "string", "PgTime");
@@ -2350,7 +2351,7 @@ function time(a, b = {}) {
   return new PgTimeBuilder(name, config.withTimezone ?? false, config.precision);
 }
 
-// node_modules/drizzle-orm/pg-core/columns/timestamp.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/timestamp.js
 class PgTimestampBuilder extends PgDateColumnBaseBuilder {
   static [entityKind] = "PgTimestampBuilder";
   constructor(name, withTimezone, precision) {
@@ -2431,7 +2432,7 @@ function timestamp(a, b = {}) {
   return new PgTimestampBuilder(name, config?.withTimezone ?? false, config?.precision);
 }
 
-// node_modules/drizzle-orm/pg-core/columns/uuid.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/uuid.js
 class PgUUIDBuilder extends PgColumnBuilder {
   static [entityKind] = "PgUUIDBuilder";
   constructor(name) {
@@ -2455,7 +2456,7 @@ function uuid(name) {
   return new PgUUIDBuilder(name ?? "");
 }
 
-// node_modules/drizzle-orm/pg-core/columns/varchar.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/varchar.js
 class PgVarcharBuilder extends PgColumnBuilder {
   static [entityKind] = "PgVarcharBuilder";
   constructor(name, config) {
@@ -2481,7 +2482,7 @@ function varchar(a, b = {}) {
   return new PgVarcharBuilder(name, config);
 }
 
-// node_modules/drizzle-orm/pg-core/columns/vector_extension/bit.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/vector_extension/bit.js
 class PgBinaryVectorBuilder extends PgColumnBuilder {
   static [entityKind] = "PgBinaryVectorBuilder";
   constructor(name, config) {
@@ -2505,7 +2506,7 @@ function bit(a, b) {
   return new PgBinaryVectorBuilder(name, config);
 }
 
-// node_modules/drizzle-orm/pg-core/columns/vector_extension/halfvec.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/vector_extension/halfvec.js
 class PgHalfVectorBuilder extends PgColumnBuilder {
   static [entityKind] = "PgHalfVectorBuilder";
   constructor(name, config) {
@@ -2535,7 +2536,7 @@ function halfvec(a, b) {
   return new PgHalfVectorBuilder(name, config);
 }
 
-// node_modules/drizzle-orm/pg-core/columns/vector_extension/sparsevec.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/vector_extension/sparsevec.js
 class PgSparseVectorBuilder extends PgColumnBuilder {
   static [entityKind] = "PgSparseVectorBuilder";
   constructor(name, config) {
@@ -2559,7 +2560,7 @@ function sparsevec(a, b) {
   return new PgSparseVectorBuilder(name, config);
 }
 
-// node_modules/drizzle-orm/pg-core/columns/vector_extension/vector.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/vector_extension/vector.js
 class PgVectorBuilder extends PgColumnBuilder {
   static [entityKind] = "PgVectorBuilder";
   constructor(name, config) {
@@ -2589,7 +2590,7 @@ function vector(a, b) {
   return new PgVectorBuilder(name, config);
 }
 
-// node_modules/drizzle-orm/pg-core/columns/all.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/all.js
 function getPgColumnBuilders() {
   return {
     bigint,
@@ -2627,7 +2628,7 @@ function getPgColumnBuilders() {
   };
 }
 
-// node_modules/drizzle-orm/pg-core/table.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/table.js
 var InlineForeignKeys = Symbol.for("drizzle:PgInlineForeignKeys");
 var EnableRLS = Symbol.for("drizzle:EnableRLS");
 
@@ -2675,7 +2676,7 @@ var pgTable = (name, columns, extraConfig) => {
   return pgTableWithSchema(name, columns, extraConfig, undefined);
 };
 
-// node_modules/drizzle-orm/pg-core/primary-keys.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/primary-keys.js
 class PrimaryKeyBuilder {
   static [entityKind] = "PgPrimaryKeyBuilder";
   columns;
@@ -2703,10 +2704,10 @@ class PrimaryKey {
   }
 }
 
-// node_modules/drizzle-orm/pg-core/view-common.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/view-common.js
 var PgViewConfig = Symbol.for("drizzle:PgViewConfig");
 
-// node_modules/drizzle-orm/casing.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/casing.js
 function toSnakeCase(input) {
   const words = input.replace(/['\u2019]/g, "").match(/[\da-z]+|[A-Z]+(?![a-z])|[A-Z][\da-z]+/g) ?? [];
   return words.map((word) => word.toLowerCase()).join("_");
@@ -2759,7 +2760,7 @@ class CasingCache {
   }
 }
 
-// node_modules/drizzle-orm/errors.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/errors.js
 class DrizzleError extends Error {
   static [entityKind] = "DrizzleError";
   constructor({ message, cause }) {
@@ -2789,7 +2790,7 @@ class TransactionRollbackError extends DrizzleError {
   }
 }
 
-// node_modules/drizzle-orm/sql/expressions/conditions.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/sql/expressions/conditions.js
 function bindIfParam(value, column) {
   if (isDriverValueEncoder(column) && !isSQLWrapper(value) && !is(value, Param) && !is(value, Placeholder) && !is(value, Column) && !is(value, Table) && !is(value, View)) {
     return new Param(value, column);
@@ -2894,7 +2895,7 @@ function notIlike(column, value) {
   return sql`${column} not ilike ${value}`;
 }
 
-// node_modules/drizzle-orm/sql/expressions/select.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/sql/expressions/select.js
 function asc(column) {
   return sql`${column} asc`;
 }
@@ -2902,7 +2903,7 @@ function desc(column) {
   return sql`${column} desc`;
 }
 
-// node_modules/drizzle-orm/relations.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/relations.js
 class Relation {
   constructor(sourceTable, referencedTable, relationName) {
     this.sourceTable = sourceTable;
@@ -3122,17 +3123,17 @@ function mapRelationalRow(tablesConfig, tableConfig, row, buildQueryResultSelect
   return result;
 }
 
-// node_modules/drizzle-orm/sql/functions/aggregate.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/sql/functions/aggregate.js
 function count(expression) {
   return sql`count(${expression || sql.raw("*")})`.mapWith(Number);
 }
 
-// node_modules/drizzle-orm/pg-core/view-base.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/view-base.js
 class PgViewBase extends View {
   static [entityKind] = "PgViewBase";
 }
 
-// node_modules/drizzle-orm/pg-core/dialect.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/dialect.js
 class PgDialect {
   static [entityKind] = "PgDialect";
   casing;
@@ -3701,7 +3702,7 @@ class PgDialect {
   }
 }
 
-// node_modules/drizzle-orm/query-builders/query-builder.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/query-builders/query-builder.js
 class TypedQueryBuilder {
   static [entityKind] = "TypedQueryBuilder";
   getSelectedFields() {
@@ -3709,7 +3710,7 @@ class TypedQueryBuilder {
   }
 }
 
-// node_modules/drizzle-orm/pg-core/query-builders/select.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/query-builders/select.js
 class PgSelectBuilder {
   static [entityKind] = "PgSelectBuilder";
   fields;
@@ -4027,7 +4028,7 @@ var intersectAll = createSetOperator("intersect", true);
 var except = createSetOperator("except", false);
 var exceptAll = createSetOperator("except", true);
 
-// node_modules/drizzle-orm/pg-core/query-builders/query-builder.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/query-builders/query-builder.js
 class QueryBuilder {
   static [entityKind] = "PgQueryBuilder";
   dialect;
@@ -4105,7 +4106,7 @@ class QueryBuilder {
   }
 }
 
-// node_modules/drizzle-orm/pg-core/view.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/view.js
 class DefaultViewBuilderCore {
   constructor(name, schema) {
     this.name = name;
@@ -4331,7 +4332,7 @@ function pgMaterializedViewWithSchema(name, selection, schema) {
   return new MaterializedViewBuilder(name, schema);
 }
 
-// node_modules/drizzle-orm/pg-core/utils.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/utils.js
 function extractUsedTable(table) {
   if (is(table, PgTable)) {
     return [table[Schema] ? `${table[Schema]}.${table[Table.Symbol.BaseName]}` : table[Table.Symbol.BaseName]];
@@ -4345,7 +4346,7 @@ function extractUsedTable(table) {
   return [];
 }
 
-// node_modules/drizzle-orm/pg-core/query-builders/delete.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/query-builders/delete.js
 class PgDeleteBase extends QueryPromise {
   constructor(table, session, dialect, withList) {
     super();
@@ -4405,7 +4406,7 @@ class PgDeleteBase extends QueryPromise {
   }
 }
 
-// node_modules/drizzle-orm/pg-core/query-builders/insert.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/query-builders/insert.js
 class PgInsertBuilder {
   constructor(table, session, dialect, withList, overridingSystemValue_) {
     this.table = table;
@@ -4528,7 +4529,7 @@ class PgInsertBase extends QueryPromise {
   }
 }
 
-// node_modules/drizzle-orm/pg-core/query-builders/refresh-materialized-view.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/query-builders/refresh-materialized-view.js
 class PgRefreshMaterializedView extends QueryPromise {
   constructor(view, session, dialect) {
     super();
@@ -4579,7 +4580,7 @@ class PgRefreshMaterializedView extends QueryPromise {
   };
 }
 
-// node_modules/drizzle-orm/pg-core/query-builders/update.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/query-builders/update.js
 class PgUpdateBuilder {
   constructor(table, session, dialect, withList) {
     this.table = table;
@@ -4733,7 +4734,7 @@ class PgUpdateBase extends QueryPromise {
   }
 }
 
-// node_modules/drizzle-orm/pg-core/query-builders/count.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/query-builders/count.js
 class PgCountBuilder extends SQL {
   constructor(params) {
     super(PgCountBuilder.buildEmbeddedCount(params.source, params.filters).queryChunks);
@@ -4774,7 +4775,7 @@ class PgCountBuilder extends SQL {
   }
 }
 
-// node_modules/drizzle-orm/pg-core/query-builders/query.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/query-builders/query.js
 class RelationalQueryBuilder {
   constructor(fullSchema, schema, tableNamesMap, table, tableConfig, dialect, session) {
     this.fullSchema = fullSchema;
@@ -4857,7 +4858,7 @@ class PgRelationalQuery extends QueryPromise {
   }
 }
 
-// node_modules/drizzle-orm/pg-core/query-builders/raw.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/query-builders/raw.js
 class PgRaw extends QueryPromise {
   constructor(execute, sql, query, mapBatchResult) {
     super();
@@ -4884,7 +4885,7 @@ class PgRaw extends QueryPromise {
   }
 }
 
-// node_modules/drizzle-orm/pg-core/db.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/db.js
 class PgDatabase {
   constructor(dialect, session, schema) {
     this.dialect = dialect;
@@ -5010,7 +5011,7 @@ class PgDatabase {
   }
 }
 
-// node_modules/drizzle-orm/cache/core/cache.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/cache/core/cache.js
 class Cache {
   static [entityKind] = "Cache";
 }
@@ -5036,7 +5037,7 @@ async function hashQuery(sql, params) {
   return hashHex;
 }
 
-// node_modules/drizzle-orm/pg-core/sequence.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/sequence.js
 class PgSequence {
   constructor(seqName, seqOptions, schema) {
     this.seqName = seqName;
@@ -5049,7 +5050,7 @@ function pgSequenceWithSchema(name, options, schema) {
   return new PgSequence(name, options, schema);
 }
 
-// node_modules/drizzle-orm/pg-core/schema.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/schema.js
 class PgSchema {
   constructor(schemaName) {
     this.schemaName = schemaName;
@@ -5084,7 +5085,7 @@ function pgSchema(name) {
   return new PgSchema(name);
 }
 
-// node_modules/drizzle-orm/pg-core/session.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/session.js
 class PgPreparedQuery {
   constructor(query, cache, queryMetadata, cacheConfig) {
     this.query = query;
@@ -5216,7 +5217,7 @@ class PgTransaction extends PgDatabase {
   }
 }
 
-// node_modules/drizzle-orm/bun-sql/session.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/bun-sql/session.js
 class BunSQLPreparedQuery extends PgPreparedQuery {
   constructor(client, queryString, params, logger, cache, queryMetadata, cacheConfig, fields, _isResponseInArrayMode, customResultMapper) {
     super({ sql: queryString, params }, cache, queryMetadata, cacheConfig);
@@ -5332,7 +5333,7 @@ class BunSQLTransaction extends PgTransaction {
   }
 }
 
-// node_modules/drizzle-orm/bun-sql/driver.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/bun-sql/driver.js
 class BunSQLDatabase extends PgDatabase {
   static [entityKind] = "BunSQLDatabase";
 }
@@ -5446,8 +5447,8 @@ var members = consoleSchema.table("members", {
 var events = consoleSchema.table("events", {
   id: text("id").primaryKey(),
   timeLabel: text("time_label").notNull(),
-  verifiedMemberId: integer("verified_member_id"),
-  suggestedMemberId: integer("suggested_member_id"),
+  verifiedMemberId: integer("verified_member_id").references(() => members.id, { onDelete: "set null" }),
+  suggestedMemberId: integer("suggested_member_id").references(() => members.id, { onDelete: "set null" }),
   memberName: text("member_name").notNull(),
   zone: text("zone").notNull(),
   equip: text("equip").notNull(),
@@ -5469,6 +5470,10 @@ var liveEventBatches = consoleSchema.table("live_event_batches", {
   requestId: text("request_id").primaryKey(),
   payload: text("payload").notNull(),
   idsJson: text("ids_json").notNull()
+});
+var portraitCleanup = consoleSchema.table("portrait_cleanup", {
+  memberId: integer("member_id").primaryKey(),
+  createdAt: epochMillis("created_at").notNull().$defaultFn(() => new Date)
 });
 var dailyLogs = consoleSchema.table("daily_logs", {
   id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
@@ -5612,7 +5617,35 @@ CREATE UNIQUE INDEX IF NOT EXISTS eval_runs_run_key ON operator_console.eval_run
 CREATE INDEX IF NOT EXISTS events_recent ON operator_console.events (created_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS events_status_recent ON operator_console.events (status, created_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS events_type_recent ON operator_console.events (type, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS events_verified_member ON operator_console.events (verified_member_id);
+CREATE INDEX IF NOT EXISTS events_suggested_member ON operator_console.events (suggested_member_id);
+CREATE INDEX IF NOT EXISTS live_batches_payload_hash ON operator_console.live_event_batches (md5(payload));
+CREATE INDEX IF NOT EXISTS live_batches_event_ids ON operator_console.live_event_batches USING gin ((ids_json::jsonb));
+CREATE TABLE IF NOT EXISTS operator_console.portrait_cleanup (
+  member_id INTEGER PRIMARY KEY,
+  created_at BIGINT NOT NULL
+);
 `.split(";").map((s) => s.trim()).filter(Boolean);
+schemaStatements.push(`DO $$ BEGIN
+  IF to_regclass('operator_console.event_id_seq') IS NULL THEN
+    CREATE SEQUENCE operator_console.event_id_seq MINVALUE 2482 START 2482;
+    PERFORM setval('operator_console.event_id_seq', greatest(2482,
+      coalesce((SELECT max(substring(id from 4)::bigint) + 1 FROM operator_console.events
+        WHERE id ~ '^EV-[0-9]{1,12}$'), 2482)), false);
+  END IF;
+END $$`);
+for (const column of ["verified_member_id", "suggested_member_id"]) {
+  schemaStatements.push(`DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'operator_console.events'::regclass
+        AND conname = 'events_${column}_fk') THEN
+      UPDATE operator_console.events e SET ${column} = NULL
+        WHERE ${column} IS NOT NULL AND NOT EXISTS
+          (SELECT 1 FROM operator_console.members m WHERE m.id = e.${column});
+      ALTER TABLE operator_console.events ADD CONSTRAINT events_${column}_fk
+        FOREIGN KEY (${column}) REFERENCES operator_console.members(id) ON DELETE SET NULL;
+    END IF;
+  END $$`);
+}
 async function openConsoleDatabase(url = process.env.DATABASE_URL) {
   if (!url)
     throw new Error("DATABASE_URL is required. Migrate console.db to allrack Postgres before starting the console.");
@@ -5635,7 +5668,7 @@ async function openConsoleDatabase(url = process.env.DATABASE_URL) {
   return drizzle(client, { schema: exports_schema });
 }
 
-// node_modules/zod/v4/core/core.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/zod/v4/core/core.js
 var _a;
 function $constructor(name, initializer, params) {
   function init(inst, def) {
@@ -5710,7 +5743,7 @@ function config(newConfig) {
     Object.assign(globalConfig, newConfig);
   return globalConfig;
 }
-// node_modules/zod/v4/core/util.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/zod/v4/core/util.js
 function getEnumValues(entries) {
   const numericValues = Object.values(entries).filter((v) => typeof v === "number");
   const values = Object.entries(entries).filter(([k, _]) => numericValues.indexOf(+k) === -1).map(([_, v]) => v);
@@ -6111,7 +6144,7 @@ function issue(...args) {
   return { ...iss };
 }
 
-// node_modules/zod/v4/core/errors.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/zod/v4/core/errors.js
 var initializer = (inst, def) => {
   inst.name = "$ZodError";
   Object.defineProperty(inst, "_zod", {
@@ -6180,7 +6213,7 @@ function formatError(error, mapper = (issue) => issue.message) {
   return fieldErrors;
 }
 
-// node_modules/zod/v4/core/parse.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/zod/v4/core/parse.js
 var _parse = (_Err) => (schema, value, _ctx, _params) => {
   const ctx = _ctx ? { ..._ctx, async: false } : { async: false };
   const result = schema._zod.run({ value, issues: [] }, ctx);
@@ -6257,7 +6290,7 @@ var _safeEncodeAsync = (_Err) => async (schema, value, _ctx) => {
 var _safeDecodeAsync = (_Err) => async (schema, value, _ctx) => {
   return _safeParseAsync(_Err)(schema, value, _ctx);
 };
-// node_modules/zod/v4/core/regexes.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/zod/v4/core/regexes.js
 var cuid = /^[cC][0-9a-z]{6,}$/;
 var cuid2 = /^[0-9a-z]+$/;
 var ulid = /^[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{26}$/;
@@ -6314,7 +6347,7 @@ var boolean2 = /^(?:true|false)$/i;
 var lowercase = /^[^A-Z]*$/;
 var uppercase = /^[^a-z]*$/;
 
-// node_modules/zod/v4/core/checks.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/zod/v4/core/checks.js
 var $ZodCheck = /* @__PURE__ */ $constructor("$ZodCheck", (inst, def) => {
   var _a;
   inst._zod ?? (inst._zod = {});
@@ -6703,7 +6736,7 @@ var $ZodCheckOverwrite = /* @__PURE__ */ $constructor("$ZodCheckOverwrite", (ins
   };
 });
 
-// node_modules/zod/v4/core/doc.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/zod/v4/core/doc.js
 class Doc {
   constructor(args = []) {
     this.content = [];
@@ -6741,14 +6774,14 @@ class Doc {
   }
 }
 
-// node_modules/zod/v4/core/versions.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/zod/v4/core/versions.js
 var version2 = {
   major: 4,
   minor: 4,
   patch: 3
 };
 
-// node_modules/zod/v4/core/schemas.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/zod/v4/core/schemas.js
 var $ZodType = /* @__PURE__ */ $constructor("$ZodType", (inst, def) => {
   var _a;
   inst ?? (inst = {});
@@ -7701,6 +7734,238 @@ function handleIntersectionResults(result, left, right) {
   result.value = merged.data;
   return result;
 }
+var $ZodTuple = /* @__PURE__ */ $constructor("$ZodTuple", (inst, def) => {
+  $ZodType.init(inst, def);
+  const items = def.items;
+  inst._zod.parse = (payload, ctx) => {
+    const input = payload.value;
+    if (!Array.isArray(input)) {
+      payload.issues.push({
+        input,
+        inst,
+        expected: "tuple",
+        code: "invalid_type"
+      });
+      return payload;
+    }
+    payload.value = [];
+    const proms = [];
+    const optinStart = getTupleOptStart(items, "optin");
+    const optoutStart = getTupleOptStart(items, "optout");
+    if (!def.rest) {
+      if (input.length < optinStart) {
+        payload.issues.push({
+          code: "too_small",
+          minimum: optinStart,
+          inclusive: true,
+          input,
+          inst,
+          origin: "array"
+        });
+        return payload;
+      }
+      if (input.length > items.length) {
+        payload.issues.push({
+          code: "too_big",
+          maximum: items.length,
+          inclusive: true,
+          input,
+          inst,
+          origin: "array"
+        });
+      }
+    }
+    const itemResults = new Array(items.length);
+    for (let i = 0;i < items.length; i++) {
+      const r = items[i]._zod.run({ value: input[i], issues: [] }, ctx);
+      if (r instanceof Promise) {
+        proms.push(r.then((rr) => {
+          itemResults[i] = rr;
+        }));
+      } else {
+        itemResults[i] = r;
+      }
+    }
+    if (def.rest) {
+      let i = items.length - 1;
+      const rest = input.slice(items.length);
+      for (const el of rest) {
+        i++;
+        const result = def.rest._zod.run({ value: el, issues: [] }, ctx);
+        if (result instanceof Promise) {
+          proms.push(result.then((r) => handleTupleResult(r, payload, i)));
+        } else {
+          handleTupleResult(result, payload, i);
+        }
+      }
+    }
+    if (proms.length) {
+      return Promise.all(proms).then(() => handleTupleResults(itemResults, payload, items, input, optoutStart));
+    }
+    return handleTupleResults(itemResults, payload, items, input, optoutStart);
+  };
+});
+function getTupleOptStart(items, key) {
+  for (let i = items.length - 1;i >= 0; i--) {
+    if (items[i]._zod[key] !== "optional")
+      return i + 1;
+  }
+  return 0;
+}
+function handleTupleResult(result, final, index) {
+  if (result.issues.length) {
+    final.issues.push(...prefixIssues(index, result.issues));
+  }
+  final.value[index] = result.value;
+}
+function handleTupleResults(itemResults, final, items, input, optoutStart) {
+  for (let i = 0;i < items.length; i++) {
+    const r = itemResults[i];
+    const isPresent = i < input.length;
+    if (r.issues.length) {
+      if (!isPresent && i >= optoutStart) {
+        final.value.length = i;
+        break;
+      }
+      final.issues.push(...prefixIssues(i, r.issues));
+    }
+    final.value[i] = r.value;
+  }
+  for (let i = final.value.length - 1;i >= input.length; i--) {
+    if (items[i]._zod.optout === "optional" && final.value[i] === undefined) {
+      final.value.length = i;
+    } else {
+      break;
+    }
+  }
+  return final;
+}
+var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
+  $ZodType.init(inst, def);
+  inst._zod.parse = (payload, ctx) => {
+    const input = payload.value;
+    if (!isPlainObject(input)) {
+      payload.issues.push({
+        expected: "record",
+        code: "invalid_type",
+        input,
+        inst
+      });
+      return payload;
+    }
+    const proms = [];
+    const values = def.keyType._zod.values;
+    if (values) {
+      payload.value = {};
+      const recordKeys = new Set;
+      for (const key of values) {
+        if (typeof key === "string" || typeof key === "number" || typeof key === "symbol") {
+          recordKeys.add(typeof key === "number" ? key.toString() : key);
+          const keyResult = def.keyType._zod.run({ value: key, issues: [] }, ctx);
+          if (keyResult instanceof Promise) {
+            throw new Error("Async schemas not supported in object keys currently");
+          }
+          if (keyResult.issues.length) {
+            payload.issues.push({
+              code: "invalid_key",
+              origin: "record",
+              issues: keyResult.issues.map((iss) => finalizeIssue(iss, ctx, config())),
+              input: key,
+              path: [key],
+              inst
+            });
+            continue;
+          }
+          const outKey = keyResult.value;
+          const result = def.valueType._zod.run({ value: input[key], issues: [] }, ctx);
+          if (result instanceof Promise) {
+            proms.push(result.then((result) => {
+              if (result.issues.length) {
+                payload.issues.push(...prefixIssues(key, result.issues));
+              }
+              payload.value[outKey] = result.value;
+            }));
+          } else {
+            if (result.issues.length) {
+              payload.issues.push(...prefixIssues(key, result.issues));
+            }
+            payload.value[outKey] = result.value;
+          }
+        }
+      }
+      let unrecognized;
+      for (const key in input) {
+        if (!recordKeys.has(key)) {
+          unrecognized = unrecognized ?? [];
+          unrecognized.push(key);
+        }
+      }
+      if (unrecognized && unrecognized.length > 0) {
+        payload.issues.push({
+          code: "unrecognized_keys",
+          input,
+          inst,
+          keys: unrecognized
+        });
+      }
+    } else {
+      payload.value = {};
+      for (const key of Reflect.ownKeys(input)) {
+        if (key === "__proto__")
+          continue;
+        if (!Object.prototype.propertyIsEnumerable.call(input, key))
+          continue;
+        let keyResult = def.keyType._zod.run({ value: key, issues: [] }, ctx);
+        if (keyResult instanceof Promise) {
+          throw new Error("Async schemas not supported in object keys currently");
+        }
+        const checkNumericKey = typeof key === "string" && number.test(key) && keyResult.issues.length;
+        if (checkNumericKey) {
+          const retryResult = def.keyType._zod.run({ value: Number(key), issues: [] }, ctx);
+          if (retryResult instanceof Promise) {
+            throw new Error("Async schemas not supported in object keys currently");
+          }
+          if (retryResult.issues.length === 0) {
+            keyResult = retryResult;
+          }
+        }
+        if (keyResult.issues.length) {
+          if (def.mode === "loose") {
+            payload.value[key] = input[key];
+          } else {
+            payload.issues.push({
+              code: "invalid_key",
+              origin: "record",
+              issues: keyResult.issues.map((iss) => finalizeIssue(iss, ctx, config())),
+              input: key,
+              path: [key],
+              inst
+            });
+          }
+          continue;
+        }
+        const result = def.valueType._zod.run({ value: input[key], issues: [] }, ctx);
+        if (result instanceof Promise) {
+          proms.push(result.then((result) => {
+            if (result.issues.length) {
+              payload.issues.push(...prefixIssues(key, result.issues));
+            }
+            payload.value[keyResult.value] = result.value;
+          }));
+        } else {
+          if (result.issues.length) {
+            payload.issues.push(...prefixIssues(key, result.issues));
+          }
+          payload.value[keyResult.value] = result.value;
+        }
+      }
+    }
+    if (proms.length) {
+      return Promise.all(proms).then(() => payload);
+    }
+    return payload;
+  };
+});
 var $ZodEnum = /* @__PURE__ */ $constructor("$ZodEnum", (inst, def) => {
   $ZodType.init(inst, def);
   const values = getEnumValues(def.entries);
@@ -8008,7 +8273,7 @@ function handleRefineResult(result, payload, input, inst) {
     payload.issues.push(issue(_iss));
   }
 }
-// node_modules/zod/v4/core/registries.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/zod/v4/core/registries.js
 var _a2;
 var $output = Symbol("ZodOutput");
 var $input = Symbol("ZodInput");
@@ -8058,7 +8323,7 @@ function registry() {
 }
 (_a2 = globalThis).__zod_globalRegistry ?? (_a2.__zod_globalRegistry = registry());
 var globalRegistry = globalThis.__zod_globalRegistry;
-// node_modules/zod/v4/core/api.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/zod/v4/core/api.js
 function _string(Class, params) {
   return new Class({
     type: "string",
@@ -8507,7 +8772,7 @@ function _check(fn, params) {
   ch._zod.check = fn;
   return ch;
 }
-// node_modules/zod/v4/core/to-json-schema.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/zod/v4/core/to-json-schema.js
 function initializeContext(params) {
   let target = params?.target ?? "draft-2020-12";
   if (target === "draft-4")
@@ -8859,7 +9124,7 @@ var createStandardJSONSchemaMethod = (schema, io, processors = {}) => (params) =
   extractDefs(ctx, schema);
   return finalize(ctx, schema);
 };
-// node_modules/zod/v4/core/json-schema-processors.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/zod/v4/core/json-schema-processors.js
 var formatMap = {
   guid: "uuid",
   url: "uri",
@@ -9076,6 +9341,84 @@ var intersectionProcessor = (schema, ctx, json, params) => {
   ];
   json.allOf = allOf;
 };
+var tupleProcessor = (schema, ctx, _json, params) => {
+  const json = _json;
+  const def = schema._zod.def;
+  json.type = "array";
+  const prefixPath = ctx.target === "draft-2020-12" ? "prefixItems" : "items";
+  const restPath = ctx.target === "draft-2020-12" ? "items" : ctx.target === "openapi-3.0" ? "items" : "additionalItems";
+  const prefixItems = def.items.map((x, i) => process2(x, ctx, {
+    ...params,
+    path: [...params.path, prefixPath, i]
+  }));
+  const rest = def.rest ? process2(def.rest, ctx, {
+    ...params,
+    path: [...params.path, restPath, ...ctx.target === "openapi-3.0" ? [def.items.length] : []]
+  }) : null;
+  if (ctx.target === "draft-2020-12") {
+    json.prefixItems = prefixItems;
+    if (rest) {
+      json.items = rest;
+    }
+  } else if (ctx.target === "openapi-3.0") {
+    json.items = {
+      anyOf: prefixItems
+    };
+    if (rest) {
+      json.items.anyOf.push(rest);
+    }
+    json.minItems = prefixItems.length;
+    if (!rest) {
+      json.maxItems = prefixItems.length;
+    }
+  } else {
+    json.items = prefixItems;
+    if (rest) {
+      json.additionalItems = rest;
+    }
+  }
+  const { minimum, maximum } = schema._zod.bag;
+  if (typeof minimum === "number")
+    json.minItems = minimum;
+  if (typeof maximum === "number")
+    json.maxItems = maximum;
+};
+var recordProcessor = (schema, ctx, _json, params) => {
+  const json = _json;
+  const def = schema._zod.def;
+  json.type = "object";
+  const keyType = def.keyType;
+  const keyBag = keyType._zod.bag;
+  const patterns = keyBag?.patterns;
+  if (def.mode === "loose" && patterns && patterns.size > 0) {
+    const valueSchema = process2(def.valueType, ctx, {
+      ...params,
+      path: [...params.path, "patternProperties", "*"]
+    });
+    json.patternProperties = {};
+    for (const pattern of patterns) {
+      json.patternProperties[pattern.source] = valueSchema;
+    }
+  } else {
+    if (ctx.target === "draft-07" || ctx.target === "draft-2020-12") {
+      json.propertyNames = process2(def.keyType, ctx, {
+        ...params,
+        path: [...params.path, "propertyNames"]
+      });
+    }
+    json.additionalProperties = process2(def.valueType, ctx, {
+      ...params,
+      path: [...params.path, "additionalProperties"]
+    });
+  }
+  const keyValues = keyType._zod.values;
+  if (keyValues) {
+    const validKeyValues = [...keyValues].filter((v) => typeof v === "string" || typeof v === "number");
+    if (validKeyValues.length > 0) {
+      json.required = validKeyValues;
+    }
+  }
+};
 var nullableProcessor = (schema, ctx, json, params) => {
   const def = schema._zod.def;
   const inner = process2(def.innerType, ctx, params);
@@ -9142,7 +9485,7 @@ var optionalProcessor = (schema, ctx, _json, params) => {
   const seen = ctx.seen.get(schema);
   seen.ref = def.innerType;
 };
-// node_modules/zod/v4/classic/iso.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/zod/v4/classic/iso.js
 var ZodISODateTime = /* @__PURE__ */ $constructor("ZodISODateTime", (inst, def) => {
   $ZodISODateTime.init(inst, def);
   ZodStringFormat.init(inst, def);
@@ -9172,7 +9515,7 @@ function duration2(params) {
   return _isoDuration(ZodISODuration, params);
 }
 
-// node_modules/zod/v4/classic/errors.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/zod/v4/classic/errors.js
 var initializer2 = (inst, issues) => {
   $ZodError.init(inst, issues);
   inst.name = "ZodError";
@@ -9206,7 +9549,7 @@ var ZodRealError = /* @__PURE__ */ $constructor("ZodError", initializer2, {
   Parent: Error
 });
 
-// node_modules/zod/v4/classic/parse.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/zod/v4/classic/parse.js
 var parse3 = /* @__PURE__ */ _parse(ZodRealError);
 var parseAsync2 = /* @__PURE__ */ _parseAsync(ZodRealError);
 var safeParse2 = /* @__PURE__ */ _safeParse(ZodRealError);
@@ -9220,7 +9563,7 @@ var safeDecode = /* @__PURE__ */ _safeDecode(ZodRealError);
 var safeEncodeAsync = /* @__PURE__ */ _safeEncodeAsync(ZodRealError);
 var safeDecodeAsync = /* @__PURE__ */ _safeDecodeAsync(ZodRealError);
 
-// node_modules/zod/v4/classic/schemas.js
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/zod/v4/classic/schemas.js
 var _installedGroups = /* @__PURE__ */ new WeakMap;
 function _installLazyMethods(inst, group, methods) {
   const proto = Object.getPrototypeOf(inst);
@@ -9757,6 +10100,49 @@ function intersection(left, right) {
     right
   });
 }
+var ZodTuple = /* @__PURE__ */ $constructor("ZodTuple", (inst, def) => {
+  $ZodTuple.init(inst, def);
+  ZodType.init(inst, def);
+  inst._zod.processJSONSchema = (ctx, json, params) => tupleProcessor(inst, ctx, json, params);
+  inst.rest = (rest) => inst.clone({
+    ...inst._zod.def,
+    rest
+  });
+});
+function tuple(items, _paramsOrRest, _params) {
+  const hasRest = _paramsOrRest instanceof $ZodType;
+  const params = hasRest ? _params : _paramsOrRest;
+  const rest = hasRest ? _paramsOrRest : null;
+  return new ZodTuple({
+    type: "tuple",
+    items,
+    rest,
+    ...normalizeParams(params)
+  });
+}
+var ZodRecord = /* @__PURE__ */ $constructor("ZodRecord", (inst, def) => {
+  $ZodRecord.init(inst, def);
+  ZodType.init(inst, def);
+  inst._zod.processJSONSchema = (ctx, json, params) => recordProcessor(inst, ctx, json, params);
+  inst.keyType = def.keyType;
+  inst.valueType = def.valueType;
+});
+function record(keyType, valueType, params) {
+  if (!valueType || !valueType._zod) {
+    return new ZodRecord({
+      type: "record",
+      keyType: string2(),
+      valueType: keyType,
+      ...normalizeParams(valueType)
+    });
+  }
+  return new ZodRecord({
+    type: "record",
+    keyType,
+    valueType,
+    ...normalizeParams(params)
+  });
+}
 var ZodEnum = /* @__PURE__ */ $constructor("ZodEnum", (inst, def) => {
   $ZodEnum.init(inst, def);
   ZodType.init(inst, def);
@@ -9995,7 +10381,7 @@ function refine(fn, _params = {}) {
 function superRefine(fn, params) {
   return _superRefine(fn, params);
 }
-// node_modules/@hatch/space-sdk/index.ts
+// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/@hatch/space-sdk/index.ts
 function defineAction(spec) {
   return spec;
 }
@@ -10201,6 +10587,10 @@ var LONG_SEGMENT = {
   raw: [32, 32, 32, 33, 33, 33, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 33, 33, 33, 33, 33, 33, 34, 33, 33, 32, 33, 32, 32, 32, 32, 32, 32, 33, 32, 33, 33, 33, 33, 33, 33, 34, 34, 33, 33, 33, 34, 34, 32, 32, 33, 34, 33, 33, 33, 33, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 33, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 33, 33, 33, 33, 33, 32, 32, 32, 32, 32, 32, 32, 33, 33, 33, 32, 33, 32, 32, 32, 33, 33, 33, 33, 33, 33, 33, 34, 34, 33, 34, 33, 33, 32, 33, 32, 32, 32, 31, 31, 31, 32, 32, 34, 32, 33, 32, 32, 32, 32, 33, 33, 33, 33, 34, 33, 33, 33, 33, 32, 32, 32, 34, 33, 33, 33, 33, 33, 33, 34, 32, 32, 33, 32, 32, 32, 32, 32, 33, 33, 32, 32, 33, 32, 32, 33, 34, 32, 32, 33, 32, 32, 32, 32, 32, 33, 32, 33, 33, 33, 33, 32, 32, 32, 33, 32, 33, 33, 34, 34, 33, 33, 33, 33, 34, 32, 33, 33, 32, 32, 32, 32, 33, 32, 33, 32, 32, 33, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 33, 32, 32, 32, 33, 32, 32, 32, 32, 32, 32, 32, 33, 32, 32, 33, 33, 34, 33, 34, 32, 32, 32, 32, 32, 32, 33, 32, 32, 33, 32, 32, 32, 32, 32, 33, 33, 33, 33, 33, 32, 33, 33, 33, 33, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 33, 33, 33, 33, 32, 32, 34, 33, 33, 32, 32, 32, 32, 32, 34, 32, 33, 32, 33, 33, 33, 33, 33, 33, 32, 32, 33, 33, 33, 32, 32, 33, 32, 32, 32, 33, 33, 33, 33, 32, 32, 32, 32, 32, 32, 31, 31, 31, 31, 32, 31, 31, 32, 31, 31, 32, 32, 31, 31, 31, 32, 31, 31, 31, 31, 32, 32, 31, 31, 31, 31, 31, 31, 31, 31, 32, 31, 31, 32, 32, 32, 32, 32, 32, 31, 31, 32, 32, 31, 31, 31, 32, 32, 31, 31, 32, 32, 31, 32, 32, 32, 32, 32, 32, 32, 32, 31, 31, 32, 31, 32, 32, 32, 32, 32, 32, 31, 31, 32, 33, 32, 32, 31, 31, 31, 32, 31, 31, 32, 32, 31, 31, 33, 31, 33, 32, 33, 33, 32, 32, 31, 32, 31, 31, 32, 31, 32, 32, 32, 32, 33, 33, 33, 33, 33, 33, 33, 33, 32, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 34, 33, 34, 34, 34, 33, 33, 33, 33, 33, 34, 34, 34, 34, 35, 33, 33, 33, 33, 33, 34, 34, 35, 35, 36, 33, 35, 34, 35, 33, 33, 33, 33, 33, 33, 33, 33, 33, 34, 34, 33, 33, 33, 34, 34, 34, 33, 33, 33, 33, 33, 34, 33, 33, 33, 33, 33, 33, 33, 35, 34, 32, 33, 34, 33, 34, 34, 34, 34, 34, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 34, 34, 34, 34, 33, 34, 35, 34, 34, 33, 33, 33, 33, 33, 34, 34, 34, 34, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 34, 34, 33, 33, 33, 33, 33, 34, 34, 35, 34, 34, 34, 34, 33, 34, 34, 34, 33, 33, 33, 33, 33, 33, 34, 33, 32, 33, 33, 34, 33, 34, 34, 33, 33, 33, 33, 33, 34, 33, 33, 33, 33, 32, 32, 32, 32, 32, 34, 35, 33, 34, 35, 34, 34, 34, 34, 34, 34, 34, 35, 34, 34, 33, 33, 33, 33, 33, 33, 33, 34, 33, 33, 34, 34, 34, 34, 34, 34, 34, 34, 35, 34, 32, 34, 33, 34, 33, 34, 35, 34, 34, 34, 33, 33, 34, 33, 33, 33, 32, 32, 32, 32, 32, 32, 32, 33, 33, 32, 33, 31, 32, 33, 33, 32, 36, 35, 33, 31, 31, 32, 32, 33, 34, 33, 33, 32, 32, 34, 32, 32, 32, 32, 32, 32, 33, 33, 33, 33, 33, 32, 33, 32, 32, 32, 34, 32, 32, 32, 33, 33, 33, 33, 33, 33, 34, 34, 32, 32, 32, 32, 32, 32, 33, 33, 33, 34, 33, 34, 34, 34, 34, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 32, 32, 32, 31, 34, 32, 34, 31, 31, 31, 31, 31, 31, 31, 31, 32, 32, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 32, 33, 33, 33, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 32, 31, 32, 32, 32, 31, 31, 31, 33, 32, 31, 31, 32, 32, 31, 31, 31, 31, 31, 31, 31, 31, 33, 31, 31]
 };
 
+// server/src/memberCleanup.ts
+import { rmSync } from "fs";
+import { resolve as resolve2 } from "path";
+
 // server/src/dbMaintenance.ts
 import { existsSync, readdirSync, rmdirSync, unlinkSync } from "fs";
 import { resolve } from "path";
@@ -10212,27 +10602,70 @@ function resolveConsoleDataDir(spaceDir) {
     return exportData;
   return resolve(spaceDir, "data");
 }
-function removeMemberPhotos(spaceDir, memberId) {
-  const directory = resolve(resolveConsoleDataDir(spaceDir), "member-photos", String(memberId));
-  if (!existsSync(directory))
-    return;
-  for (const name of readdirSync(directory)) {
-    try {
-      unlinkSync(resolve(directory, name));
-    } catch {}
-  }
-  try {
-    rmdirSync(directory);
-  } catch {}
-}
 function clipsDir(dataDir) {
   return resolve(dataDir, "clips");
+}
+
+// server/src/memberCleanup.ts
+async function retryPortraitCleanup(db, spaceDir) {
+  const pending = await db.select().from(portraitCleanup).limit(20);
+  for (const { memberId } of pending) {
+    try {
+      const [member] = await db.select({ id: members.id }).from(members).where(eq(members.id, memberId)).limit(1);
+      if (member)
+        continue;
+      rmSync(resolve2(resolveConsoleDataDir(spaceDir), "member-photos", String(memberId)), { recursive: true, force: true });
+      await db.delete(portraitCleanup).where(eq(portraitCleanup.memberId, memberId));
+    } catch (error) {
+      console.error(`Portrait cleanup remains pending for deleted member ${memberId}`, error);
+    }
+  }
+}
+
+// server/src/eventIds.ts
+async function allocateEventIds(db, count) {
+  if (!Number.isSafeInteger(count) || count < 0 || count > 432000)
+    throw new Error("Invalid event allocation size.");
+  if (count === 0)
+    return [];
+  const rows = await db.execute(sql`
+    select 'EV-' || nextval('operator_console.event_id_seq')::text as id
+    from generate_series(1, ${count})
+  `);
+  return rows.map((row) => row.id);
 }
 
 // server/src/analysisBackground.ts
 import { createHash } from "crypto";
 import { existsSync as existsSync2, linkSync, renameSync, unlinkSync as unlinkSync2 } from "fs";
-import { resolve as resolve2 } from "path";
+import { resolve as resolve3 } from "path";
+
+// server/src/analysisSummary.ts
+async function analysisSummary(get, path) {
+  let response = await get(`${path}?view=summary`);
+  if (response && [400, 422].includes(response.status)) {
+    await response.body?.cancel().catch(() => {});
+    response = await get(path);
+  }
+  if (!response?.ok)
+    return response;
+  try {
+    const value = await response.json();
+    if (!value || typeof value !== "object" || Array.isArray(value))
+      throw new Error("Invalid report");
+    const { frames, sampleCount, ...report } = value;
+    if (!Array.isArray(frames))
+      throw new Error("Missing frame data");
+    const count = sampleCount === undefined ? frames.length : sampleCount;
+    if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0)
+      throw new Error("Invalid sample count");
+    return Response.json({ ...report, sampleCount: count, frames: [] }, { headers: { "Cache-Control": "no-store" } });
+  } catch {
+    return Response.json({ error: "Could not read the saved analysis report." }, { status: 502 });
+  }
+}
+
+// server/src/analysisBackground.ts
 var WATCH_INTERVAL = 1000;
 var JOB_TIMEOUT = 24 * 60 * 60000;
 var RETRY_WINDOW = 2 * 60000;
@@ -10261,7 +10694,9 @@ var eventShape = object({
 var proposalsShape = object({
   status: _enum(["created", "uploading", "running", "stopping", "done", "failed", "cancelled"]),
   events: array(unknown()),
-  reportReady: boolean3()
+  reportReady: boolean3(),
+  error: string2().nullable().optional(),
+  recoverable: boolean3().optional()
 });
 var clipClock = (time) => `${String(Math.floor(time / 60)).padStart(2, "0")}:${String(Math.floor(time % 60)).padStart(2, "0")}`;
 function reportArgs(meta, config, report) {
@@ -10272,7 +10707,7 @@ function reportArgs(meta, config, report) {
     rackFull: config.rackFull ?? 32,
     holdSeconds: config.holdSeconds ?? 10,
     graceSeconds: config.graceSeconds ?? 300,
-    sampleCount: report.frames.length,
+    sampleCount: report.sampleCount ?? report.frames.length,
     durationSec: Math.round(report.duration * 10) / 10,
     rawTransitions: report.rawTransitions,
     heldTransitions: report.heldTransitions,
@@ -10292,38 +10727,58 @@ async function readJson(response) {
   return response.json();
 }
 function startBackgroundAnalysis(jobId, meta, config, deps) {
-  const state = { saving: true, runId: null, savedEvents: 0, error: null };
+  const state = {
+    runId: null,
+    savedEvents: 0,
+    ...deps.initial?.state,
+    saving: true,
+    error: null,
+    status: "save_pending"
+  };
   const job = `/api/video-analysis/jobs/${jobId}`;
   const done = (async () => {
-    const expires = Date.now() + JOB_TIMEOUT;
-    const revisions = new Map;
+    const now = deps.now ?? Date.now;
+    const expires = now() + JOB_TIMEOUT;
+    const revisions = new Map(deps.initial?.revisions);
     const wait = deps.wait ?? Bun.sleep;
+    let checkpointJson = "";
+    const checkpoint = async () => {
+      const value = { state: { ...state }, revisions: [...revisions.entries()] };
+      const json = JSON.stringify(value);
+      if (json === checkpointJson)
+        return;
+      await deps.checkpoint?.(value);
+      checkpointJson = json;
+    };
     let terminalAt;
     let unavailableSince;
     try {
-      while (Date.now() < expires) {
+      await checkpoint();
+      while (now() < expires) {
+        deps.signal?.throwIfAborted();
         let snapshot;
         try {
           const response = await deps.get(`${job}/proposals`);
           if (response?.status === 404) {
             await response.body?.cancel().catch(() => {});
             await deps.finishEvents(new Set);
-            state.error = null;
+            state.error = "The analysis artifacts are unavailable. Previously saved events remain available for review.";
             return;
           }
           snapshot = proposalsShape.parse(await readJson(response));
           unavailableSince = undefined;
         } catch {
-          unavailableSince ??= Date.now();
-          if (Date.now() - unavailableSince >= RETRY_WINDOW)
-            throw new Error("Background analysis status could not be read.");
+          deps.signal?.throwIfAborted();
+          unavailableSince ??= now();
+          if (now() - unavailableSince >= RETRY_WINDOW)
+            throw new Error("Background analysis status could not be read. Retry saving after the service reconnects.");
           await wait(WATCH_INTERVAL);
           continue;
         }
         const final = snapshot.status === "done";
         const terminal = final || snapshot.status === "failed" || snapshot.status === "cancelled";
         if (terminal)
-          terminalAt ??= Date.now();
+          terminalAt ??= now();
         let failure = null;
         const finalKeys = new Set;
         for (const item of snapshot.events) {
@@ -10334,14 +10789,19 @@ function startBackgroundAnalysis(jobId, meta, config, deps) {
           }
           const event = parsed.data;
           finalKeys.add(event.liveKey);
-          if (!event.windows || !event.clip)
+          if (!event.windows || !event.clip) {
+            if (final)
+              failure = "Some final events have no playable evidence clip. Retry evidence generation before saving those events.";
             continue;
+          }
           if (!final && (snapshot.status !== "running" || event.kind === "MISSING"))
             continue;
           const revision = `${snapshot.status}:${event.clip}`;
           if (revisions.get(event.liveKey) === revision)
             continue;
           try {
+            state.status = "saving";
+            await checkpoint();
             const clip = await deps.get(`${job}/clips/${event.clip}`);
             if (!clip?.ok) {
               await clip?.body?.cancel().catch(() => {});
@@ -10350,6 +10810,7 @@ function startBackgroundAnalysis(jobId, meta, config, deps) {
             await deps.saveEvent(event, clip, final);
             revisions.set(event.liveKey, revision);
             state.savedEvents = revisions.size;
+            await checkpoint();
           } catch (error) {
             console.error(`Could not save background event for job ${jobId}`, error);
             failure = "Some event clips could not be saved.";
@@ -10357,19 +10818,22 @@ function startBackgroundAnalysis(jobId, meta, config, deps) {
         }
         if (state.runId == null && (snapshot.reportReady || final)) {
           try {
-            const read = (path) => deps.get(`${job}/${path}`).then(readJson);
+            state.status = "saving";
+            await checkpoint();
+            const read = (path) => analysisSummary(deps.get, `${job}/${path}`).then(readJson);
             const report = snapshot.reportReady ? await read("report").catch((error) => {
               if (final)
                 return read("result");
               throw error;
             }) : await read("result");
             state.runId = await deps.saveReport(reportArgs(meta, config, report));
+            await checkpoint();
           } catch (error) {
             console.error(`Could not save background report for job ${jobId}`, error);
             failure ??= "The analysis report could not be saved.";
           }
         }
-        const finalRetryExpired = terminalAt !== undefined && Date.now() - terminalAt >= RETRY_WINDOW;
+        const finalRetryExpired = terminalAt !== undefined && now() - terminalAt >= RETRY_WINDOW;
         if (terminal && (!final || !failure || finalRetryExpired)) {
           try {
             await deps.finishEvents(final ? finalKeys : new Set);
@@ -10379,12 +10843,20 @@ function startBackgroundAnalysis(jobId, meta, config, deps) {
           }
         }
         state.error = failure;
-        if (terminal && (!failure || finalRetryExpired))
+        state.status = failure ? "retryable_error" : terminal ? "saving" : "save_pending";
+        await checkpoint();
+        if (terminal && (!failure || finalRetryExpired)) {
+          if (snapshot.status === "failed") {
+            state.error = snapshot.error ?? (snapshot.recoverable ? "Analysis was interrupted. Retry inference from the retained video; previously saved evidence remains available." : "Analysis failed. Previously saved evidence remains available for review.");
+          }
           return;
+        }
         await wait(WATCH_INTERVAL);
       }
       throw new Error("The background save expired.");
     } catch (error) {
+      if (deps.signal?.aborted)
+        return;
       state.error = error instanceof Error ? error.message : "The background save failed.";
       try {
         await deps.finishEvents(new Set);
@@ -10393,6 +10865,16 @@ function startBackgroundAnalysis(jobId, meta, config, deps) {
       }
     } finally {
       state.saving = false;
+      state.status = state.error ? "retryable_error" : "saved";
+      if (!deps.signal?.aborted) {
+        try {
+          await checkpoint();
+        } catch (error) {
+          state.status = "retryable_error";
+          state.error = "Could not persist the background save checkpoint. Retry after storage recovers.";
+          console.error(`Could not persist background state for job ${jobId}`, error);
+        }
+      }
     }
   })();
   return { state, done };
@@ -10414,7 +10896,7 @@ async function storeBackgroundEvent(db, clips, limit, meta, event, response, fin
   if (!event.clip || !event.windows?.length)
     throw new Error("No source video is attached to this proposal.");
   const windows = event.windows;
-  const stage = resolve2(clips, `.${crypto.randomUUID()}.upload`);
+  const stage = resolve3(clips, `.${crypto.randomUUID()}.upload`);
   let path;
   let backup;
   let moved = false;
@@ -10437,19 +10919,15 @@ async function storeBackgroundEvent(db, clips, limit, meta, event, response, fin
           return;
         const previous = JSON.parse(batch.payload);
         if (previous.final || previous.clip === event.clip && !final) {
-          const actual = Bun.file(resolve2(clips, `${id}.mp4`));
+          const actual = Bun.file(resolve3(clips, `${id}.mp4`));
           if (await actual.exists() && actual.size > 0)
             return;
         }
       } else {
-        const [highest] = await tx.select({
-          number: sql`max(case
-          when ${events.id} ~ '^EV-[0-9]{1,12}$' then substring(${events.id} from 4)::bigint end)`
-        }).from(events);
-        id = `EV-${Math.max(2481, Number(highest?.number ?? 0)) + 1}`;
+        id = (await allocateEventIds(tx, 1))[0];
       }
       const filename = `${id}.mp4`;
-      path = resolve2(clips, filename);
+      path = resolve3(clips, filename);
       if (existsSync2(path)) {
         backup = `${stage}.old`;
         linkSync(path, backup);
@@ -10619,9 +11097,6 @@ var evalRunSummaryShape = object({
   pushed: boolean3(),
   createdAt: string2()
 });
-function localDayKey(d) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
 function formatDayLabel(key) {
   const parts = key.split("-").map(Number);
   const y = parts[0] ?? 0;
@@ -10646,22 +11121,10 @@ function dayStatusLabel(events2, plus, minus) {
   return "Normal";
 }
 function buildDailyRollup(rows) {
-  const buckets = new Map;
-  for (const row of rows) {
-    const created = row.createdAt instanceof Date ? row.createdAt : new Date(row.createdAt);
-    const key = localDayKey(created);
-    const bucket = buckets.get(key) ?? { events: 0, plus: 0, minus: 0 };
-    bucket.events += 1;
-    if (row.status === "confirmed" && row.pts > 0)
-      bucket.plus += 1;
-    if (row.status === "confirmed" && row.pts < 0)
-      bucket.minus += 1;
-    buckets.set(key, bucket);
-  }
-  return [...buckets.entries()].sort((a, b) => b[0].localeCompare(a[0])).map(([key, bucket]) => {
+  return rows.map((bucket) => {
     const scored = bucket.plus + bucket.minus;
     return {
-      dateLabel: formatDayLabel(key),
+      dateLabel: formatDayLabel(bucket.day),
       events: bucket.events,
       plus: bucket.plus,
       minus: bucket.minus,
@@ -10714,15 +11177,18 @@ async function loadState(ctx, compact) {
   const eventsQuery = db.select().from(events).orderBy(desc(events.createdAt), desc(events.id)).$dynamic();
   if (compact)
     eventsQuery.limit(24);
+  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const day = sql`to_char(timezone(${timezone}, to_timestamp(${events.createdAt} / 1000.0)), 'YYYY-MM-DD')`;
   const [sRows, mRows, eRows, rollupRows, rRows, zoneRows] = await Promise.all([
     db.select().from(settings),
     db.select().from(members).orderBy(desc(members.pts)),
     eventsQuery,
     db.select({
-      createdAt: events.createdAt,
-      status: events.status,
-      pts: events.pts
-    }).from(events),
+      day,
+      events: count(),
+      plus: sql`count(*) filter (where ${events.status} = 'confirmed' and ${events.pts} > 0)`.mapWith(Number),
+      minus: sql`count(*) filter (where ${events.status} = 'confirmed' and ${events.pts} < 0)`.mapWith(Number)
+    }).from(events).groupBy(sql`1`).orderBy(sql`1 desc`),
     db.select().from(evalRuns).orderBy(desc(evalRuns.id)).limit(12),
     db.select({
       name: events.zone,
@@ -10856,7 +11322,7 @@ var Actions = {
       const [event] = await db.select().from(events).where(eq(events.id, args.eventId)).limit(1);
       if (!event)
         throw new Error("Event was not found.");
-      const batches = await db.select().from(liveEventBatches);
+      const batches = await db.select().from(liveEventBatches).where(sql`${liveEventBatches.idsJson}::jsonb @> ${JSON.stringify([args.eventId])}::jsonb`).limit(1);
       for (const batch of batches) {
         const ids = JSON.parse(batch.idsJson);
         const index = ids.indexOf(args.eventId);
@@ -10975,6 +11441,7 @@ var Actions = {
     async handler(ctx, { id, enabled }) {
       const db = ctx.db();
       await db.transaction(async (tx) => {
+        await tx.execute(sql`select pg_advisory_xact_lock(842019)`);
         const [member] = await tx.update(members).set({ trackAcross: enabled }).where(eq(members.id, id)).returning({ id: members.id });
         if (!member)
           throw new Error("Member not found.");
@@ -10992,13 +11459,13 @@ var Actions = {
     response: object({ ok: literal(true), id: number2() }),
     async handler(ctx, { id }) {
       const db = ctx.db();
-      const [member] = await db.select().from(members).where(eq(members.id, id)).limit(1);
-      if (!member)
-        throw new Error("Member not found.");
-      await db.update(events).set({ verifiedMemberId: null }).where(eq(events.verifiedMemberId, id));
-      await db.update(events).set({ suggestedMemberId: null }).where(eq(events.suggestedMemberId, id));
-      await db.delete(members).where(eq(members.id, id));
-      removeMemberPhotos(ctx.spaceDir, id);
+      await db.transaction(async (tx) => {
+        await tx.execute(sql`select pg_advisory_xact_lock(842019)`);
+        const [member] = await tx.delete(members).where(eq(members.id, id)).returning({ id: members.id });
+        if (member)
+          await tx.insert(portraitCleanup).values({ memberId: id }).onConflictDoNothing();
+      });
+      await retryPortraitCleanup(db, ctx.spaceDir).catch((error) => console.error("Portrait cleanup will retry", error));
       ctx.invalidateQueries();
       return { ok: true, id };
     }
@@ -11014,6 +11481,7 @@ var Actions = {
     async handler(ctx, args) {
       const db = ctx.db();
       await db.transaction(async (tx) => {
+        await tx.execute(sql`select pg_advisory_xact_lock(842019)`);
         const [event] = await tx.select().from(events).where(eq(events.id, args.eventId)).limit(1).for("update");
         if (!event)
           throw new Error("Event was not found.");
@@ -11193,21 +11661,14 @@ var Actions = {
           return { created: 0 };
         const evts = JSON.parse(run.eventsJson);
         const scored = evts.filter((e) => e.scored);
-        const existing = await tx.select({ id: events.id }).from(events).orderBy(asc(events.id));
-        let maxNum = 2481;
-        for (const r of existing) {
-          const n = Number(r.id.replace("EV-", ""));
-          if (Number.isFinite(n) && n > maxNum)
-            maxNum = n;
-        }
+        const eventIds = await allocateEventIds(tx, scored.length);
         const now = Date.now();
         let created = 0;
         for (const e of scored) {
-          maxNum += 1;
           const mm = Math.floor(e.t / 60);
           const ss = Math.floor(e.t % 60);
           await tx.insert(events).values({
-            id: `EV-${maxNum}`,
+            id: eventIds[created],
             timeLabel: `${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}`,
             memberName: "Unattributed (eval)",
             zone: "Dumbbell Rack Area",
@@ -11231,7 +11692,7 @@ var Actions = {
     }
   }),
   saveLiveRun: defineAction({
-    description: "Stores a Live Model Lab browser run (real cam04cctv-v1 inference in the browser, mirrored pipeline) so it appears in Previous Runs alongside server evaluation runs.",
+    description: "Stores a canonical Python analysis summary so it remains available in Previous Runs.",
     request: object({
       runKey: string2().uuid(),
       sourceName: string2().trim().min(1).max(200),
@@ -11239,15 +11700,15 @@ var Actions = {
       rackFull: number2().int().min(1).max(200),
       holdSeconds: number2().min(0).max(60),
       graceSeconds: number2().int().min(10).max(900),
-      sampleCount: number2().int().min(0).max(20000),
+      sampleCount: number2().int().min(0).max(86400 * 5),
       durationSec: number2().min(0).max(86400),
-      rawTransitions: number2().int().min(0).max(1e5),
-      heldTransitions: number2().int().min(0).max(1e5),
-      scoredPlus: number2().int().min(0).max(1e4),
-      scoredMinus: number2().int().min(0).max(1e4),
-      inconclusive: number2().int().min(0).max(1e4),
-      pending: number2().int().min(0).max(1e4),
-      netPoints: number2().int().min(-1e4).max(1e4),
+      rawTransitions: number2().int().min(0).max(86400 * 5 * 32),
+      heldTransitions: number2().int().min(0).max(86400 * 5 * 32),
+      scoredPlus: number2().int().min(0).max(86400 * 5),
+      scoredMinus: number2().int().min(0).max(86400 * 5),
+      inconclusive: number2().int().min(0).max(86400 * 5),
+      pending: number2().int().min(0).max(86400 * 5),
+      netPoints: number2().int().min(-86400 * 5).max(86400 * 5),
       events: array(object({
         t: number2().min(0),
         kind: string2().max(30),
@@ -11258,7 +11719,7 @@ var Actions = {
         points: number2(),
         scored: boolean3(),
         note: string2().max(1000)
-      })).max(500)
+      })).max(86400 * 5)
     }),
     response: object({ runId: number2() }),
     async handler(ctx, args) {
@@ -11366,7 +11827,7 @@ var Actions = {
             throw new Error("This save request belongs to different events.");
           return saveSuggestions(JSON.parse(byId.idsJson));
         }
-        const [byPayload] = await tx.select().from(liveEventBatches).where(eq(liveEventBatches.payload, payload)).limit(1);
+        const [byPayload] = await tx.select().from(liveEventBatches).where(and(sql`md5(${liveEventBatches.payload}) = md5(${payload})`, eq(liveEventBatches.payload, payload))).limit(1);
         if (byPayload) {
           await tx.insert(liveEventBatches).values({
             requestId: args.requestId,
@@ -11375,16 +11836,10 @@ var Actions = {
           });
           return saveSuggestions(JSON.parse(byPayload.idsJson));
         }
-        const existing = await tx.select({ id: events.id }).from(events);
-        let maxNum = 2481;
-        for (const row of existing) {
-          const number = Number(row.id.replace("EV-", ""));
-          if (Number.isFinite(number))
-            maxNum = Math.max(maxNum, number);
-        }
+        const eventIds = await allocateEventIds(tx, args.events.length);
         const savedIds = [];
         for (const [index, event] of args.events.entries()) {
-          const id = `EV-${++maxNum}`;
+          const id = eventIds[index];
           const clock = (time) => `${String(Math.floor(time / 60)).padStart(2, "0")}:${String(Math.floor(time % 60)).padStart(2, "0")}`;
           await tx.insert(events).values({
             id,
@@ -11425,6 +11880,7 @@ import { createHash as createHash2, timingSafeEqual } from "crypto";
 var COOKIE = "allrack_session";
 var MAX_AGE = 12 * 60 * 60;
 var sessions = new Map;
+var failedLogins = new Map;
 var password = process.env.ALLRACK_OPERATOR_PASSWORD?.trim() || undefined;
 var configuredEmail = process.env.ALLRACK_OPERATOR_EMAIL?.trim().toLowerCase() || undefined;
 var digest = (value) => createHash2("sha256").update(value).digest();
@@ -11469,11 +11925,23 @@ async function operatorSession(request, url, trustedLocal) {
     return Response.json({ error: "Enter your operator email and password." }, { status: 400, headers });
   }
   const email = body.email.trim().toLowerCase();
+  const now = Date.now();
+  for (const [key, record] of failedLogins)
+    if (record.until <= now)
+      failedLogins.delete(key);
+  if ((failedLogins.get(email)?.count ?? 0) >= 10) {
+    headers.set("Retry-After", String(Math.max(1, Math.ceil((failedLogins.get(email).until - now) / 1000))));
+    return Response.json({ error: "Too many sign-in attempts. Wait a minute and try again." }, { status: 429, headers });
+  }
   const valid = password ? timingSafeEqual(digest(password), digest(body.password)) : body.password.length > 0;
   if (!email || !valid || configuredEmail && email !== configuredEmail) {
+    if (failedLogins.size >= 1000 && !failedLogins.has(email))
+      failedLogins.delete(failedLogins.keys().next().value);
+    const previous = failedLogins.get(email);
+    failedLogins.set(email, { count: (previous?.count ?? 0) + 1, until: previous?.until ?? now + 60000 });
     return Response.json({ error: "Operator credentials did not match." }, { status: 401, headers });
   }
-  const now = Date.now();
+  failedLogins.delete(email);
   for (const [id, expiry] of sessions)
     if (expiry <= now)
       sessions.delete(id);
@@ -11845,14 +12313,14 @@ function portraitDimensions(bytes) {
 
 // server/src/memberPortraits.ts
 import { lstatSync, readdirSync as readdirSync2 } from "fs";
-import { resolve as resolve3 } from "path";
+import { resolve as resolve4 } from "path";
 var portraitColumn = (pose) => pose === "front" ? "photoFront" : pose === "right" ? "photoRight" : "photoLeft";
 var PORTRAIT_FILE = /^(front|right|left)-[a-f0-9-]{36}\.jpg$/;
 function portraitMtime(directory, filename, pose) {
   if (!filename.startsWith(`${pose}-`) || !PORTRAIT_FILE.test(filename))
     return null;
   try {
-    const info = lstatSync(resolve3(directory, filename));
+    const info = lstatSync(resolve4(directory, filename));
     return info.isFile() ? info.mtimeMs : null;
   } catch (error) {
     if (["ENOENT", "ENOTDIR"].includes(error.code ?? ""))
@@ -11861,7 +12329,7 @@ function portraitMtime(directory, filename, pose) {
   }
 }
 function findMemberPortrait(root, member, pose) {
-  const directory = resolve3(root, String(member.id));
+  const directory = resolve4(root, String(member.id));
   const stored = member[portraitColumn(pose)];
   if (portraitMtime(directory, stored, pose) !== null)
     return stored;
@@ -11895,6 +12363,169 @@ function memberPortraitUpdates(root, member) {
   return updates;
 }
 
+// server/src/analysisSupervisors.ts
+import { mkdir, open, readFile, readdir, rename, unlink } from "fs/promises";
+import { resolve as resolve5 } from "path";
+var jobIdShape = string2().regex(/^[a-f0-9]{32}$/);
+var stateShape = object({
+  saving: boolean3(),
+  runId: number2().int().positive().nullable(),
+  savedEvents: number2().int().nonnegative(),
+  error: string2().nullable(),
+  status: _enum(["save_pending", "saving", "saved", "retryable_error", "supervisor_missing"])
+});
+var manifestShape = object({
+  version: literal(1),
+  jobId: jobIdShape,
+  meta: backgroundMetadata,
+  config: record(string2(), unknown()),
+  createdAt: number2(),
+  updatedAt: number2(),
+  checkpoint: object({ state: stateShape, revisions: array(tuple([string2(), string2()])) })
+});
+var missingSupervisor = () => ({
+  saving: false,
+  runId: null,
+  savedEvents: 0,
+  status: "supervisor_missing",
+  error: "This run has no saved background-job metadata. Open its report to recover available results."
+});
+
+class AnalysisSupervisors {
+  directory;
+  dependencies;
+  entries = new Map;
+  operations = new Map;
+  constructor(directory, dependencies) {
+    this.directory = directory;
+    this.dependencies = dependencies;
+  }
+  path(id) {
+    return resolve5(this.directory, `${jobIdShape.parse(id)}.json`);
+  }
+  async write(manifest) {
+    await mkdir(this.directory, { recursive: true, mode: 448 });
+    const target = this.path(manifest.jobId);
+    const stage = `${target}.${crypto.randomUUID()}.tmp`;
+    const file = await open(stage, "wx", 384);
+    try {
+      await file.writeFile(JSON.stringify(manifest));
+      await file.sync();
+    } finally {
+      await file.close();
+    }
+    try {
+      await rename(stage, target);
+      const directory = await open(this.directory, "r");
+      try {
+        await directory.sync();
+      } finally {
+        await directory.close();
+      }
+    } finally {
+      await unlink(stage).catch(() => {});
+    }
+  }
+  serial(id, work) {
+    const result = (this.operations.get(id) ?? Promise.resolve()).catch(() => {}).then(work);
+    this.operations.set(id, result);
+    result.finally(() => {
+      if (this.operations.get(id) === result)
+        this.operations.delete(id);
+    }).catch(() => {});
+    return result;
+  }
+  start(entry) {
+    const controller = new AbortController;
+    const { manifest } = entry;
+    entry.controller = controller;
+    const watcher = startBackgroundAnalysis(manifest.jobId, manifest.meta, manifest.config, {
+      ...this.dependencies(manifest.jobId, manifest.meta, controller.signal),
+      signal: controller.signal,
+      initial: manifest.checkpoint,
+      checkpoint: async (checkpoint) => {
+        const next = { ...entry.manifest, checkpoint, updatedAt: Date.now() };
+        await this.write(next);
+        entry.manifest = next;
+      }
+    });
+    entry.watcher = watcher;
+    return watcher.state;
+  }
+  async create(id, meta, config) {
+    return this.serial(id, async () => {
+      const previous = this.entries.get(id);
+      if (previous)
+        return previous.watcher?.state ?? previous.manifest.checkpoint.state;
+      const manifest = manifestShape.parse({
+        version: 1,
+        jobId: id,
+        meta,
+        config,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        checkpoint: {
+          revisions: [],
+          state: { saving: true, status: "save_pending", runId: null, savedEvents: 0, error: null }
+        }
+      });
+      await this.write(manifest);
+      const entry = { manifest };
+      this.entries.set(id, entry);
+      return this.start(entry);
+    });
+  }
+  async restore() {
+    await mkdir(this.directory, { recursive: true, mode: 448 });
+    for (const name of await readdir(this.directory)) {
+      if (!/^[a-f0-9]{32}\.json$/.test(name))
+        continue;
+      try {
+        const manifest = manifestShape.parse(JSON.parse(await readFile(resolve5(this.directory, name), "utf8")));
+        if (`${manifest.jobId}.json` !== name)
+          throw new Error("Job identity differs from its manifest filename");
+        if (this.entries.has(manifest.jobId))
+          continue;
+        const entry = { manifest };
+        this.entries.set(manifest.jobId, entry);
+        if (manifest.checkpoint.state.status !== "saved")
+          this.start(entry);
+      } catch (error) {
+        console.error(`Could not restore analysis supervisor ${name}`, error);
+      }
+    }
+  }
+  state(id) {
+    const entry = this.entries.get(id);
+    return entry?.watcher?.state ?? entry?.manifest.checkpoint.state;
+  }
+  async retry(id, restart = false) {
+    return this.serial(id, async () => {
+      const entry = this.entries.get(id);
+      if (!entry)
+        return;
+      if (entry.watcher?.state.saving) {
+        if (!restart)
+          return entry.watcher.state;
+        entry.controller?.abort();
+        await entry.watcher.done;
+      }
+      const checkpoint = entry.manifest.checkpoint;
+      entry.manifest = { ...entry.manifest, updatedAt: Date.now(), checkpoint: {
+        ...checkpoint,
+        state: { ...checkpoint.state, saving: true, status: "save_pending", error: null }
+      } };
+      await this.write(entry.manifest);
+      return this.start(entry);
+    });
+  }
+  async shutdown() {
+    for (const entry of this.entries.values())
+      entry.controller?.abort();
+    await Promise.all([...this.entries.values()].map((entry) => entry.watcher?.done));
+  }
+}
+
 // ../console-export/local-api.js
 var backend = process.env.BACKEND_INTERNAL_URL?.trim() || "http://127.0.0.1:8001";
 var bridge = Bun.file(new URL("./native-ort-bridge.js", import.meta.url));
@@ -11923,14 +12554,13 @@ async function localApi(request, url) {
 // server-local.ts
 var PORT = Number(process.env.CONSOLE_PORT ?? 8130);
 var ROOT = import.meta.dir;
-var EXPORT_DIR = existsSync3(resolve4(ROOT, "dist/index.html")) ? ROOT : resolve4(ROOT, "../console-export");
-var DIST_DIR = resolve4(EXPORT_DIR, "dist");
-var DATA_DIR = process.env.CONSOLE_DATA_DIR ? resolve4(ROOT, process.env.CONSOLE_DATA_DIR) : resolve4(EXPORT_DIR, "data");
+var EXPORT_DIR = existsSync3(resolve6(ROOT, "dist/index.html")) ? ROOT : resolve6(ROOT, "../console-export");
+var DIST_DIR = resolve6(EXPORT_DIR, "dist");
+var DATA_DIR = process.env.CONSOLE_DATA_DIR ? resolve6(ROOT, process.env.CONSOLE_DATA_DIR) : resolve6(EXPORT_DIR, "data");
 var CLIPS_DIR = clipsDir(DATA_DIR);
-var MEMBER_PHOTOS_DIR = resolve4(DATA_DIR, "member-photos");
+var MEMBER_PHOTOS_DIR = resolve6(DATA_DIR, "member-photos");
 var MAX_CLIP_BYTES = 80 * 1024 * 1024;
 var MAX_MEMBER_PHOTOS_BYTES = 6 * 1024 * 1024;
-var backgroundJobs = new Map;
 mkdirSync(DATA_DIR, { recursive: true });
 mkdirSync(CLIPS_DIR, { recursive: true });
 mkdirSync(MEMBER_PHOTOS_DIR, { recursive: true, mode: 448 });
@@ -12055,60 +12685,50 @@ async function startVideoAnalysis(req, url) {
   }
   if (creation.backgroundEvents !== true)
     return Response.json(creation, { status: response.status });
-  const jobId = creation.id;
-  const meta = requested.data;
-  for (const [id, job] of backgroundJobs) {
-    if (job.finishedAt !== undefined && Date.now() - job.finishedAt > 2 * 60 * 60000)
-      backgroundJobs.delete(id);
+  try {
+    const state = await supervisors.create(creation.id, requested.data, config);
+    return Response.json({ ...creation, backgroundSave: state }, { status: response.status });
+  } catch (error) {
+    console.error("Could not persist analysis supervisor", error);
+    const endpoint = new URL(`/api/video-analysis/jobs/${creation.id}`, url);
+    await localApi(new Request(endpoint, { method: "DELETE" }), endpoint);
+    return Response.json({ error: "Could not save the job receipt. Check server storage and retry." }, { status: 503 });
   }
-  const watcher = startBackgroundAnalysis(jobId, meta, config, {
-    get: (path) => {
-      const endpoint = new URL(path, url);
-      return localApi(new Request(endpoint, { signal: AbortSignal.timeout(30000) }), endpoint);
-    },
-    saveReport: async (args) => {
-      const result = await dispatch("saveLiveRun", args);
-      const data = result.body;
-      if (result.status !== 200 || typeof data.data?.runId !== "number")
-        throw new Error(data.error ?? "No saved report ID.");
-      return data.data.runId;
-    },
-    saveEvent: (event, clip, final) => storeBackgroundEvent(db, CLIPS_DIR, MAX_CLIP_BYTES, meta, event, clip, final),
-    finishEvents: (keys) => finishBackgroundEvents(db, meta, keys)
-  });
-  const job = { state: watcher.state };
-  backgroundJobs.set(jobId, job);
-  watcher.done.then(() => {
-    job.finishedAt = Date.now();
-  });
-  return Response.json({ ...creation, backgroundSave: job.state }, { status: response.status });
 }
 async function handleVideoAnalysis(req, url) {
   if (req.method === "POST" && url.pathname === "/api/video-analysis/jobs")
     return startVideoAnalysis(req, url);
   if (req.method === "GET" && url.searchParams.get("view") === "summary" && /^\/api\/video-analysis\/jobs\/[a-f0-9]{32}\/(result|report)$/.test(url.pathname)) {
-    const source = new URL(url);
-    source.search = "";
-    const response = await localApi(req, source);
-    if (!response?.ok)
-      return response;
-    try {
-      const { frames, ...report } = await response.json();
-      if (!Array.isArray(frames))
-        throw new Error("Missing frame data");
-      return Response.json({ ...report, sampleCount: frames.length, frames: [] }, { headers: { "Cache-Control": "no-store" } });
-    } catch {
-      return Response.json({ error: "Could not read the saved analysis report." }, { status: 502 });
-    }
+    return analysisSummary((path) => {
+      const endpoint = new URL(path, url);
+      return localApi(req, endpoint);
+    }, url.pathname);
+  }
+  const retrySave = /^\/api\/video-analysis\/jobs\/([a-f0-9]{32})\/retry-save$/.exec(url.pathname)?.[1];
+  if (retrySave && req.method === "POST") {
+    const endpoint = new URL(`/api/video-analysis/jobs/${retrySave}/retry-evidence`, url);
+    const evidence = await localApi(new Request(endpoint, { method: "POST", signal: req.signal }), endpoint);
+    if (!evidence?.ok)
+      return evidence ?? new Response("Backend unavailable", { status: 502 });
+    const recovered = await evidence.json();
+    const state = await supervisors.retry(retrySave, recovered.status === "running");
+    return Response.json({ backgroundSave: state ?? missingSupervisor() }, { status: state ? 202 : 409 });
   }
   const id = /^\/api\/video-analysis\/jobs\/([a-f0-9]{32})$/.exec(url.pathname)?.[1];
-  const job = id ? backgroundJobs.get(id) : undefined;
-  if (job?.state.saving && req.method === "DELETE") {
+  const state = id ? supervisors.state(id) : undefined;
+  if (state?.saving && req.method === "DELETE") {
     return Response.json({ ok: true, backgroundEvents: true }, { status: 202 });
   }
   const response = await localApi(req, url);
-  if (job && req.method === "GET" && response?.ok) {
-    return Response.json({ ...await response.json(), backgroundEvents: true, backgroundSave: job.state }, { headers: { "Cache-Control": "no-store" } });
+  const retry = /^\/api\/video-analysis\/jobs\/([a-f0-9]{32})\/retry$/.exec(url.pathname)?.[1];
+  if (retry && req.method === "POST" && response?.ok)
+    await supervisors.retry(retry, true);
+  if (id && req.method === "GET" && response?.ok) {
+    const data = await response.json();
+    return Response.json({ ...data, ...state || data.backgroundEvents ? {
+      backgroundEvents: true,
+      backgroundSave: state ?? missingSupervisor()
+    } : {} }, { headers: { "Cache-Control": "no-store" } });
   }
   return response;
 }
@@ -12128,7 +12748,7 @@ async function handleMemberPhotos(req, url) {
     const filename = await resolvePortraitFilename(member, pose);
     if (!filename)
       return new Response("Portrait unavailable", { status: 404 });
-    const file = Bun.file(resolve4(MEMBER_PHOTOS_DIR, String(id), filename));
+    const file = Bun.file(resolve6(MEMBER_PHOTOS_DIR, String(id), filename));
     if (!await file.exists())
       return new Response("Portrait unavailable", { status: 404 });
     const headers = { "Content-Type": "image/jpeg", "Content-Length": String(file.size), "Cache-Control": "private, no-store" };
@@ -12180,14 +12800,14 @@ async function handleMemberPhotos(req, url) {
       return Response.json({ error: `The ${key} portrait is not a valid high-resolution JPEG.` }, { status: 400 });
     images.push(bytes);
   }
-  const directory = resolve4(MEMBER_PHOTOS_DIR, String(id));
+  const directory = resolve6(MEMBER_PHOTOS_DIR, String(id));
   mkdirSync(directory, { recursive: true, mode: 448 });
   chmodSync(directory, 448);
   const filenames = poses.map((p) => `${p}-${crypto.randomUUID()}.jpg`);
   const written = [];
   try {
     for (let i = 0;i < poses.length; i++) {
-      const path = resolve4(directory, filenames[i]);
+      const path = resolve6(directory, filenames[i]);
       if (await Bun.write(path, images[i]) !== images[i].byteLength)
         throw new Error("Incomplete portrait write.");
       written.push(path);
@@ -12243,7 +12863,7 @@ async function handleAnalysisClipCopy(req, url, id) {
   if (!event)
     return Response.json({ error: "Event not found." }, { status: 404 });
   if (event.clip === `${id}.mp4` || event.clip === `${id}.webm`) {
-    const file = Bun.file(resolve4(CLIPS_DIR, event.clip));
+    const file = Bun.file(resolve6(CLIPS_DIR, event.clip));
     if (await file.exists() && file.size > 0) {
       return Response.json({ ok: true, clip: event.clip, bytes: file.size });
     }
@@ -12277,12 +12897,12 @@ async function storeEventClip(id, buf) {
   if (!webm && !mp4)
     return Response.json({ error: "Invalid WebM or MP4 video" }, { status: 400 });
   const fname = `${id}.${mp4 ? "mp4" : "webm"}`;
-  const temporary = resolve4(CLIPS_DIR, `.${id}-${crypto.randomUUID()}.upload`);
+  const temporary = resolve6(CLIPS_DIR, `.${id}-${crypto.randomUUID()}.upload`);
   try {
     const written = await Bun.write(temporary, buf);
     if (written !== buf.byteLength)
       throw new Error("Incomplete video write");
-    renameSync2(temporary, resolve4(CLIPS_DIR, fname));
+    renameSync2(temporary, resolve6(CLIPS_DIR, fname));
     await db.update(events).set({ clip: fname }).where(eq(events.id, id));
     return Response.json({ ok: true, clip: fname, bytes: written });
   } catch {
@@ -12301,7 +12921,7 @@ async function handleClipGet(req, url) {
   const [event] = await db.select({ clip: events.clip }).from(events).where(eq(events.id, id)).limit(1);
   if (event?.clip !== name)
     return new Response("Event video is not available", { status: 404 });
-  return serveRangedFile(req, Bun.file(resolve4(CLIPS_DIR, name)), name.endsWith(".mp4") ? "video/mp4" : "video/webm");
+  return serveRangedFile(req, Bun.file(resolve6(CLIPS_DIR, name)), name.endsWith(".mp4") ? "video/mp4" : "video/webm");
 }
 async function serveRangedFile(req, file, type) {
   if (!await file.exists())
@@ -12336,12 +12956,29 @@ async function serveRangedFile(req, file, type) {
 }
 function serveStatic(pathname) {
   const rel = pathname === "/" ? "/index.html" : pathname;
-  const resolved = resolve4(DIST_DIR, `.${rel}`);
+  const resolved = resolve6(DIST_DIR, `.${rel}`);
   if (resolved !== DIST_DIR && !resolved.startsWith(DIST_DIR + sep)) {
     return null;
   }
   return Bun.file(resolved);
 }
+var supervisors = new AnalysisSupervisors(resolve6(DATA_DIR, "analysis-jobs"), (_id, meta, signal) => ({
+  get: (path) => {
+    const endpoint = new URL(path, "http://localhost");
+    return localApi(new Request(endpoint, { signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]) }), endpoint);
+  },
+  saveReport: async (args) => {
+    const result = await dispatch("saveLiveRun", args);
+    const data = result.body;
+    if (result.status !== 200 || typeof data.data?.runId !== "number")
+      throw new Error(data.error ?? "No saved report ID.");
+    return data.data.runId;
+  },
+  saveEvent: (event, clip, final) => storeBackgroundEvent(db, CLIPS_DIR, MAX_CLIP_BYTES, meta, event, clip, final),
+  finishEvents: (keys) => finishBackgroundEvents(db, meta, keys)
+}));
+await supervisors.restore();
+await retryPortraitCleanup(db, ROOT);
 await syncAllMemberPortraitsFromDisk();
 var server;
 try {
@@ -12411,7 +13048,7 @@ try {
       if (file && await file.exists()) {
         return new Response(file);
       }
-      return new Response(Bun.file(resolve4(DIST_DIR, "index.html")));
+      return new Response(Bun.file(resolve6(DIST_DIR, "index.html")));
     }
   });
 } catch (err) {
@@ -12426,3 +13063,11 @@ try {
 console.log(`ALL Rack Operator Console running at http://localhost:${server.port}`);
 console.log(`UI: ${DIST_DIR}`);
 console.log("Console database: Postgres \xB7 operator_console");
+for (const signal of ["SIGTERM", "SIGINT"]) {
+  process.once(signal, () => {
+    supervisors.shutdown().finally(() => {
+      server.stop(true);
+      process.exit(0);
+    });
+  });
+}

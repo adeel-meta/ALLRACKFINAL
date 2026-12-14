@@ -74,8 +74,8 @@ export const members = consoleSchema.table("members", {
 export const events = consoleSchema.table("events", {
   id: text("id").primaryKey(),
   timeLabel: text("time_label").notNull(),
-  verifiedMemberId: integer("verified_member_id"),
-  suggestedMemberId: integer("suggested_member_id"),
+  verifiedMemberId: integer("verified_member_id").references(() => members.id, { onDelete: "set null" }),
+  suggestedMemberId: integer("suggested_member_id").references(() => members.id, { onDelete: "set null" }),
   memberName: text("member_name").notNull(),
   zone: text("zone").notNull(),
   equip: text("equip").notNull(),
@@ -100,6 +100,12 @@ export const liveEventBatches = consoleSchema.table("live_event_batches", {
   requestId: text("request_id").primaryKey(),
   payload: text("payload").notNull(),
   idsJson: text("ids_json").notNull(),
+});
+
+/** A committed member deletion survives filesystem failures and process restarts. */
+export const portraitCleanup = consoleSchema.table("portrait_cleanup", {
+  memberId: integer("member_id").primaryKey(),
+  createdAt: epochMillis("created_at").notNull().$defaultFn(() => new Date()),
 });
 
 export const dailyLogs = consoleSchema.table("daily_logs", {

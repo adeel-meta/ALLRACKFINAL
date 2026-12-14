@@ -10,13 +10,14 @@ z,
 type ActionsModule,
 type Ctx,
 } from "@hatch/space-sdk";
-import { and, asc, count, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, count, desc, eq, inArray, sql } from "drizzle-orm";
 import type { BunSQLDatabase } from "drizzle-orm/bun-sql";
 import * as schema from "./schema";
 import { runEngine, type Sample } from "./engine";
 import { VERIFIED_SEGMENT } from "./data/verifiedSegment";
 import { LONG_SEGMENT } from "./data/longSegment";
-import { removeMemberPhotos } from "./dbMaintenance";
+import { retryPortraitCleanup } from "./memberCleanup";
+import { allocateEventIds } from "./eventIds";
 import { LIVE_PROPOSAL_NOTE } from "./analysisBackground";
 
 const settingsShape = z.object({
@@ -116,10 +117,6 @@ const evalRunSummaryShape = z.object({
 
 type DailyEntry = z.infer<typeof dailyShape>;
 
-function localDayKey(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-
 function formatDayLabel(key: string): string {
   const parts = key.split("-").map(Number);
   const y = parts[0] ?? 0;
@@ -141,25 +138,11 @@ function dayStatusLabel(events: number, plus: number, minus: number): string {
   return "Normal";
 }
 
-function buildDailyRollup(
-  rows: Pick<typeof schema.events.$inferSelect, "createdAt" | "status" | "pts">[],
-): DailyEntry[] {
-  const buckets = new Map<string, { events: number; plus: number; minus: number }>();
-  for (const row of rows) {
-    const created = row.createdAt instanceof Date ? row.createdAt : new Date(row.createdAt);
-    const key = localDayKey(created);
-    const bucket = buckets.get(key) ?? { events: 0, plus: 0, minus: 0 };
-    bucket.events += 1;
-    if (row.status === "confirmed" && row.pts > 0) bucket.plus += 1;
-    if (row.status === "confirmed" && row.pts < 0) bucket.minus += 1;
-    buckets.set(key, bucket);
-  }
-  return [...buckets.entries()]
-    .sort((a, b) => b[0].localeCompare(a[0]))
-    .map(([key, bucket]) => {
+function buildDailyRollup(rows: Array<{ day: string; events: number; plus: number; minus: number }>): DailyEntry[] {
+  return rows.map(bucket => {
       const scored = bucket.plus + bucket.minus;
       return {
-        dateLabel: formatDayLabel(key),
+        dateLabel: formatDayLabel(bucket.day),
         events: bucket.events,
         plus: bucket.plus,
         minus: bucket.minus,
@@ -212,15 +195,19 @@ async function loadState(ctx: Ctx, compact: boolean): Promise<z.infer<typeof sta
   const db = ctx.db<BunSQLDatabase<typeof schema>>();
   const eventsQuery = db.select().from(schema.events).orderBy(desc(schema.events.createdAt), desc(schema.events.id)).$dynamic();
   if (compact) eventsQuery.limit(24);
+  // Preserve the application's local-day convention even when the DB uses UTC.
+  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const day = sql<string>`to_char(timezone(${timezone}, to_timestamp(${schema.events.createdAt} / 1000.0)), 'YYYY-MM-DD')`;
   const [sRows, mRows, eRows, rollupRows, rRows, zoneRows] = await Promise.all([
     db.select().from(schema.settings),
     db.select().from(schema.members).orderBy(desc(schema.members.pts)),
     eventsQuery,
     db.select({
-      createdAt: schema.events.createdAt,
-      status: schema.events.status,
-      pts: schema.events.pts,
-    }).from(schema.events),
+      day,
+      events: count(),
+      plus: sql<number>`count(*) filter (where ${schema.events.status} = 'confirmed' and ${schema.events.pts} > 0)`.mapWith(Number),
+      minus: sql<number>`count(*) filter (where ${schema.events.status} = 'confirmed' and ${schema.events.pts} < 0)`.mapWith(Number),
+    }).from(schema.events).groupBy(sql`1`).orderBy(sql`1 desc`),
     db.select().from(schema.evalRuns).orderBy(desc(schema.evalRuns.id)).limit(12),
     db.select({
       name: schema.events.zone,
@@ -353,7 +340,8 @@ export const Actions = {
       const db = ctx.db<BunSQLDatabase<typeof schema>>();
       const [event] = await db.select().from(schema.events).where(eq(schema.events.id, args.eventId)).limit(1);
       if (!event) throw new Error("Event was not found.");
-      const batches = await db.select().from(schema.liveEventBatches);
+      const batches = await db.select().from(schema.liveEventBatches)
+        .where(sql`${schema.liveEventBatches.idsJson}::jsonb @> ${JSON.stringify([args.eventId])}::jsonb`).limit(1);
       for (const batch of batches) {
         const ids = JSON.parse(batch.idsJson) as string[];
         const index = ids.indexOf(args.eventId);
@@ -483,6 +471,7 @@ export const Actions = {
     async handler(ctx, { id, enabled }) {
       const db = ctx.db<BunSQLDatabase<typeof schema>>();
       await db.transaction(async tx => {
+        await tx.execute(sql`select pg_advisory_xact_lock(842019)`);
         const [member] = await tx.update(schema.members).set({ trackAcross: enabled })
           .where(eq(schema.members.id, id)).returning({ id: schema.members.id });
         if (!member) throw new Error("Member not found.");
@@ -503,16 +492,14 @@ export const Actions = {
     response: z.object({ ok: z.literal(true), id: z.number() }),
     async handler(ctx, { id }) {
       const db = ctx.db<BunSQLDatabase<typeof schema>>();
-      const [member] = await db.select().from(schema.members).where(eq(schema.members.id, id)).limit(1);
-      if (!member) throw new Error("Member not found.");
-      await db.update(schema.events)
-        .set({ verifiedMemberId: null })
-        .where(eq(schema.events.verifiedMemberId, id));
-      await db.update(schema.events)
-        .set({ suggestedMemberId: null })
-        .where(eq(schema.events.suggestedMemberId, id));
-      await db.delete(schema.members).where(eq(schema.members.id, id));
-      removeMemberPhotos(ctx.spaceDir, id);
+      await db.transaction(async tx => {
+        // Match confirmation/insertion lock order; FK SET NULL preserves the
+        // historical event names while preventing dangling member references.
+        await tx.execute(sql`select pg_advisory_xact_lock(842019)`);
+        const [member] = await tx.delete(schema.members).where(eq(schema.members.id, id)).returning({ id: schema.members.id });
+        if (member) await tx.insert(schema.portraitCleanup).values({ memberId: id }).onConflictDoNothing();
+      });
+      await retryPortraitCleanup(db, ctx.spaceDir).catch(error => console.error("Portrait cleanup will retry", error));
       ctx.invalidateQueries();
       return { ok: true as const, id };
     },
@@ -529,6 +516,7 @@ export const Actions = {
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<BunSQLDatabase<typeof schema>>();
       await db.transaction(async tx => {
+        await tx.execute(sql`select pg_advisory_xact_lock(842019)`);
         const [event] = await tx.select().from(schema.events).where(eq(schema.events.id, args.eventId)).limit(1).for("update");
         if (!event) throw new Error("Event was not found.");
         if (event.status === args.status) return;
@@ -716,23 +704,14 @@ export const Actions = {
         if (run.pushed) return { created: 0 };
         const evts = JSON.parse(run.eventsJson) as Array<z.infer<typeof evalEventShape>>;
         const scored = evts.filter((e) => e.scored);
-        const existing = await tx
-          .select({ id: schema.events.id })
-          .from(schema.events)
-          .orderBy(asc(schema.events.id));
-        let maxNum = 2481;
-        for (const r of existing) {
-          const n = Number(r.id.replace("EV-", ""));
-          if (Number.isFinite(n) && n > maxNum) maxNum = n;
-        }
+        const eventIds = await allocateEventIds(tx, scored.length);
         const now = Date.now();
         let created = 0;
         for (const e of scored) {
-          maxNum += 1;
           const mm = Math.floor(e.t / 60);
           const ss = Math.floor(e.t % 60);
           await tx.insert(schema.events).values({
-            id: `EV-${maxNum}`,
+            id: eventIds[created]!,
             timeLabel: `${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}`,
             memberName: "Unattributed (eval)",
             zone: "Dumbbell Rack Area",
@@ -763,7 +742,7 @@ export const Actions = {
   }),
 
   saveLiveRun: defineAction({
-    description: "Stores a Live Model Lab browser run (real cam04cctv-v1 inference in the browser, mirrored pipeline) so it appears in Previous Runs alongside server evaluation runs.",
+    description: "Stores a canonical Python analysis summary so it remains available in Previous Runs.",
     request: z.object({
       runKey: z.string().uuid(),
       sourceName: z.string().trim().min(1).max(200),
@@ -771,15 +750,15 @@ export const Actions = {
       rackFull: z.number().int().min(1).max(200),
       holdSeconds: z.number().min(0).max(60),
       graceSeconds: z.number().int().min(10).max(900),
-      sampleCount: z.number().int().min(0).max(20000),
+      sampleCount: z.number().int().min(0).max(86400 * 5),
       durationSec: z.number().min(0).max(86400),
-      rawTransitions: z.number().int().min(0).max(100000),
-      heldTransitions: z.number().int().min(0).max(100000),
-      scoredPlus: z.number().int().min(0).max(10000),
-      scoredMinus: z.number().int().min(0).max(10000),
-      inconclusive: z.number().int().min(0).max(10000),
-      pending: z.number().int().min(0).max(10000),
-      netPoints: z.number().int().min(-10000).max(10000),
+      rawTransitions: z.number().int().min(0).max(86400 * 5 * 32),
+      heldTransitions: z.number().int().min(0).max(86400 * 5 * 32),
+      scoredPlus: z.number().int().min(0).max(86400 * 5),
+      scoredMinus: z.number().int().min(0).max(86400 * 5),
+      inconclusive: z.number().int().min(0).max(86400 * 5),
+      pending: z.number().int().min(0).max(86400 * 5),
+      netPoints: z.number().int().min(-86400 * 5).max(86400 * 5),
       events: z.array(z.object({
         t: z.number().min(0),
         kind: z.string().max(30),
@@ -790,7 +769,7 @@ export const Actions = {
         points: z.number(),
         scored: z.boolean(),
         note: z.string().max(1000),
-      })).max(500),
+      })).max(86400 * 5),
     }),
     response: z.object({ runId: z.number() }),
     async handler(ctx, args) {
@@ -908,22 +887,17 @@ export const Actions = {
           return saveSuggestions(JSON.parse(byId.idsJson) as string[]);
         }
         const [byPayload] = await tx.select().from(schema.liveEventBatches)
-          .where(eq(schema.liveEventBatches.payload, payload)).limit(1);
+          .where(and(sql`md5(${schema.liveEventBatches.payload}) = md5(${payload})`, eq(schema.liveEventBatches.payload, payload))).limit(1);
         if (byPayload) {
           await tx.insert(schema.liveEventBatches).values({
             requestId: args.requestId, payload, idsJson: byPayload.idsJson,
           });
           return saveSuggestions(JSON.parse(byPayload.idsJson) as string[]);
         }
-        const existing = await tx.select({ id: schema.events.id }).from(schema.events);
-        let maxNum = 2481;
-        for (const row of existing) {
-          const number = Number(row.id.replace("EV-", ""));
-          if (Number.isFinite(number)) maxNum = Math.max(maxNum, number);
-        }
+        const eventIds = await allocateEventIds(tx, args.events.length);
         const savedIds: string[] = [];
         for (const [index, event] of args.events.entries()) {
-          const id = `EV-${++maxNum}`;
+          const id = eventIds[index]!;
           const clock = (time: number) => `${String(Math.floor(time / 60)).padStart(2, "0")}:${String(Math.floor(time % 60)).padStart(2, "0")}`;
           await tx.insert(schema.events).values({
             id,

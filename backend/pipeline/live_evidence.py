@@ -2,13 +2,15 @@
 from concurrent.futures import ThreadPoolExecutor
 import csv
 import logging
+import math
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 
 
 class LiveEvidence:
-    def __init__(self, clips, start, stop, publish, check_cancel):
+    def __init__(self, clips, start, stop, publish, check_cancel, *, source=None):
+        self.source = source
         self.clips = Path(clips)
         self.clips.mkdir(parents=True, exist_ok=True)
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='rack-clips')
@@ -20,6 +22,8 @@ class LiveEvidence:
         self.pending, self.submitted = {}, {}
 
     def encoder_arguments(self):
+        if self.source is not None:
+            return []
         # A second output of the same FFmpeg decoder avoids seeking through
         # the partial upload to produce event clips. Two-second segments are
         # independently decodable and indexed only after they close.
@@ -53,6 +57,16 @@ class LiveEvidence:
             return result
 
     def advance(self, t, *, finished=False):
+        if self.source is not None:
+            for key, (event, start, end, verify) in list(self.pending.items()):
+                if end > t + .1 and not finished:
+                    continue
+                # Match the enclosing two-second evidence windows of streaming mode.
+                first = max(self.start, self.start + math.floor((start-self.start)/2)*2)
+                last = min(self.stop, self.start + math.ceil((end-self.start)/2)*2)
+                del self.pending[key]
+                self.submitted[key] = (self.pool.submit(self._publish_source, event, first, last, verify), first)
+            return
         segments = self._segments()
         if not segments:
             return
@@ -90,20 +104,7 @@ class LiveEvidence:
                             '-i', str(listing), '-map', '0:v:0', '-c:v', 'copy', '-movflags', '+faststart',
                             str(candidate)], check=True, timeout=30, capture_output=True)
             start, end = segments[0][1], min(self.stop, segments[-1][2])
-            event = verify(event, candidate, start, end) if verify else event
-            if event is None:
-                return
-            self.check_cancel()
-            # Keep the original dimensions for wrist verification, then make
-            # the early attachment small enough to play on the remote console.
-            subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-filter_threads', '1', '-i', str(candidate),
-                            '-an', '-vf', "scale=w='min(960,iw)':h=-2,setsar=1", '-c:v', 'libx264',
-                            '-preset', 'veryfast', '-crf', '23', '-threads', '2', '-pix_fmt', 'yuv420p',
-                            '-movflags', '+faststart', str(delivery)], check=True, timeout=90, capture_output=True)
-            self.check_cancel()
-            name = f'live-{key}.mp4'
-            delivery.replace(self.clips/name)
-            self.publish(dict(event, clip=name, windows=[dict(start=start, end=end)]))
+            self._deliver(event, candidate, delivery, start, end, verify)
         except InterruptedError:
             pass
         except Exception:
@@ -111,6 +112,45 @@ class LiveEvidence:
             logging.exception('Unable to prepare live rack evidence for %s', key)
         finally:
             listing.unlink(missing_ok=True)
+            candidate.unlink(missing_ok=True)
+            delivery.unlink(missing_ok=True)
+
+
+    def _deliver(self, event, candidate, delivery, start, end, verify):
+        key = event['liveKey']
+        event = verify(event, candidate, start, end) if verify else event
+        if event is None:
+            return
+        self.check_cancel()
+        # Keep the original dimensions for wrist verification, then make
+        # the early attachment small enough to play on the remote console.
+        subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-filter_threads', '1', '-i', str(candidate),
+                        '-an', '-vf', "scale=w='min(960,iw)':h=-2,setsar=1", '-c:v', 'libx264',
+                        '-preset', 'veryfast', '-crf', '23', '-threads', '2', '-pix_fmt', 'yuv420p',
+                        '-movflags', '+faststart', str(delivery)], check=True, timeout=90, capture_output=True)
+        self.check_cancel()
+        name = f'live-{key}.mp4'
+        delivery.replace(self.clips/name)
+        self.publish(dict(event, clip=name, windows=[dict(start=start, end=end)]))
+
+    def _publish_source(self, event, start, end, verify):
+        key = event['liveKey']
+        candidate = self.directory/f'{key}.mp4'
+        delivery = self.directory/f'{key}-share.mp4'
+        try:
+            self.check_cancel()
+            subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-filter_threads', '1',
+                            '-threads', '2', '-protocol_whitelist', 'file', '-ss', str(start),
+                            '-i', str(self.source), '-t', str(end-start), '-an',
+                            '-vf', 'fps=15,pad=ceil(iw/2)*2:ceil(ih/2)*2', '-c:v', 'libx264',
+                            '-preset', 'ultrafast', '-crf', '24', '-threads', '1', '-pix_fmt', 'yuv420p',
+                            str(candidate)], check=True, timeout=90, capture_output=True)
+            self._deliver(event, candidate, delivery, start, end, verify)
+        except InterruptedError:
+            pass
+        except Exception:
+            logging.exception('Unable to prepare live rack evidence for %s', key)
+        finally:
             candidate.unlink(missing_ok=True)
             delivery.unlink(missing_ok=True)
 

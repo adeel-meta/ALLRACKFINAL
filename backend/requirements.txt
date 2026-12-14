@@ -1,14 +1,11 @@
-fastapi>=0.110
-uvicorn>=0.29
-python-multipart>=0.0.9
-numpy
-opencv-python-headless
-onnxruntime
-onnx
+# Shared, tested native/Docker inference dependencies. CPU Torch is installed separately in Docker.
+fastapi==0.115.12
+uvicorn==0.55.0
+numpy==2.5.5
+opencv-python==4.11.0.86
+onnxruntime==1.32.0
+onnx==1.23.2
 ultralytics==8.4.224
 lap==0.5.14
-scipy
-sqlalchemy
-psycopg2-binary
-pydantic
-pydantic-settings
+scipy==1.18.1
+pydantic==2.14.4

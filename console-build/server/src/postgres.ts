@@ -110,7 +110,40 @@ CREATE UNIQUE INDEX IF NOT EXISTS eval_runs_run_key ON operator_console.eval_run
 CREATE INDEX IF NOT EXISTS events_recent ON operator_console.events (created_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS events_status_recent ON operator_console.events (status, created_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS events_type_recent ON operator_console.events (type, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS events_verified_member ON operator_console.events (verified_member_id);
+CREATE INDEX IF NOT EXISTS events_suggested_member ON operator_console.events (suggested_member_id);
+CREATE INDEX IF NOT EXISTS live_batches_payload_hash ON operator_console.live_event_batches (md5(payload));
+CREATE INDEX IF NOT EXISTS live_batches_event_ids ON operator_console.live_event_batches USING gin ((ids_json::jsonb));
+CREATE TABLE IF NOT EXISTS operator_console.portrait_cleanup (
+  member_id INTEGER PRIMARY KEY,
+  created_at BIGINT NOT NULL
+);
 `.split(";").map(s => s.trim()).filter(Boolean);
+
+// Kept as whole statements because PostgreSQL DO blocks contain semicolons.
+schemaStatements.push(`DO $$ BEGIN
+  IF to_regclass('operator_console.event_id_seq') IS NULL THEN
+    CREATE SEQUENCE operator_console.event_id_seq MINVALUE 2482 START 2482;
+    PERFORM setval('operator_console.event_id_seq', greatest(2482,
+      coalesce((SELECT max(substring(id from 4)::bigint) + 1 FROM operator_console.events
+        WHERE id ~ '^EV-[0-9]{1,12}$'), 2482)), false);
+  END IF;
+END $$`);
+
+for (const column of ["verified_member_id", "suggested_member_id"] as const) {
+  // Historical event names/points remain intact when an already deleted member
+  // is encountered. Future writes are protected by the foreign key.
+  schemaStatements.push(`DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'operator_console.events'::regclass
+        AND conname = 'events_${column}_fk') THEN
+      UPDATE operator_console.events e SET ${column} = NULL
+        WHERE ${column} IS NOT NULL AND NOT EXISTS
+          (SELECT 1 FROM operator_console.members m WHERE m.id = e.${column});
+      ALTER TABLE operator_console.events ADD CONSTRAINT events_${column}_fk
+        FOREIGN KEY (${column}) REFERENCES operator_console.members(id) ON DELETE SET NULL;
+    END IF;
+  END $$`);
+}
 
 export async function openConsoleDatabase(url = process.env.DATABASE_URL) {
   if (!url) throw new Error("DATABASE_URL is required. Migrate console.db to allrack Postgres before starting the console.");

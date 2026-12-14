@@ -1,3 +1,4 @@
+import { authenticatedFetch } from "@hatch/space-sdk/client";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
@@ -18,7 +19,7 @@ function Switch({ label, sub, checked, onChange }: { label: string; sub: string;
 }
 
 async function checkPortraitService() {
-  const response = await fetch("/member-photos/health", { cache: "no-store", credentials: "same-origin" });
+  const response = await authenticatedFetch("/member-photos/health", { cache: "no-store", credentials: "same-origin" });
   const status = await response.json().catch(() => null);
   if (response.status === 401) throw new Error("Sign in to the operator console before saving portraits.");
   if (!response.ok || status?.ok !== true || status?.version !== 1) {
@@ -80,7 +81,7 @@ export function MemberPage({ state, go }: { state: State; go: (p: string) => voi
   const savePortraits = async (memberId: number, photos: Portraits) => {
     const body = new FormData();
     for (const pose of PORTRAIT_POSES) body.append(pose, photos[pose], `${pose}.jpg`);
-    const response = await fetch(`/member-photos/${memberId}`, {
+    const response = await authenticatedFetch(`/member-photos/${memberId}`, {
       method: "POST", body, credentials: "same-origin",
     });
     if (!response.ok) {

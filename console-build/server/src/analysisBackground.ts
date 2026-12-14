@@ -5,6 +5,8 @@ import { z } from "@hatch/space-sdk";
 import { and, eq, sql } from "drizzle-orm";
 import type { BunSQLDatabase } from "drizzle-orm/bun-sql";
 import * as schema from "./schema";
+import { allocateEventIds } from "./eventIds";
+import { analysisSummary } from "./analysisSummary";
 
 const WATCH_INTERVAL = 1000;
 const JOB_TIMEOUT = 24 * 60 * 60_000;
@@ -15,7 +17,7 @@ export const backgroundMetadata = z.object({
   runKey: z.string().uuid(),
   videoName: z.string().trim().min(1).max(200),
 });
-type Metadata = z.infer<typeof backgroundMetadata>;
+export type BackgroundMetadata = z.infer<typeof backgroundMetadata>;
 
 const videoTime = z.number().min(0).max(86400);
 const eventShape = z.object({
@@ -39,10 +41,13 @@ const proposalsShape = z.object({
   status: z.enum(["created", "uploading", "running", "stopping", "done", "failed", "cancelled"]),
   events: z.array(z.unknown()),
   reportReady: z.boolean(),
+  error: z.string().nullable().optional(),
+  recoverable: z.boolean().optional(),
 });
 
 type Report = {
   frames: unknown[];
+  sampleCount?: number;
   duration: number;
   rawTransitions: number;
   heldTransitions: number;
@@ -55,23 +60,31 @@ type Report = {
   events: Array<Pick<Event, "t" | "points" | "durationSec" | "scored"> & { kind: string; label: string; from: number; to: number; note: string }>;
 };
 
-export type BackgroundSave = { saving: boolean; runId: number | null; savedEvents: number; error: string | null };
-type Dependencies = {
+export type BackgroundSave = {
+  saving: boolean; runId: number | null; savedEvents: number; error: string | null;
+  status: "save_pending" | "saving" | "saved" | "retryable_error" | "supervisor_missing";
+};
+export type BackgroundCheckpoint = { state: BackgroundSave; revisions: Array<[string, string]> };
+export type BackgroundDependencies = {
   get: (path: string) => Promise<Response | null>;
   saveReport: (args: unknown) => Promise<number>;
   saveEvent: (event: Event, response: Response, final: boolean) => Promise<void>;
   finishEvents: (keys: ReadonlySet<string>) => Promise<void>;
   wait?: (ms: number) => Promise<void>;
+  now?: () => number;
+  signal?: AbortSignal;
+  initial?: BackgroundCheckpoint;
+  checkpoint?: (value: BackgroundCheckpoint) => Promise<void>;
 };
 
 const clipClock = (time: number) => `${String(Math.floor(time / 60)).padStart(2, "0")}:${String(Math.floor(time % 60)).padStart(2, "0")}`;
-function reportArgs(meta: Metadata, config: Record<string, unknown>, report: Report) {
+function reportArgs(meta: BackgroundMetadata, config: Record<string, unknown>, report: Report) {
   return {
     runKey: meta.runKey,
     sourceName: `Live Lab · ${meta.videoName} · 00:00–${clipClock(report.duration)}`.slice(0, 200),
     videoName: meta.videoName,
     rackFull: config.rackFull ?? 32, holdSeconds: config.holdSeconds ?? 10, graceSeconds: config.graceSeconds ?? 300,
-    sampleCount: report.frames.length, durationSec: Math.round(report.duration * 10) / 10,
+    sampleCount: report.sampleCount ?? report.frames.length, durationSec: Math.round(report.duration * 10) / 10,
     rawTransitions: report.rawTransitions, heldTransitions: report.heldTransitions,
     scoredPlus: report.scoredPlus, scoredMinus: report.scoredMinus,
     inconclusive: report.inconclusiveCount + report.unconfirmedCount, pending: report.pendingCount,
@@ -89,38 +102,51 @@ async function readJson(response: Response | null) {
   return response.json();
 }
 
-export function startBackgroundAnalysis(jobId: string, meta: Metadata, config: Record<string, unknown>, deps: Dependencies) {
-  const state: BackgroundSave = { saving: true, runId: null, savedEvents: 0, error: null };
+export function startBackgroundAnalysis(jobId: string, meta: BackgroundMetadata, config: Record<string, unknown>, deps: BackgroundDependencies) {
+  const state: BackgroundSave = { runId: null, savedEvents: 0, ...deps.initial?.state,
+    saving: true, error: null, status: "save_pending" };
   const job = `/api/video-analysis/jobs/${jobId}`;
   const done = (async () => {
-    const expires = Date.now() + JOB_TIMEOUT;
-    const revisions = new Map<string, string>();
+    const now = deps.now ?? Date.now;
+    const expires = now() + JOB_TIMEOUT;
+    const revisions = new Map<string, string>(deps.initial?.revisions);
     const wait = deps.wait ?? Bun.sleep;
+    let checkpointJson = "";
+    const checkpoint = async () => {
+      const value = { state: { ...state }, revisions: [...revisions.entries()] };
+      const json = JSON.stringify(value);
+      if (json === checkpointJson) return;
+      await deps.checkpoint?.(value);
+      checkpointJson = json;
+    };
     let terminalAt: number | undefined;
     let unavailableSince: number | undefined;
     try {
-      while (Date.now() < expires) {
+      await checkpoint();
+      while (now() < expires) {
+        deps.signal?.throwIfAborted();
         let snapshot: z.infer<typeof proposalsShape>;
         try {
           const response = await deps.get(`${job}/proposals`);
           if (response?.status === 404) {
             await response.body?.cancel().catch(() => {});
             await deps.finishEvents(new Set());
-            state.error = null;
+            state.error = "The analysis artifacts are unavailable. Previously saved events remain available for review.";
             return;
           }
           snapshot = proposalsShape.parse(await readJson(response));
           unavailableSince = undefined;
         } catch {
-          unavailableSince ??= Date.now();
-          if (Date.now() - unavailableSince >= RETRY_WINDOW) throw new Error("Background analysis status could not be read.");
+          deps.signal?.throwIfAborted();
+          unavailableSince ??= now();
+          if (now() - unavailableSince >= RETRY_WINDOW) throw new Error("Background analysis status could not be read. Retry saving after the service reconnects.");
           await wait(WATCH_INTERVAL);
           continue;
         }
 
         const final = snapshot.status === "done";
         const terminal = final || snapshot.status === "failed" || snapshot.status === "cancelled";
-        if (terminal) terminalAt ??= Date.now();
+        if (terminal) terminalAt ??= now();
         let failure: string | null = null;
         const finalKeys = new Set<string>();
         for (const item of snapshot.events) {
@@ -131,11 +157,16 @@ export function startBackgroundAnalysis(jobId: string, meta: Metadata, config: R
           }
           const event = parsed.data;
           finalKeys.add(event.liveKey);
-          if (!event.windows || !event.clip) continue;
+          if (!event.windows || !event.clip) {
+            if (final) failure = "Some final events have no playable evidence clip. Retry evidence generation before saving those events.";
+            continue;
+          }
           if (!final && (snapshot.status !== "running" || event.kind === "MISSING")) continue;
           const revision = `${snapshot.status}:${event.clip}`;
           if (revisions.get(event.liveKey) === revision) continue;
           try {
+            state.status = "saving";
+            await checkpoint();
             const clip = await deps.get(`${job}/clips/${event.clip}`);
             if (!clip?.ok) {
               await clip?.body?.cancel().catch(() => {});
@@ -144,6 +175,7 @@ export function startBackgroundAnalysis(jobId: string, meta: Metadata, config: R
             await deps.saveEvent(event, clip, final);
             revisions.set(event.liveKey, revision);
             state.savedEvents = revisions.size;
+            await checkpoint();
           } catch (error) {
             console.error(`Could not save background event for job ${jobId}`, error);
             failure = "Some event clips could not be saved.";
@@ -151,17 +183,20 @@ export function startBackgroundAnalysis(jobId: string, meta: Metadata, config: R
         }
         if (state.runId == null && (snapshot.reportReady || final)) {
           try {
-            const read = (path: string) => deps.get(`${job}/${path}`).then(readJson) as Promise<Report>;
+            state.status = "saving";
+            await checkpoint();
+            const read = (path: string) => analysisSummary(deps.get, `${job}/${path}`).then(readJson) as Promise<Report>;
             const report = snapshot.reportReady
               ? await read("report").catch(error => { if (final) return read("result"); throw error; })
               : await read("result");
             state.runId = await deps.saveReport(reportArgs(meta, config, report));
+            await checkpoint();
           } catch (error) {
             console.error(`Could not save background report for job ${jobId}`, error);
             failure ??= "The analysis report could not be saved.";
           }
         }
-        const finalRetryExpired = terminalAt !== undefined && Date.now() - terminalAt >= RETRY_WINDOW;
+        const finalRetryExpired = terminalAt !== undefined && now() - terminalAt >= RETRY_WINDOW;
         if (terminal && (!final || !failure || finalRetryExpired)) {
           try {
             await deps.finishEvents(final ? finalKeys : new Set());
@@ -171,11 +206,21 @@ export function startBackgroundAnalysis(jobId: string, meta: Metadata, config: R
           }
         }
         state.error = failure;
-        if (terminal && (!failure || finalRetryExpired)) return;
+        state.status = failure ? "retryable_error" : terminal ? "saving" : "save_pending";
+        await checkpoint();
+        if (terminal && (!failure || finalRetryExpired)) {
+          if (snapshot.status === "failed") {
+            state.error = snapshot.error ?? (snapshot.recoverable
+              ? "Analysis was interrupted. Retry inference from the retained video; previously saved evidence remains available."
+              : "Analysis failed. Previously saved evidence remains available for review.");
+          }
+          return;
+        }
         await wait(WATCH_INTERVAL);
       }
       throw new Error("The background save expired.");
     } catch (error) {
+      if (deps.signal?.aborted) return;
       state.error = error instanceof Error ? error.message : "The background save failed.";
       try {
         await deps.finishEvents(new Set());
@@ -184,6 +229,16 @@ export function startBackgroundAnalysis(jobId: string, meta: Metadata, config: R
       }
     } finally {
       state.saving = false;
+      state.status = state.error ? "retryable_error" : "saved";
+      // A supervisor shutdown leaves its last durable checkpoint resumable.
+      if (!deps.signal?.aborted) {
+        try { await checkpoint(); }
+        catch (error) {
+          state.status = "retryable_error";
+          state.error = "Could not persist the background save checkpoint. Retry after storage recovers.";
+          console.error(`Could not persist background state for job ${jobId}`, error);
+        }
+      }
     }
   })();
   return { state, done };
@@ -198,7 +253,7 @@ const batchKey = (runKey: string, eventKey: string) => batchPrefix(runKey) + cre
 
 /** A proposal becomes visible in the ledger only when its real MP4 is in place. */
 export async function storeBackgroundEvent(db: BunSQLDatabase<typeof schema>, clips: string, limit: number,
-  meta: Metadata, event: Event, response: Response, final: boolean) {
+  meta: BackgroundMetadata, event: Event, response: Response, final: boolean) {
   const length = Number(response.headers.get("content-length"));
   if (!Number.isSafeInteger(length) || length < 12 || length > limit) {
     await response.body?.cancel().catch(() => {});
@@ -231,10 +286,7 @@ export async function storeBackgroundEvent(db: BunSQLDatabase<typeof schema>, cl
           if (await actual.exists() && actual.size > 0) return;
         }
       } else {
-        const [highest] = await tx.select({ number: sql<string | null>`max(case
-          when ${schema.events.id} ~ '^EV-[0-9]{1,12}$' then substring(${schema.events.id} from 4)::bigint end)`
-        }).from(schema.events);
-        id = `EV-${Math.max(2481, Number(highest?.number ?? 0)) + 1}`;
+        id = (await allocateEventIds(tx, 1))[0]!;
       }
       const filename = `${id}.mp4`;
       path = resolve(clips, filename);
@@ -286,7 +338,7 @@ export async function storeBackgroundEvent(db: BunSQLDatabase<typeof schema>, cl
 }
 
 /** Keep footage for manual review if a provisional event disappears from the final analysis. */
-export async function finishBackgroundEvents(db: BunSQLDatabase<typeof schema>, meta: Metadata, finalKeys: ReadonlySet<string>) {
+export async function finishBackgroundEvents(db: BunSQLDatabase<typeof schema>, meta: BackgroundMetadata, finalKeys: ReadonlySet<string>) {
   await db.transaction(async tx => {
     await tx.execute(sql`select pg_advisory_xact_lock(842019)`);
     const prefix = batchPrefix(meta.runKey);

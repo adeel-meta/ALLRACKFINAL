@@ -11,6 +11,7 @@ __pycache__/
 # Local operator data (restore from backup / re-run Lab)
 console-export/data/console.db
 console-export/data/console.db-*
+console-export/data/analysis-jobs/
 console-export/data/clips/*
 !console-export/data/clips/.gitkeep
 console-export/data/member-photos/*
@@ -48,3 +49,8 @@ console-export/runtime/bun.exe
 *.swp
 .idea/
 .vscode/cam04cctv-v2-held/*.zip
+
+# Disposable build metadata
+*.tsbuildinfo
+.tsbuildinfo*
+console-build/client/dist/

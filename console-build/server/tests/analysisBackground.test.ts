@@ -14,7 +14,7 @@ test("background event is saved during inference and the same key is finalized",
         return Response.json({ status: polls <= 2 ? "running" : "done", reportReady: polls >= 2,
           events: [polls <= 2 ? proposal : { ...proposal, clip: "event-0.mp4", points: 1, scored: true }] });
       }
-      if (path.endsWith("/report")) return Response.json({ frames: [{}, {}], duration: 50,
+      if (path.endsWith("/report?view=summary")) return Response.json({ frames: [{}, {}], duration: 50,
         rawTransitions: 1, heldTransitions: 1, scoredPlus: 1, scoredMinus: 0,
         inconclusiveCount: 0, unconfirmedCount: 0, pendingCount: 0, netPoints: 1, events: [] });
       return new Response(path);
@@ -33,7 +33,7 @@ test("background event is saved during inference and the same key is finalized",
   });
   await done;
   expect(trace).toEqual([["return-one", false, 0], "report", ["return-one", true, 1]]);
-  expect(state).toEqual({ saving: false, runId: 42, savedEvents: 1, error: null });
+  expect(state).toEqual({ saving: false, runId: 42, savedEvents: 1, error: null, status: "saved" });
 });
 
 test.each(["failed", "cancelled", "expired"])("%s jobs finish previously saved proposals for review", async (ending) => {
@@ -55,6 +55,7 @@ test.each(["failed", "cancelled", "expired"])("%s jobs finish previously saved p
     wait: async () => {},
   });
   await done;
-  expect(state).toEqual({ saving: false, runId: null, savedEvents: 1, error: null });
+  expect(state).toMatchObject({ saving: false, runId: null, savedEvents: 1 });
+  expect(state.status).toBe(ending === "cancelled" ? "saved" : "retryable_error");
   expect(reconciliations).toEqual([[]]);
 });

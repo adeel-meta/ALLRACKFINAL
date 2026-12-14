@@ -51,7 +51,7 @@ class PreviewHistoryTests(unittest.TestCase):
             (path / 'stale').mkdir()
             (path / 'upload').mkdir()
             config = SimpleNamespace(equipmentOnly=True)
-            jobs['stale-test'] = Job(path / 'stale', config, status='uploading', created=time.monotonic() - 121)
+            jobs['stale-test'] = Job(path / 'stale', config, status='uploading', created=time.monotonic() - 86401, upload_activity=time.monotonic() - 86401)
             jobs['upload-test'] = Job(path / 'upload', config, status='uploading', received_bytes=25, total_bytes=100)
             try:
                 self.assertEqual(asyncio.run(active_job()), {'job': dict(id='upload-test', status='uploading',

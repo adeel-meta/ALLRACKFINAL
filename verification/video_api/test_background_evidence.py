@@ -43,3 +43,20 @@ class BackgroundEvidenceTests(TestCase):
             finally:
                 recorder.close(drain=True)
             self.assertEqual(len(results), 1)
+
+    def test_completed_source_encodes_only_requested_event_windows(self):
+        with TemporaryDirectory() as directory:
+            source = Path(directory)/'source.mp4'
+            subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-f', 'lavfi', '-i',
+                            'testsrc2=size=160x120:rate=15', '-t', '9', '-c:v', 'libx264', str(source)], check=True)
+            results = []
+            recorder = LiveEvidence(Path(directory)/'clips', 0, 9, results.append, lambda: None, source=source)
+            self.assertEqual(recorder.encoder_arguments(), [])
+            recorder.offer(dict(kind='TAKE', t=3, liveKey='b'*24), 1, 7)
+            recorder.advance(6)
+            self.assertEqual(recorder.submitted, {})
+            recorder.advance(8)
+            recorder.close(drain=True)
+            self.assertEqual(len(results), 1)
+            self.assertEqual(results[0]['windows'], [{'start': 0, 'end': 8}])
+            self.assertEqual((Path(directory)/'clips'/results[0]['clip']).read_bytes()[4:8], b'ftyp')

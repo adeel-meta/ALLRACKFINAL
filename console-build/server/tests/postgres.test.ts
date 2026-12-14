@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { SQL } from "bun";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -215,4 +215,26 @@ test("background evidence attaches before publication and finalizes the same led
   } finally {
     await rm(clips, { recursive: true });
   }
+});
+
+test("long accepted runs persist more than 20000 samples and 500 events", async () => {
+  const saved = await action("saveLiveRun", { runKey: crypto.randomUUID(), sourceName: "long source", videoName: "long.webm",
+    rackFull: 32, holdSeconds: 10, graceSeconds: 300, sampleCount: 20001, durationSec: 4000.2,
+    rawTransitions: 501, heldTransitions: 501, scoredPlus: 0, scoredMinus: 0, inconclusive: 501, pending: 0, netPoints: 0,
+    events: Array.from({ length: 501 }, (_, t) => ({ t, kind: "INCONCLUSIVE", label: "Review", from: 32, to: 32,
+      durationSec: null, points: 0, scored: false, note: "fixture" })) });
+  expect(saved).toHaveProperty("runId");
+});
+
+test("deleting a member clears protected references and retains event history", async () => {
+  const member = await action("addMember", { name: "Deletion test", tier: "Standard", zone: "Dumbbell Rack Area" });
+  if (!("id" in member)) throw new Error("No member");
+  await db.execute(sql`insert into operator_console.events
+    (id,time_label,verified_member_id,suggested_member_id,member_name,zone,equip,type,status,pts,conf,dur,created_at)
+    values ('EV-DELETE-FIXTURE','00:01',${member.id},${member.id},'Deletion test','rack','dumbbell','take','pending',0,1,'1',0)`);
+  await action("deleteMember", { id: member.id });
+  const [row] = await db.select().from(schema.events).where(eq(schema.events.id, "EV-DELETE-FIXTURE"));
+  expect(row?.verifiedMemberId).toBeNull();
+  expect(row?.suggestedMemberId).toBeNull();
+  expect(row?.memberName).toBe("Deletion test");
 });

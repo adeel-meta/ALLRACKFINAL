@@ -3,7 +3,9 @@
 **Client:** Blitz Mobile Apps — Leonardo Barreto & Daruco Pacouloute
 **Contract:** SOW v1.0, 2026-10-02
 **Scope:** ONE camera — **CAM 04 (dumbbell rack view)**, 192.168.2.247
-**Status · 7 Dec 2026.** The local console runs the carrying-based Lab prototype. Production CAM 04 acceptance is open.
+**Current runtime:** [deployment, recovery and verification](docs/RUNTIME.md). The older prototype history below is retained as research context.
+
+**Historical status · 7 Dec 2026.** The local console runs the carrying-based Lab prototype. Production CAM 04 acceptance is open.
 
 **Correction · 7 Dec 2026.** The old eight-event claim was wrong (slots 17/19/21/23 at 28–29s, returns at 40/48/69s, 32 → 28 → 32). The six-event rail replay contains visually false returns. The grey-cap man picks up one pair of dumbbells around 26–28s and has both at 28.013s. He passes the pair to the seated man, who still holds or presses them at 40.007s, 48.001s and 69.007s. The footage shows one pair pickup and zero re-racks through that window. Exact physical slots are unknown. Adjudicated scores are {}.
 ## 1. What this is

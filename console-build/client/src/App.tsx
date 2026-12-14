@@ -7,6 +7,7 @@ import { MemberPage } from "./Member";
 import { SettingsPage } from "./Settings";
 import { Led, Roi } from "./RoiLed";
 import { Evaluation } from "./Evaluation";
+import { HttpError } from "@hatch/space-sdk/client";
 
 const PAGES = [
   { id: "dashboard", label: "Dashboard", group: "Overview", icon: <path d="M3 12l9-8 9 8M5 10v10h5v-6h4v6h5V10" /> },
@@ -94,10 +95,15 @@ export function App() {
   const [authed, setAuthed] = useState<boolean | null>(null);
   useEffect(() => {
     const controller = new AbortController();
+    const requireLogin = () => setAuthed(false);
+    window.addEventListener("allrack-auth-required", requireLogin);
     void fetch("/operator/session", { signal: controller.signal, cache: "no-store" })
       .then(async response => setAuthed(response.ok && (await response.json()).authenticated === true))
       .catch(() => { if (!controller.signal.aborted) setAuthed(false); });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      window.removeEventListener("allrack-auth-required", requireLogin);
+    };
   }, []);
   const [page, setPage] = useState<PageId>("dashboard");
   const [menuOpen, setMenuOpen] = useState(false);
@@ -130,7 +136,9 @@ export function App() {
     queryKey: ["state"],
     queryFn: () => api.getState({ compact: true }),
     enabled: authed === true,
-    refetchInterval: 2000,
+    refetchInterval: 5000,
+    refetchIntervalInBackground: false,
+    retry: (count, error) => !(error instanceof HttpError && error.status === 401) && count < 2,
   });
 
   const seed = useMutation({
@@ -151,6 +159,7 @@ export function App() {
       <Login
         onLogin={() => {
           setAuthed(true);
+          void queryClient.invalidateQueries();
         }}
       />
     );

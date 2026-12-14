@@ -1,4 +1,6 @@
-import { analyzeUpload, type AnalysisConfig, type BackgroundSave, type Progress, type UploadProgress } from "./backendAnalysis";
+import { authenticatedFetch } from "@hatch/space-sdk/client";
+import { analyzeUpload, retryAnalysisSave, type AnalysisConfig, type BackgroundSave, type Progress, type UploadProgress } from "./backendAnalysis";
+import { monitorBackgroundSave } from "./analysisLifecycle";
 import type { FrameResult, PipelineOutput } from "./pipeline";
 
 export type RackReport = PipelineOutput & { width: number; height: number; duration: number; elapsedSeconds: number; skipped: number };
@@ -49,7 +51,7 @@ export function startRackTask(file: File, config: AnalysisConfig, meta: RackTask
   const update = (values: Partial<RackTask>) => { Object.assign(task, values); emit(task); };
   task.promise = (async () => {
     try {
-      const response = await analyzeUpload<RackReport>(file, config, controller.signal,
+      const response = await analyzeUpload<RackReport>(file, { ...config, previewJpeg: false }, controller.signal,
         (progress) => {
           if (progress.done > (task.previewFrames.at(-1)?.done ?? 0)) {
             task.previewFrames.push({ done: progress.done, frame: progress.frame });
@@ -65,6 +67,7 @@ export function startRackTask(file: File, config: AnalysisConfig, meta: RackTask
           onPreviewFrames: rows => {
             const previous = task.previewFrames.at(-1)?.done ?? 0;
             task.previewFrames.push(...rows.filter(row => row.done > previous));
+            if (task.previewFrames.length > 6000) task.previewFrames.splice(0, task.previewFrames.length - 6000);
           },
           onLiveUpdate: live => update({ live }),
           onReport: report => update({ report }),
@@ -84,19 +87,17 @@ export function startRackTask(file: File, config: AnalysisConfig, meta: RackTask
 }
 
 async function watchBackgroundSave(id: string, task: RackTask, update: (values: Partial<RackTask>) => void) {
-  let errors = 0;
-  while (task.backgroundSave?.saving && errors < 3) {
-    await new Promise(resolve => setTimeout(resolve, 2000));
-    try {
-      const response = await fetch(`/api/video-analysis/jobs/${id}`, { cache: "no-store", signal: AbortSignal.timeout(10_000) });
+  if (!task.backgroundSave) return;
+  await monitorBackgroundSave(task.backgroundSave, async () => {
+      const response = await authenticatedFetch(`/api/video-analysis/jobs/${id}`, { cache: "no-store", signal: AbortSignal.timeout(10_000) });
       if (!response.ok) throw new Error("Could not check server save status.");
-      const data = await response.json() as { backgroundSave?: BackgroundSave };
-      if (data.backgroundSave) update({ backgroundSave: data.backgroundSave });
-      errors = 0;
-    } catch { errors++; }
-  }
-  if (errors >= 3 && task.backgroundSave?.saving) {
-    update({ backgroundSave: { ...task.backgroundSave, saving: false,
-      error: "Could not check server save status. The server may still be saving." } });
-  }
+      return response.json() as Promise<{ backgroundSave?: BackgroundSave }>;
+    }, backgroundSave => update({ backgroundSave }), { active: () => current === task });
+}
+
+export async function retryRackTaskSave(task: RackTask): Promise<void> {
+  if (!task.id) throw new Error("No server run is available to recover.");
+  task.backgroundSave = await retryAnalysisSave(task.id);
+  emit(task);
+  void watchBackgroundSave(task.id, task, values => { Object.assign(task, values); emit(task); });
 }

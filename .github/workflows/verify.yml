@@ -1,0 +1,39 @@
+name: Verify console and analysis
+on: [push, pull_request]
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: test-only
+          POSTGRES_DB: allrack_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg libgl1
+      - run: pip install --index-url https://download.pytorch.org/whl/cpu torch==2.5.1 torchvision==0.20.1
+      - run: pip install -r backend/requirements.txt httpx==0.29.0
+      - run: bun install --frozen-lockfile
+        working-directory: console-build
+      - run: bun run typecheck
+        working-directory: console-build
+      - run: bun test client/tests server/tests
+        working-directory: console-build
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:test-only@127.0.0.1:5432/allrack_test
+      - run: |
+          python -m unittest discover -s verification/video_api -p 'test_*.py'
+          python -m unittest discover -s verification/single-pipeline -p 'test_*.py'
+          python -m unittest discover -s verification/identity-events-20261208 -p 'test_*.py'
+          python -m unittest discover -s verification/deploy -p 'test_*.py'

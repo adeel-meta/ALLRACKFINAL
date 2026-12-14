@@ -17,14 +17,15 @@ services:
       retries: 12
 
   backend:
+    restart: unless-stopped
+    environment:
+      ALLRACK_INFERENCE_THREADS: ${ALLRACK_INFERENCE_THREADS:-4}
     build:
       context: .
       dockerfile: backend/Dockerfile
     ports:
       - "127.0.0.1:8001:8000"
     volumes:
-      - ./backend/settings.json:/srv/all-rack/backend/settings.json
-      - ./backend/members.json:/srv/all-rack/backend/members.json
       - ./outputs:/srv/all-rack/outputs
       - ./test-clips:/srv/all-rack/test-clips:ro
       - ./scripts:/srv/all-rack/scripts:ro
@@ -34,8 +35,15 @@ services:
       - ./models/face_recognition_sface_2021dec.onnx:/srv/all-rack/models/face_recognition_sface_2021dec.onnx:ro
       - ./console-export/data/member-photos:/srv/all-rack/console-export/data/member-photos:ro
       - ./yolov8n.pt:/srv/all-rack/yolov8n.pt:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/video-analysis/health', timeout=5)"]
+      interval: 15s
+      timeout: 6s
+      start_period: 30s
+      retries: 4
 
   frontend:
+    restart: unless-stopped
     build:
       context: .
       dockerfile: console-export/Dockerfile
@@ -52,11 +60,13 @@ services:
     volumes:
       - ./console-export/data:/app/console-export/data
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
 
   caddy:
+    restart: unless-stopped
     image: caddy:2
-    # Default loopback-only. For direct https://host:18082 access (your VPS setup), set in .env:
+    # Default loopback-only. For direct http://host:18082 access, set in .env:
     # ALLRACK_CADDY_PUBLISH=18082
     ports:
       - "${ALLRACK_CADDY_PUBLISH:-127.0.0.1:18082}:18082"

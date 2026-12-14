@@ -3,8 +3,8 @@ import { buildMarkedAss } from "./live/markedAss";
 import { readReferences, referenceKey, slotPatch, type EmptyReferences } from "./live/slotVisibility";
 import { scaleSlotBoxes, validSlotBoxes, type SlotBox } from "./live/physicalSlots";
 import { canSaveEvent, hasEventEvidence, hasReviewClip, isReviewCue } from "./live/eventEvidence";
-import { AnalysisConnectionError, activeAnalysis, analysisClip, analysisHealth, analysisResult, cam04Calibration, isRememberedAnalysis, rememberedAnalysis, releaseAnalysis, stopActiveAnalysis, type AnalysisConfig, type BackgroundSave, type UploadProgress } from "./live/backendAnalysis";
-import { activeRackTask, clearFinishedRackTask, startRackTask, subscribeRackTask, type RackReport, type RackTask } from "./live/backgroundAnalysis";
+import { AnalysisInterruptedError, retryAnalysis, AnalysisConnectionError, activeAnalysis, analysisClip, analysisHealth, analysisResult, cam04Calibration, isRememberedAnalysis, rememberedAnalysis, releaseAnalysis, stopActiveAnalysis, type AnalysisConfig, type BackgroundSave, type UploadProgress } from "./live/backendAnalysis";
+import { retryRackTaskSave, activeRackTask, clearFinishedRackTask, startRackTask, subscribeRackTask, type RackReport, type RackTask } from "./live/backgroundAnalysis";
 import { inferencePercent, matchingAnalysedFrame } from "./live/footageSync";
 import { previewPersonLabel } from "./live/preview";
 import { CAM04_OVERRIDE_KEY, cameraOverride, parseCameraProfile } from './live/cameraCalibration';
@@ -275,7 +275,7 @@ export function Evaluation({ state }: { state: State }) {
   const analysisIdRef = useRef<string | null>(null);
   const keepReviewClipsRef = useRef(false);
   const [backendJobActive, setBackendJobActive] = useState(false);
-  const [recovery, setRecovery] = useState<{ id: string; config: AnalysisConfig } | null>(null);
+  const [recovery, setRecovery] = useState<{ id: string; config: AnalysisConfig; interrupted?: boolean } | null>(null);
   const serverJobQuery = useQuery({
     queryKey: ACTIVE_ANALYSIS_QUERY, queryFn: ({ signal }) => activeAnalysis(signal),
     refetchInterval: 4000, retry: false,
@@ -959,6 +959,7 @@ export function Evaluation({ state }: { state: State }) {
       if (!recovery) video.currentTime = 0;
       legacyReportRef.current = publishReport;
       taskReportRef.current = undefined;
+      if (recovery?.interrupted) await retryAnalysis(recovery.id);
       const task = startRackTask(file, config, videoMeta, { runKey: liveRunKeyRef.current!, videoName: videoName.slice(0, 200) }, recovery?.id);
       runAbortRef.current = task.controller;
       await task.promise;
@@ -1011,7 +1012,7 @@ export function Evaluation({ state }: { state: State }) {
       if (e instanceof AnalysisConnectionError && !stopRef.current) {
         analysisIdRef.current = e.jobId;
         setBackendJobActive(true);
-        setRecovery({ id: e.jobId, config });
+        setRecovery({ id: e.jobId, config, interrupted: e instanceof AnalysisInterruptedError });
         setRunNote(e.message);
         return;
       }
@@ -1591,7 +1592,7 @@ export function Evaluation({ state }: { state: State }) {
                   <div style={{ display: "flex", gap: 9, marginTop: 12, flexWrap: "wrap" }}>
                     <button className="btn" disabled={!canRun} onClick={() => void runInference()}>
                       <svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5-13-7.5z" /></svg>
-                      {processing ? "Running…" : recovery ? "Resume analysis" : "Run Live Inference"}
+                      {processing ? "Running…" : recovery ? recovery.interrupted ? "Retry saved video" : "Resume analysis" : "Run Live Inference"}
                     </button>
                     {processing && <button className="btn red" onClick={() => { stopRef.current = true; runAbortRef.current?.abort(); }}>Stop run</button>}
                     {backendJobActive && !processing && !serverOwnsPersistence && (
@@ -1880,6 +1881,11 @@ export function Evaluation({ state }: { state: State }) {
                     Download marked video saves the source with timestamped detections and event labels, plus the results CSV.
                   </p>
                   {reportSaveError && <p role="alert">Report save failed: {reportSaveError}{saveLive.variables && <button className="btn ghost sm" disabled={saveLive.isPending} onClick={() => saveLive.mutate(saveLive.variables!)}>Retry report save</button>}</p>}
+                  {serverOwnsPersistence && backgroundSave?.error && currentTaskRef.current &&
+                    <button className="btn" onClick={() => {
+                      const task = currentTaskRef.current;
+                      if (task) void retryRackTaskSave(task).catch(error => toast(error instanceof Error ? error.message : "Could not retry saving."));
+                    }}>Retry server save</button>}
                   {serverOwnsPersistence && backgroundSave && <p role={backgroundSave.error ? "alert" : "status"}>
                     {backgroundSave.error ? `Server save: ${backgroundSave.error}` : backgroundSave.saving
                       ? `Server is saving events · ${backgroundSave.savedEvents} saved.`

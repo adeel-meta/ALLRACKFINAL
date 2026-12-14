@@ -1,3 +1,9 @@
+# Python service
+
+Use [the supported runtime guide](../docs/RUNTIME.md) for current startup, job recovery, reports and deployment. Docker and the local launcher use `native_app:app`. The legacy `app.py`/static console below is historical and is not deployed. Its sample login/data and scoring descriptions must not be used as the current product contract.
+
+---
+
 # ALL Rack — Operator Console
 
 ## Python video analysis

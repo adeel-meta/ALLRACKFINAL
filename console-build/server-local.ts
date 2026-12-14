@@ -13,7 +13,10 @@ import { isOperator, operatorSession } from "./server/src/operatorSession";
 import { localMedia, MAX_SOURCE_BYTES } from "./server/src/localMedia";
 import { portraitDimensions } from "./server/src/memberPhotoValidation";
 import { findMemberPortrait, memberPortraitUpdates, portraitColumn } from "./server/src/memberPortraits";
-import { backgroundMetadata, finishBackgroundEvents, startBackgroundAnalysis, storeBackgroundEvent, type BackgroundSave } from "./server/src/analysisBackground";
+import { backgroundMetadata, finishBackgroundEvents, storeBackgroundEvent } from "./server/src/analysisBackground";
+import { AnalysisSupervisors, missingSupervisor } from "./server/src/analysisSupervisors";
+import { analysisSummary } from "./server/src/analysisSummary";
+import { retryPortraitCleanup } from "./server/src/memberCleanup";
 import { localApi } from "../console-export/local-api.js";
 
 const PORT = Number(process.env.CONSOLE_PORT ?? 8130);
@@ -27,7 +30,7 @@ const CLIPS_DIR = clipsDir(DATA_DIR);
 const MEMBER_PHOTOS_DIR = resolve(DATA_DIR, "member-photos");
 const MAX_CLIP_BYTES = 80 * 1024 * 1024;
 const MAX_MEMBER_PHOTOS_BYTES = 6 * 1024 * 1024;
-const backgroundJobs = new Map<string, { state: BackgroundSave; finishedAt?: number }>();
+
 
 mkdirSync(DATA_DIR, { recursive: true });
 mkdirSync(CLIPS_DIR, { recursive: true });
@@ -141,7 +144,7 @@ async function startVideoAnalysis(req: Request, url: URL) {
   if (requested && (!requested.success || config.equipmentOnly === true)) {
     return Response.json({ error: "Invalid background rack analysis settings." }, { status: 400 });
   }
-  const gallery = [];
+  const gallery: Array<{ id: number; files: string[] }> = [];
   if (config.equipmentOnly !== true) {
     const eligible = await db.select().from(schema.members)
       .where(and(eq(schema.members.faceEnrolled, true), eq(schema.members.trackAcross, true)));
@@ -171,58 +174,48 @@ async function startVideoAnalysis(req: Request, url: URL) {
   }
   if (creation.backgroundEvents !== true) return Response.json(creation, { status: response.status });
 
-  const jobId: string = creation.id;
-  const meta = requested.data;
-  for (const [id, job] of backgroundJobs) {
-    if (job.finishedAt !== undefined && Date.now() - job.finishedAt > 2 * 60 * 60_000) backgroundJobs.delete(id);
+  try {
+    const state = await supervisors.create(creation.id, requested.data, config);
+    return Response.json({ ...creation, backgroundSave: state }, { status: response.status });
+  } catch (error) {
+    console.error("Could not persist analysis supervisor", error);
+    const endpoint = new URL(`/api/video-analysis/jobs/${creation.id}`, url);
+    await localApi(new Request(endpoint, { method: "DELETE" }), endpoint);
+    return Response.json({ error: "Could not save the job receipt. Check server storage and retry." }, { status: 503 });
   }
-  const watcher = startBackgroundAnalysis(jobId, meta, config, {
-    get: (path) => {
-      const endpoint = new URL(path, url);
-      return localApi(new Request(endpoint, { signal: AbortSignal.timeout(30_000) }), endpoint);
-    },
-    saveReport: async (args) => {
-      const result = await dispatch("saveLiveRun", args);
-      const data = result.body as { data?: { runId?: number }; error?: string };
-      if (result.status !== 200 || typeof data.data?.runId !== "number") throw new Error(data.error ?? "No saved report ID.");
-      return data.data.runId;
-    },
-    saveEvent: (event, clip, final) => storeBackgroundEvent(db, CLIPS_DIR, MAX_CLIP_BYTES, meta, event, clip, final),
-    finishEvents: (keys) => finishBackgroundEvents(db, meta, keys),
-  });
-  const job: { state: BackgroundSave; finishedAt?: number } = { state: watcher.state };
-  backgroundJobs.set(jobId, job);
-  void watcher.done.then(() => { job.finishedAt = Date.now(); });
-  return Response.json({ ...creation, backgroundSave: job.state }, { status: response.status });
 }
 
 async function handleVideoAnalysis(req: Request, url: URL) {
   if (req.method === "POST" && url.pathname === "/api/video-analysis/jobs") return startVideoAnalysis(req, url);
   if (req.method === "GET" && url.searchParams.get("view") === "summary"
       && /^\/api\/video-analysis\/jobs\/[a-f0-9]{32}\/(result|report)$/.test(url.pathname)) {
-    const source = new URL(url);
-    source.search = "";
-    const response = await localApi(req, source);
-    if (!response?.ok) return response;
-    try {
-      const { frames, ...report } = await response.json();
-      if (!Array.isArray(frames)) throw new Error("Missing frame data");
-      return Response.json({ ...report, sampleCount: frames.length, frames: [] },
-        { headers: { "Cache-Control": "no-store" } });
-    } catch {
-      return Response.json({ error: "Could not read the saved analysis report." }, { status: 502 });
-    }
+    return analysisSummary(path => {
+      const endpoint = new URL(path, url);
+      return localApi(req, endpoint);
+    }, url.pathname);
+  }
+  const retrySave = /^\/api\/video-analysis\/jobs\/([a-f0-9]{32})\/retry-save$/.exec(url.pathname)?.[1];
+  if (retrySave && req.method === "POST") {
+    const endpoint = new URL(`/api/video-analysis/jobs/${retrySave}/retry-evidence`, url);
+    const evidence = await localApi(new Request(endpoint, { method: "POST", signal: req.signal }), endpoint);
+    if (!evidence?.ok) return evidence ?? new Response("Backend unavailable", { status: 502 });
+    const recovered = await evidence.json() as { status: string };
+    const state = await supervisors.retry(retrySave, recovered.status === "running");
+    return Response.json({ backgroundSave: state ?? missingSupervisor() }, { status: state ? 202 : 409 });
   }
   const id = /^\/api\/video-analysis\/jobs\/([a-f0-9]{32})$/.exec(url.pathname)?.[1];
-  const job = id ? backgroundJobs.get(id) : undefined;
-  if (job?.state.saving && req.method === "DELETE") {
-    // Releasing a viewer must leave the worker running. The active-job route explicitly stops it.
+  const state = id ? supervisors.state(id) : undefined;
+  if (state?.saving && req.method === "DELETE") {
     return Response.json({ ok: true, backgroundEvents: true }, { status: 202 });
   }
   const response = await localApi(req, url);
-  if (job && req.method === "GET" && response?.ok) {
-    return Response.json({ ...await response.json(), backgroundEvents: true, backgroundSave: job.state },
-      { headers: { "Cache-Control": "no-store" } });
+  const retry = /^\/api\/video-analysis\/jobs\/([a-f0-9]{32})\/retry$/.exec(url.pathname)?.[1];
+  if (retry && req.method === "POST" && response?.ok) await supervisors.retry(retry, true);
+  if (id && req.method === "GET" && response?.ok) {
+    const data = await response.json();
+    return Response.json({ ...data, ...(state || data.backgroundEvents ? {
+      backgroundEvents: true, backgroundSave: state ?? missingSupervisor(),
+    } : {}) }, { headers: { "Cache-Control": "no-store" } });
   }
   return response;
 }
@@ -430,6 +423,22 @@ function serveStatic(pathname: string): Bun.BunFile | null {
   return Bun.file(resolved);
 }
 
+const supervisors = new AnalysisSupervisors(resolve(DATA_DIR, "analysis-jobs"), (_id, meta, signal) => ({
+  get: path => {
+    const endpoint = new URL(path, "http://localhost");
+    return localApi(new Request(endpoint, { signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) }), endpoint);
+  },
+  saveReport: async args => {
+    const result = await dispatch("saveLiveRun", args);
+    const data = result.body as { data?: { runId?: number }; error?: string };
+    if (result.status !== 200 || typeof data.data?.runId !== "number") throw new Error(data.error ?? "No saved report ID.");
+    return data.data.runId;
+  },
+  saveEvent: (event, clip, final) => storeBackgroundEvent(db, CLIPS_DIR, MAX_CLIP_BYTES, meta, event, clip, final),
+  finishEvents: keys => finishBackgroundEvents(db, meta, keys),
+}));
+await supervisors.restore();
+await retryPortraitCleanup(db, ROOT);
 await syncAllMemberPortraitsFromDisk();
 
 let server: ReturnType<typeof Bun.serve>;
@@ -515,3 +524,7 @@ try {
 console.log(`ALL Rack Operator Console running at http://localhost:${server.port}`);
 console.log(`UI: ${DIST_DIR}`);
 console.log("Console database: Postgres · operator_console");
+
+for (const signal of ["SIGTERM", "SIGINT"] as const) {
+  process.once(signal, () => { void supervisors.shutdown().finally(() => { server.stop(true); process.exit(0); }); });
+}

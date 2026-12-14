@@ -1,3 +1,4 @@
+import { authenticatedFetch } from "@hatch/space-sdk/client";
 const SOURCE = "/media/source";
 
 export function localMediaAvailable() {
@@ -12,12 +13,12 @@ async function mediaError(response: Response) {
 export async function stageSource(file: File, signal: AbortSignal): Promise<string | null> {
   if (!localMediaAvailable() || file.size > 1024 ** 3) return null;
   // Probe before sending a large source file to an older or non-local console.
-  const probe = await fetch("/media/health", { signal, cache: "no-store", credentials: "same-origin" });
+  const probe = await authenticatedFetch("/media/health", { signal, cache: "no-store", credentials: "same-origin" });
   if (!probe.ok || !(await probe.json().catch(() => null))?.ok) return null;
-  const post = () => fetch(SOURCE, { method: "POST", body: file, signal, credentials: "same-origin" });
+  const post = () => authenticatedFetch(SOURCE, { method: "POST", body: file, signal, credentials: "same-origin" });
   let response = await post();
   if (response.status === 409) {
-    await fetch("/media/reset", { method: "POST", credentials: "same-origin", signal }).catch(() => null);
+    await authenticatedFetch("/media/reset", { method: "POST", credentials: "same-origin", signal }).catch(() => null);
     await new Promise((r) => setTimeout(r, 300));
     response = await post();
   }
@@ -29,14 +30,14 @@ export async function stageSource(file: File, signal: AbortSignal): Promise<stri
 
 export async function releaseSource(id: string) {
   try {
-    const response = await fetch(`${SOURCE}/${id}`, {
+    const response = await authenticatedFetch(`${SOURCE}/${id}`, {
       method: "DELETE",
       credentials: "same-origin",
       signal: AbortSignal.timeout(15000),
     });
     if (response.status === 409) {
       await new Promise((r) => setTimeout(r, 500));
-      await fetch(`${SOURCE}/${id}`, { method: "DELETE", credentials: "same-origin", signal: AbortSignal.timeout(15000) });
+      await authenticatedFetch(`${SOURCE}/${id}`, { method: "DELETE", credentials: "same-origin", signal: AbortSignal.timeout(15000) });
     }
   } catch {
     // best-effort cleanup
@@ -44,7 +45,7 @@ export async function releaseSource(id: string) {
 }
 
 export async function openSamples(id: string, fps: number, dimensions: { w: number; h: number }, signal: AbortSignal) {
-  const response = await fetch(`${SOURCE}/${id}/samples?fps=${fps}`, { signal, credentials: "same-origin" });
+  const response = await authenticatedFetch(`${SOURCE}/${id}/samples?fps=${fps}`, { signal, credentials: "same-origin" });
   if (!response.ok) throw await mediaError(response);
   const sourceWidth = Number(response.headers.get("X-Frame-Width"));
   const sourceHeight = Number(response.headers.get("X-Frame-Height"));
@@ -85,7 +86,7 @@ export async function openSamples(id: string, fps: number, dimensions: { w: numb
 export async function encodeMedia(id: string, mode: "marked" | "clip" | "equipment", signal: AbortSignal, options: { marks: string } | { windows: Array<{ start: number; end: number }> }) {
   let path = `${SOURCE}/${id}/${mode}`;
   if ("windows" in options) path += "?windows=" + encodeURIComponent(JSON.stringify(options.windows));
-  const response = await fetch(path, {
+  const response = await authenticatedFetch(path, {
     method: "POST",
     signal,
     credentials: "same-origin",
@@ -97,7 +98,7 @@ export async function encodeMedia(id: string, mode: "marked" | "clip" | "equipme
 
 export async function uploadEventClip(id: string, clip: Blob) {
   const mime = clip.type.startsWith("video/mp4") ? "video/mp4" : "video/webm";
-  const response = await fetch(`./clips/${id}`, {
+  const response = await authenticatedFetch(`./clips/${id}`, {
     method: "POST", body: clip, headers: { "Content-Type": mime },
     signal: AbortSignal.timeout(180000),
   }).catch(() => { throw new Error("The event video upload was interrupted. Retry saving the event videos."); });
@@ -110,7 +111,7 @@ export async function saveAnalysisClip(id: string, jobId: string, clip: string) 
   let response: Response | undefined;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      response = await fetch(`./clips/${id}/analysis`, {
+      response = await authenticatedFetch(`./clips/${id}/analysis`, {
         method: "POST", body: JSON.stringify({ jobId, clip }), headers: { "Content-Type": "application/json" },
         signal: AbortSignal.timeout(210_000),
       });
@@ -156,7 +157,7 @@ async function verifyEventClip(id: string, response: Response) {
   const receipt = await response.json();
   const mime = receipt.clip === `${id}.mp4` ? "video/mp4" : receipt.clip === `${id}.webm` ? "video/webm" : null;
   if (receipt.ok !== true || !mime) throw new Error(`Video save for ${id} was not acknowledged.`);
-  const stored = await fetch(`./clips/${receipt.clip}`, {
+  const stored = await authenticatedFetch(`./clips/${receipt.clip}`, {
     method: "HEAD", cache: "no-store", signal: AbortSignal.timeout(10000),
   });
   if (!stored.ok || !stored.headers.get("content-type")?.startsWith(mime)) {

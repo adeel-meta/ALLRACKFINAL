@@ -23,7 +23,7 @@ test("upload-first uses ordered source chunks even when streaming is available",
   try {
     await analyzeUpload(new File([new Uint8Array(size)], "test.mp4"), { sampleFps: 1 },
       new AbortController().signal, () => {}, { uploadFirst: true, retainJob: true });
-    expect(config).toEqual({ sampleFps: 1, uploadFirst: true });
+    expect(config).toEqual({ sampleFps: 1, uploadFirst: true, sourceIdentity: expect.any(String) });
     expect(requests).toEqual([
       { url: `/api/video-analysis/jobs/${id}/source`, range: `bytes 0-${8 * 1024 * 1024 - 1}/${size}` },
       { url: `/api/video-analysis/jobs/${id}/source`, range: `bytes ${8 * 1024 * 1024}-${size - 1}/${size}` },
@@ -67,7 +67,7 @@ test("upload-first uses three parallel middle ranges only when the server defers
     await analyzeUpload(new File([new Uint8Array(size)], "test.mp4"), { sampleFps: 1 },
       new AbortController().signal, () => {}, { uploadFirst: true, retainJob: true,
         onUploadProgress: value => progress.push(value.uploadedBytes) });
-    expect(config).toEqual({ sampleFps: 1, uploadFirst: true });
+    expect(config).toEqual({ sampleFps: 1, uploadFirst: true, sourceIdentity: expect.any(String) });
     expect(requests[0]).toBe(`bytes 0-${512 * 1024 - 1}/${size}`);
     expect(requests[1]).toBe(`bytes ${size - 512 * 1024}-${size - 1}/${size}`);
     expect(requests).toHaveLength(6);
@@ -137,7 +137,7 @@ test("older services rejecting background metadata use browser persistence", asy
   try {
     const result = await analyzeUpload(new File(["v"], "test.mp4"), { sampleFps: 1 },
       new AbortController().signal, () => {}, { retainJob: true, background: { runKey: "key", videoName: "test.mp4" } });
-    expect(requests).toEqual([{ sampleFps: 1, background: { runKey: "key", videoName: "test.mp4" } }, { sampleFps: 1 }]);
+    expect(requests).toEqual([expect.objectContaining({ sampleFps: 1, sourceIdentity: expect.any(String), background: { runKey: "key", videoName: "test.mp4" } }), { sampleFps: 1 }]);
     expect(result.backgroundEvents).toBe(false);
   } finally { globalThis.fetch = original; }
 });
@@ -660,5 +660,66 @@ test("preview service failures remain visible instead of being treated as expire
   globalThis.fetch = async () => Response.json({ detail: "Preview service unavailable" }, { status: 503 });
   try {
     await expect(analysisPreview("a".repeat(32), 1, new AbortController().signal)).rejects.toThrow("Preview service unavailable");
+  } finally { globalThis.fetch = original; }
+});
+
+test("a resumable upload keeps committed chunks and resumes the original file", async () => {
+  const original = globalThis.fetch;
+  const id = "c".repeat(32);
+  const file = new File([new Uint8Array(100)], "resume.webm", { lastModified: 1 });
+  const sent: string[] = [];
+  const committed: Array<[number, number]> = [];
+  let identity = "";
+  let received = 0;
+  let disconnect = true;
+  let deleted = false;
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (init?.method === "POST") {
+      identity = JSON.parse(String(init.body)).sourceIdentity;
+      return Response.json({ id, streamSource: true, deferredInference: true });
+    }
+    if (init?.method === "DELETE") { deleted = true; return Response.json({}); }
+    if (init?.method === "PUT") {
+      const range = new Headers(init.headers).get("Content-Range")!;
+      sent.push(range);
+      const [, from, to] = /bytes (\d+)-(\d+)\//.exec(range)!;
+      if (disconnect && Number(from) !== 0) throw new TypeError("connection lost");
+      committed.push([Number(from), Number(to) + 1]);
+      received += Number(to) + 1 - Number(from);
+      return Response.json({ status: "uploading" });
+    }
+    if (url.endsWith("/result")) return Response.json({ frames: [] });
+    return Response.json({ status: received === 100 ? "done" : "uploading", streaming: true,
+      uploadFirst: true, sourceIdentity: identity, totalBytes: 100, receivedBytes: received, receivedRanges: committed });
+  };
+  try {
+    await expect(analyzeUpload(file, { sampleFps: 1 }, new AbortController().signal, () => {},
+      { uploadFirst: true, retainJob: true })).rejects.toThrow("Resume analysis");
+    expect(deleted).toBe(false);
+    disconnect = false;
+    const result = await analyzeUpload(file, { sampleFps: 1 }, new AbortController().signal, () => {},
+      { resumeJobId: id, uploadFirst: true, retainJob: true });
+    expect(result.id).toBe(id);
+    expect(received).toBe(100);
+    expect(sent.filter(range => range === "bytes 0-24/100")).toHaveLength(1);
+  } finally { globalThis.fetch = original; }
+}, 10000);
+
+test("expired sign-in retains an interrupted upload without cancelling its server job", async () => {
+  const original = globalThis.fetch;
+  const id = "9".repeat(32);
+  const methods: string[] = [];
+  globalThis.fetch = async (_input, init) => {
+    methods.push(init?.method ?? "GET");
+    if (init?.method === "POST") return Response.json({ id, streamSource: true, deferredInference: true, backgroundEvents: true });
+    return Response.json({ error: "Sign in" }, { status: 401 });
+  };
+  try {
+    await expect(analyzeUpload(new File(["video"], "test.mp4"), { sampleFps: 1 },
+      new AbortController().signal, () => {}, { uploadFirst: true, retainJob: true }))
+      .rejects.toMatchObject({ jobId: id, message: expect.stringContaining("sign in again") });
+    expect(methods).not.toContain("DELETE");
+    expect(methods.filter(method => method === "PUT")).toHaveLength(1);
   } finally { globalThis.fetch = original; }
 });
