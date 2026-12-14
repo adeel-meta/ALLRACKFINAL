@@ -1,6 +1,7 @@
 """Full-frame inference preserves source timestamps and the existing rule clock."""
 from hashlib import blake2s
 import json
+import math
 from pathlib import Path
 import shutil
 import subprocess
@@ -8,7 +9,9 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
 
-from backend.pipeline.all_rack_pipeline import Config, VideoAnalysis, preview_person_tracks, process_video
+import numpy as np
+
+from backend.pipeline.all_rack_pipeline import Config, VideoAnalysis, analyze_native_frames, preview_person_tracks, process_video
 
 
 class RecordingAnalysis(VideoAnalysis):
@@ -26,7 +29,12 @@ class RecordingAnalysis(VideoAnalysis):
         self.rule_ticks.append((t, blake2s(rgb).hexdigest()))
         return {'t': t}
 
-    intermediate = sample
+    def intermediate(self, rgb, t, predictions=None):
+        self.sample(rgb, t, predictions)
+        return []
+
+    def people(self, frame, detections, t, record=True):
+        return []
 
     def result(self, source, end, check_cancel):
         return dict(frames=self.frames, events=[], ticks=self.rule_ticks, detected=self.detected)
@@ -34,13 +42,38 @@ class RecordingAnalysis(VideoAnalysis):
 
 @skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'FFmpeg is required')
 class NativeFrameTests(TestCase):
-    def test_dense_person_preview_keeps_rule_track_label(self):
-        previous = [dict(box=(10, 10, 30, 40), trackId=7)]
-        boxes = preview_person_tracks([((11, 10, 31, 40), 'person', .9),
-                                       ((60, 10, 80, 40), 'person', .8)], previous)
+    def test_dense_person_preview_uses_current_tracker_assignment(self):
+        tracked = [dict(box=(11, 10, 31, 40), trackId=7)]
+        boxes = preview_person_tracks([((11, 10, 31, 40), 'person', .3),
+                                       ((60, 10, 80, 40), 'person', .8)], tracked)
         self.assertEqual(boxes[0]['trackId'], 7)
         self.assertNotIn('trackId', boxes[1])
-        self.assertEqual(previous, [dict(box=(10, 10, 30, 40), trackId=7)])
+
+    def test_visible_person_keeps_id_through_dense_frames_between_event_samples(self):
+        video = [(n / 20, .05, np.full((240, 320, 3), n, np.uint8)) for n in range(9)]
+        state = VideoAnalysis(Config(sampleFps=5, detectorFps=20, cam04SlotAppearance=False), 320, 240)
+        # A visible person moves far enough between two event ticks that IoU
+        # alone cannot link the first and second boxes, and turns while moving.
+        def predictions(frame):
+            x = 10 + int(frame[0, 0, 0]) * 20
+            return None, [], [((x, 10, x + 40, 130), 'person', .9)]
+
+        def embedding(frame, _box):
+            angle = min(int(frame[0, 0, 0]), 4) * .27
+            return np.array([math.cos(angle), math.sin(angle)])
+
+        with (patch('backend.pipeline.all_rack_pipeline.native_frames', return_value=iter(video)),
+              patch.object(state, 'predictions', side_effect=predictions),
+              patch('backend.pipeline.all_rack_pipeline.embedding', side_effect=embedding)):
+            rows = list(analyze_native_frames(None, state, .45, 3, 20, lambda: None))
+
+        self.assertEqual([frame['t'] for frame in state.frames], [0, .2, .4])
+        track_id = state.frames[0]['persons'][0]['trackId']
+        self.assertEqual(len(state.tracks), 1)
+        self.assertEqual(state.tracks[track_id]['frames'], 3)
+        self.assertEqual(state.tracker.frame_id, len(video))
+        self.assertEqual([(row.get('previewPeople') or row['persons'])[0]['trackId'] for _, row, _ in rows],
+                         [track_id] * len(video))
 
     def test_variable_rate_video_runs_inference_for_each_native_picture(self):
         with TemporaryDirectory() as directory:

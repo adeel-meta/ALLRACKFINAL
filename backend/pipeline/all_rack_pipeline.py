@@ -1132,7 +1132,8 @@ class VideoAnalysis:
         self.tracker = None if config.equipmentOnly else RetainedBoTSORT(SimpleNamespace(
             track_buffer=60, track_high_thresh=PERSON_CONF, track_low_thresh=.1, new_track_thresh=PERSON_CONF,
             match_thresh=.75, fuse_score=True, gmc_method='sparseOptFlow', proximity_thresh=.45,
-            appearance_thresh=.65, with_reid=True, model='auto'), config.sampleFps * self.subsamples)
+            appearance_thresh=.65, with_reid=True, model='auto'), config.sampleFps * self.subsamples,
+            timestamp_retention=config.uses_native_frames)
         self.baseline = [False if self.boxes else True] * FULL
         self.projection_initialized = bool(self.boxes)
         self.pending = [0] * FULL
@@ -1265,14 +1266,14 @@ class VideoAnalysis:
         vectors = np.empty(len(features), dtype=object)
         vectors[:] = features
         tracked = self.tracker.update(Boxes(array, rgb.shape[:2]), img=bgr, feats=vectors, timestamp=t)
-        if not record:
-            return []
         people = []
         for row in tracked:
             tid, index = int(row[4]), int(row[-1])
             box, _, confidence = detections[index]
             cx, cy = centre(box)
             people.append(dict(trackId=tid, box=box, cx=cx, cy=cy, weak=confidence<PERSON_CONF, carrying=False))
+            if not record:
+                continue
             summary = self.tracks.setdefault(tid, dict(trackId=tid, frames=0, firstT=t, lastT=t,
                                                         carryingFrames=0, score=0, mirrorExcluded=0))
             summary['frames'] += 1
@@ -1282,9 +1283,10 @@ class VideoAnalysis:
                 gallery.append((area(box), features[index]))
                 gallery.sort(key=lambda view: -view[0])
                 del gallery[GALLERY_SIZE:]
-        ids = {p['trackId'] for p in people}
-        for tid in ids:
-            self.peers[tid].update(ids - {tid})
+        if record:
+            ids = {p['trackId'] for p in people}
+            for tid in ids:
+                self.peers[tid].update(ids - {tid})
         return people
 
     def primary_people(self, rgb, prepared):
@@ -1324,13 +1326,16 @@ class VideoAnalysis:
         if self.nearby and not self.config.skipUnchanged:
             equipment = predictions[1] if predictions is not None else self.equipment_detections(rgb, prepare(rgb))
             self.crossing_review.update(equipment, t)
-        if self.nearby and (self.config.personDetail or
-                (self.config.personRecovery and t <= self.person_recovery_until)):
+        probe_person = self.nearby and (self.config.personDetail or
+                       (self.config.personRecovery and t <= self.person_recovery_until))
+        if probe_person or self.config.uses_native_frames:
             prepared, primary = (predictions[0], predictions[2]) if predictions is not None else (prepare(rgb), None)
-            self.people(rgb, self.person_detections(rgb, prepared, t, primary), t, record=False)
+            if primary is None:
+                primary = self.primary_people(rgb, prepared)
             self.person_probes += 1
-        else:
-            self.tracker.frame_id += 1
+            detections = self.person_detections(rgb, prepared, t, primary) if probe_person else primary
+            return self.people(rgb, detections, t, record=False)
+        self.tracker.frame_id += 1
 
     def display_boxes(self, equipment, t, reused):
         next_items, used = [], set()
@@ -1732,21 +1737,17 @@ def native_frames(decoder, width, height, check_cancel):
                np.frombuffer(data, np.uint8).reshape(height, width, 3))
 
 
-def preview_person_tracks(detections, previous):
-    """Associate display boxes across source frames without changing event tracks."""
-    used = set()
+def preview_person_tracks(detections, tracked):
+    """Use the tracker assignment for this observation, including weak matches."""
+    ids_by_box = {tuple(person['box']): person['trackId'] for person in tracked}
     display = []
     for box, label, confidence in detections or ():
-        if confidence < PERSON_CONF:
+        track_id = ids_by_box.get(tuple(box))
+        if confidence < PERSON_CONF and track_id is None:
             continue
-        nearest = max(((iou(box, old['box']), index, old) for index, old in enumerate(previous)
-                       if index not in used), default=None)
         person = box_json(box, label, confidence)
-        if nearest and nearest[0] >= .25:
-            _, index, old = nearest
-            used.add(index)
-            if old.get('trackId') is not None:
-                person['trackId'] = old['trackId']
+        if track_id is not None:
+            person['trackId'] = track_id
         display.append(person)
     return display
 
@@ -1776,7 +1777,6 @@ def analyze_native_frames(decoder, state, end, count, source_rate, check_cancel)
     detector_tick = 0
     interval = 1 / source_rate if source_rate > 0 else 0
     current = next(frames, None)
-    previous_people = []
     while current is not None:
         next_frame = next(frames, None)
         t, duration, rgb = current
@@ -1798,25 +1798,23 @@ def analyze_native_frames(decoder, state, end, count, source_rate, check_cancel)
             detector_tick = max(detector_tick, next_detector_tick)
         predictions = state.predictions(rgb)
         matched = None
+        tracked = None
         # FFmpeg's sampled path uses fps:start_time=0:round=up. A rule tick
         # sees the latest decoded frame at or before that tick's timestamp.
         while tick < limit and tick / (rate * subsamples) < boundary - 1e-9:
             i, subtick = divmod(tick, subsamples)
             sample_time = start + i / rate
             if subtick:
-                state.intermediate(rgb, sample_time + subtick / (rate * subsamples), predictions)
+                tracked = state.intermediate(rgb, sample_time + subtick / (rate * subsamples), predictions)
             else:
                 matched = state.sample(rgb, sample_time, predictions)
                 state.frames.append(matched)
             tick += 1
         display_people = []
-        if matched is not None:
-            previous_people = [dict(box=person['box'], trackId=person['trackId'])
-                               for person in matched.get('persons', ())]
-        else:
-            display_people = preview_person_tracks(predictions[2], previous_people)
-            previous_people = [dict(box=(person['x0'], person['y0'], person['x1'], person['y1']),
-                                    trackId=person.get('trackId')) for person in display_people]
+        if matched is None and not state.config.equipmentOnly:
+            if tracked is None:
+                tracked = state.people(rgb, predictions[2], start + t, record=False)
+            display_people = preview_person_tracks(predictions[2], tracked)
         yield rgb, native_preview(state, start + t, predictions, matched, display_people), next_frame is None
         current = next_frame
 

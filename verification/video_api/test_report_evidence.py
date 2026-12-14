@@ -36,6 +36,9 @@ class ReportEvidenceTests(TestCase):
             def predictions(self, frame):
                 return None, [], []
 
+            def people(self, frame, detections, t, record=True):
+                return []
+
             def sample(self, frame, t, predictions=None):
                 return {'t': t}
 

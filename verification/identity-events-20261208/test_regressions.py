@@ -78,6 +78,16 @@ class Regressions(unittest.TestCase):
         out=observe(tracker,[A],122)
         self.assertNotEqual(int(out[0,4]),old)
 
+    def test_native_tracking_keeps_retention_when_updates_exceed_the_rule_clock(self):
+        tracker = RetainedBoTSORT(ARGS, 1, timestamp_retention=True)
+        original = int(observe(tracker, [A], 0)[0, 4])
+        for frame in range(1, 80):
+            observe(tracker, [], frame / 20)
+        self.assertEqual(int(observe(tracker, [A], 4)[0, 4]), original)
+        observe(tracker, [], 65)
+        observe(tracker, [A], 65.05)
+        self.assertNotEqual(int(observe(tracker, [A], 65.1)[0, 4]), original)
+
     def test_ambiguous_returning_identity_not_forced(self):
         tracker=RetainedBoTSORT(ARGS,1)
         right=((210,10,250,130),(1.,0.))

@@ -17,16 +17,18 @@ CONTINUATION_SECONDS = 1.0
 
 
 class RetainedBoTSORT(BOTSORT):
-    def __init__(self, args, sample_fps):
+    def __init__(self, args, sample_fps, *, timestamp_retention=False):
         args = copy(args)
         args.track_buffer = max(1, int(math.ceil(RETENTION_SECONDS * sample_fps)))
         super().__init__(args)
         # Ultralytics versions name this frame-count limit differently.
-        self.max_frames_lost = args.track_buffer
-        self.max_time_lost = args.track_buffer
+        # Native detections can have variable intervals. Expire those tracks
+        # by source time even when extra updates fill the sampled-frame buffer.
+        self.timestamp_retention = timestamp_retention
+        self.max_frames_lost = math.inf if timestamp_retention else args.track_buffer
+        self.max_time_lost = self.max_frames_lost
         self.identity_gallery = {}
         self.gallery_last_seen = {}
-        self.retention_frames = args.track_buffer
         self.association_candidates = []
         self.last_seen_seconds = {}
         self.last_boxes = {}
@@ -122,6 +124,8 @@ class RetainedBoTSORT(BOTSORT):
         return remaining_tracks, remaining_detections
 
     def update(self, *args, timestamp=None, **kwargs):
+        if self.timestamp_retention and timestamp is None:
+            raise ValueError("Native tracker updates require source timestamps")
         if timestamp is not None:
             timestamp = float(timestamp)
             if not math.isfinite(timestamp) or (self.current_seconds is not None and timestamp < self.current_seconds):
@@ -138,7 +142,7 @@ class RetainedBoTSORT(BOTSORT):
             self.tracked_stracks = [track for track in self.tracked_stracks if track.state != TrackState.Removed]
         retained = []
         for track in self.lost_stracks:
-            if track.state == TrackState.Removed or self.frame_id + 1 - track.end_frame > self.retention_frames or (
+            if track.state == TrackState.Removed or self.frame_id + 1 - track.end_frame > self.max_frames_lost or (
                     timestamp is not None and timestamp - self.last_seen_seconds.get(track.track_id, timestamp) > RETENTION_SECONDS):
                 track.mark_removed()
                 if track not in self.removed_stracks:
@@ -165,7 +169,8 @@ class RetainedBoTSORT(BOTSORT):
             del gallery[GALLERY_SIZE:]
             self.gallery_last_seen[track.track_id] = self.frame_id
         for track_id, last in list(self.gallery_last_seen.items()):
-            if self.frame_id - last > self.retention_frames:
+            if self.frame_id - last > self.max_frames_lost or (
+                    self.timestamp_retention and timestamp - self.last_seen_seconds[track_id] > RETENTION_SECONDS):
                 self.gallery_last_seen.pop(track_id, None)
                 self.identity_gallery.pop(track_id, None)
                 self.last_seen_seconds.pop(track_id, None)
@@ -191,7 +196,7 @@ class RetainedBoTSORT(BOTSORT):
                 self.tracked_stracks.append(candidate)
                 active.add(candidate.track_id)
             elif candidate.is_activated and candidate.state == TrackState.Lost and candidate.track_id not in lost and \
-                    self.frame_id - candidate.end_frame <= self.retention_frames and (
+                    self.frame_id - candidate.end_frame <= self.max_frames_lost and (
                         self.current_seconds is None or self.current_seconds -
                         self.last_seen_seconds.get(candidate.track_id, self.current_seconds) <= RETENTION_SECONDS):
                 self.lost_stracks.append(candidate)
