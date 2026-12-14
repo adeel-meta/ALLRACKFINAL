@@ -1,4 +1,5 @@
 import asyncio
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import time
@@ -158,3 +159,58 @@ class DurableJobsTests(TestCase):
         video = self.client.get(f'/api/video-analysis/jobs/{key}/clips/event-0.mp4', headers={'Range': 'bytes=0-15'})
         self.assertEqual(video.status_code, 206)
         self.assertEqual(video.content[4:8], b'ftyp')
+
+    def test_marked_export_uses_retained_source_after_restart_and_supports_range_download(self):
+        import subprocess
+        key, job = self.job('done')
+        source = job.directory / 'source'
+        subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-f', 'lavfi', '-i',
+                        'color=c=black:s=160x120:r=30', '-t', '1', '-c:v', 'libvpx',
+                        '-f', 'webm', str(source)], check=True)
+        retained = dict(width=160, height=120, duration=1, events=[{'t': .1, 'kind': 'TAKE'}],
+                        frames=[dict(t=0, persons=[dict(trackId=7, box=[20, 20, 70, 100])],
+                                     displayEquipment=[dict(det=dict(x0=80, y0=60, x1=100, y1=80,
+                                                                     cls='dumbbell', conf=.9))])])
+        job_store.atomic_json(job.directory / 'result.json', retained)
+        job_store.atomic_json(job.directory / 'result-summary.json', job_store.summary(retained))
+        job_store.save(job)
+        api.jobs.clear()
+        api.restore_jobs()
+        route = f'/api/video-analysis/jobs/{key}/marked-video'
+        with patch('backend.pipeline.all_rack_pipeline.process_video') as inference:
+            response = self.client.post(route, json={'showZones': False})
+            self.assertEqual(response.status_code, 202)
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                state = self.client.get(route).json()
+                if state['status'] not in ('queued', 'encoding'):
+                    break
+                time.sleep(.05)
+            inference.assert_not_called()
+        self.assertEqual(state['status'], 'ready', state)
+        encoded = job.directory / 'marked-video.mp4'
+        pixels = subprocess.check_output(['ffmpeg', '-v', 'error', '-ss', '0.2', '-i', str(encoded),
+                                          '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'])
+        self.assertGreater(max(pixels), 100)  # Source is black. Burned-in marks add bright pixels.
+        api.jobs.clear()
+        api.restore_jobs()
+        response = self.client.get(f'{route}/file', headers={'Range': 'bytes=0-15'})
+        self.assertEqual(response.status_code, 206)
+        self.assertIn('attachment;', response.headers['content-disposition'])
+        self.assertEqual(response.content[4:8], b'ftyp')
+        self.assertEqual(self.client.post(route, json={'showZones': False}).json()['status'], 'ready')
+
+    def test_marked_export_prefers_stored_native_observations(self):
+        import subprocess
+        from backend.marked_video import encode
+        _, job = self.job('done')
+        subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-f', 'lavfi', '-i',
+                        'color=c=black:s=160x120:r=30', '-t', '1', '-c:v', 'libvpx',
+                        '-f', 'webm', str(job.directory / 'source')], check=True)
+        job_store.atomic_json(job.directory / 'result-summary.json', dict(width=160, height=120, duration=1, events=[]))
+        with (job.directory / 'marked-frames.jsonl').open('w') as saved:
+            saved.write(json.dumps(dict(t=.1, previewPeople=[dict(x0=20, y0=20, x1=70, y1=100, trackId=7)])) + '\n')
+        encode(job.directory, job.config, dict(showBoxes=True, showZones=False, steadyBoxes=True), lambda _: None, lambda: None)
+        pixels = subprocess.check_output(['ffmpeg', '-v', 'error', '-ss', '0.2', '-i', str(job.directory / 'marked-video.mp4'),
+                                          '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'])
+        self.assertGreater(max(pixels), 100)

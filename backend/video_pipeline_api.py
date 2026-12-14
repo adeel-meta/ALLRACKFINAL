@@ -21,6 +21,7 @@ from backend import job_store
 
 router = APIRouter(prefix='/api/video-analysis')
 executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='allrack-video')
+export_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='allrack-marked')
 service_stopping = Event()
 lock = Lock()
 MAX_BYTES = 1024**3
@@ -61,11 +62,14 @@ class Job:
     source_identity: str | None = None
     checkpoint_at: float = 0
     model_manifest: dict = field(default_factory=dict)
+    marked_export: dict = field(default_factory=dict)
+    marked_cancel: Event = field(default_factory=Event)
 
 
 jobs = {}
 FINISHED = frozenset({'done', 'failed', 'cancelled'})
 ACTIVE = frozenset({'uploading', 'running', 'stopping'})
+MARKED_ACTIVE = frozenset({'queued', 'encoding'})
 
 
 def discard(key, job):
@@ -85,7 +89,7 @@ def remove_expired_jobs():
     """Called with the job lock held."""
     for key, job in list(jobs.items()):
         age = time.monotonic() - max(job.created, job.upload_activity)
-        if not job.writing and ((job.status in ('created', 'uploading') and age > 24*3600) or (
+        if not job.writing and job.marked_export.get('status') not in MARKED_ACTIVE and ((job.status in ('created', 'uploading') and age > 24*3600) or (
                 job.status in FINISHED and age > 48*3600)):
             discard(key, job)
 
@@ -112,6 +116,9 @@ def restore_jobs():
                 job.recoverable = (job.directory/'source').is_file() and job.received_bytes == job.total_bytes
                 job.error = 'Analysis was interrupted by a service restart. Retry this job to analyse the saved video.'
                 job_store.save(job)
+            if job.marked_export.get('status') in MARKED_ACTIVE:
+                job.marked_export = dict(status='failed', error='Export was interrupted. Prepare it again from the saved analysis.')
+                job_store.save(job)
             jobs[key] = job
         except (OSError, ValueError, TypeError, KeyError):
             logging.exception('Could not restore video job %s', key)
@@ -122,6 +129,7 @@ def restore_jobs():
 def shutdown_jobs():
     service_stopping.set()
     executor.shutdown(wait=True)
+    export_executor.shutdown(wait=True)
 
 
 def request_stop(key, job):
@@ -249,9 +257,27 @@ def remember_preview(job, done, jpeg):
 
 
 def run(job, evidence_only=False):
+    from backend.marked_video import overlay_row
     from backend.pipeline.all_rack_pipeline import process_video
     from backend.pipeline.member_recognition import MemberRecognition
     from backend.streaming_source import serve_source
+    marked_rows = None
+    partial_marks = job.directory / '.marked-frames-partial'
+
+    def close_marked_rows(*, keep=False):
+        nonlocal marked_rows
+        if marked_rows is None:
+            return
+        try:
+            marked_rows.close()
+            if keep:
+                partial_marks.replace(job.directory / 'marked-frames.jsonl')
+            else:
+                partial_marks.unlink(missing_ok=True)
+        except OSError:
+            logging.exception('Could not retain dense export markings; the report remains available')
+        finally:
+            marked_rows = None
 
     def check_cancel():
         if service_stopping.is_set():
@@ -260,6 +286,12 @@ def run(job, evidence_only=False):
             raise InterruptedError('Cancelled')
 
     def progress(frame, done, total, skipped, elapsed, *, estimated_total=False):
+        if marked_rows is not None:
+            try:
+                marked_rows.write(json.dumps(overlay_row(frame), separators=(',', ':')) + '\n')
+            except OSError:
+                logging.exception('Could not store dense export markings; the report remains available')
+                close_marked_rows()
         current = dict(frame=frame, done=done, total=total, skipped=skipped, elapsedSeconds=elapsed)
         entry = dict(done=done, frame=frame)
         with lock:
@@ -304,6 +336,11 @@ def run(job, evidence_only=False):
             result = retry_evidence(job.directory, check_cancel)
         else:
             stage('analysing')
+            if job.config.uses_native_frames and not job.config.equipmentOnly:
+                try:
+                    marked_rows = partial_marks.open('w')
+                except OSError:
+                    logging.exception('Could not open dense export markings; continuing analysis')
             recognition = None if job.config.equipmentOnly else MemberRecognition(job.member_gallery)
             options = dict(clip_dir=job.directory/'clips', progress=progress,
                            preview=preview if job.config.previewJpeg else None, stage=stage,
@@ -325,6 +362,7 @@ def run(job, evidence_only=False):
             else:
                 result = process_video(job.directory/'source', job.config, **options)
         check_cancel()
+        close_marked_rows(keep=True)
         job_store.atomic_json(job.directory/'result.json', result)
         job_store.atomic_json(job.directory/'result-summary.json', job_store.summary(result))
         with lock:
@@ -360,6 +398,7 @@ def run(job, evidence_only=False):
         job.stage = 'failed'
         job.recoverable = job.received_bytes == job.total_bytes and (job.directory/'source').is_file()
     finally:
+        close_marked_rows()
         job.created = time.monotonic()
         with job.range_changed:
             job.range_changed.notify_all()
@@ -602,6 +641,99 @@ async def proposals(key: str):
                     error=job.error, recoverable=job.recoverable)
 
 
+def run_marked_export(job, options):
+    from backend.marked_video import encode
+
+    def check_cancel():
+        if service_stopping.is_set():
+            raise RuntimeError('The backend stopped while encoding.')
+        if job.marked_cancel.is_set():
+            raise InterruptedError('Marked video export cancelled.')
+
+    def update_progress(percent):
+        with lock:
+            job.marked_export['percent'] = percent
+
+    try:
+        with lock:
+            job.marked_export['status'] = 'encoding'
+        encode(job.directory, job.config, options, update_progress, check_cancel)
+        state = dict(status='ready', percent=100, options=options)
+    except InterruptedError:
+        state = dict(status='cancelled')
+    except Exception:
+        logging.exception('Marked video export failed for %s', job.directory.name)
+        state = dict(status='failed', error='Marked video could not be encoded. The report is still saved. Try preparing the video again.')
+    with lock:
+        job.marked_export = state
+        job.created = time.monotonic()
+        job_store.save(job)
+
+
+@router.get('/jobs/{key}/marked-video')
+async def marked_video_status(key: str):
+    job = get_job(key)
+    with lock:
+        return JSONResponse(job.marked_export or {'status': 'idle'}, headers={'Cache-Control': 'no-store'})
+
+
+@router.post('/jobs/{key}/marked-video', status_code=202)
+async def prepare_marked_video(key: str, request: Request):
+    job = get_job(key)
+    options = dict(showBoxes=True, showZones=True, steadyBoxes=True)
+    raw = bytearray()
+    async for part in request.stream():
+        raw.extend(part)
+        if len(raw) > 1024:
+            raise HTTPException(413, 'Export settings are too large.')
+    try:
+        requested = json.loads(raw) if raw else {}
+        if not isinstance(requested, dict) or any(key not in options or type(value) is not bool
+                                                   for key, value in requested.items()):
+            raise ValueError
+        options.update(requested)
+    except ValueError as error:
+        raise HTTPException(422, 'Invalid marked video settings.') from error
+
+    with lock:
+        if jobs.get(key) is not job:
+            raise HTTPException(404, 'Video job expired or not found.')
+        if job.status != 'done' or not (job.directory / 'result.json').is_file():
+            raise HTTPException(409, 'Wait for this analysis to finish before preparing the marked video.')
+        if not (job.directory / 'source').is_file():
+            raise HTTPException(409, 'The source video for this run is no longer on the server.')
+        state = job.marked_export.get('status')
+        if state in MARKED_ACTIVE or (state == 'ready' and job.marked_export.get('options') == options
+                                      and (job.directory / 'marked-video.mp4').is_file()):
+            return job.marked_export
+        if any(other.marked_export.get('status') in MARKED_ACTIVE for other in jobs.values()):
+            raise HTTPException(409, 'Another marked video is encoding. Try again when it finishes.')
+        job.marked_cancel.clear()
+        job.marked_export = dict(status='queued', percent=0, options=options)
+        job_store.save(job)
+        export_executor.submit(run_marked_export, job, options)
+        return job.marked_export
+
+
+@router.delete('/jobs/{key}/marked-video', status_code=202)
+async def cancel_marked_video(key: str):
+    job = get_job(key)
+    with lock:
+        if job.marked_export.get('status') in MARKED_ACTIVE:
+            job.marked_cancel.set()
+    return {'ok': True}
+
+
+@router.get('/jobs/{key}/marked-video/file')
+async def download_marked_video(key: str):
+    job = get_job(key)
+    output = job.directory / 'marked-video.mp4'
+    if job.marked_export.get('status') != 'ready' or not output.is_file():
+        raise HTTPException(409, 'Marked video is not ready for download.')
+    return FileResponse(output, media_type='video/mp4', filename=f'all-rack-{key[:8]}-marked.mp4',
+                        headers={'Cache-Control': 'no-store'})
+
+
 @router.post('/jobs/{key}/retry-evidence', status_code=202)
 async def retry_evidence_job(key: str):
     job = get_job(key)
@@ -635,7 +767,8 @@ async def retry(key: str):
         if not (job.directory/'source').is_file() or (job.directory/'source').stat().st_size != job.total_bytes:
             raise HTTPException(409, 'The saved source is incomplete. Upload the video again.')
         shutil.rmtree(job.directory/'clips', ignore_errors=True)
-        for filename in ('report.json', 'report-summary.json', 'result.json', 'result-summary.json'):
+        for filename in ('report.json', 'report-summary.json', 'result.json', 'result-summary.json',
+                         'marked-frames.jsonl', '.marked-frames-partial'):
             (job.directory/filename).unlink(missing_ok=True)
         job.error, job.upload_error = None, None
         job.progress, job.proposals, job.evidence = {}, {}, None
@@ -680,5 +813,7 @@ async def cancel(key: str):
     with lock:
         job = jobs.get(key)
         if job is not None:
+            if job.marked_export.get('status') in MARKED_ACTIVE:
+                raise HTTPException(409, 'Cancel the marked video export before deleting the analysis.')
             request_stop(key, job)
     return JSONResponse({'ok': True}, status_code=202)

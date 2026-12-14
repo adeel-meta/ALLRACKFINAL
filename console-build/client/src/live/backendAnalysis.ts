@@ -154,6 +154,32 @@ export function analysisClip(id: string, name: string) {
   return `${path}/jobs/${id}/clips/${encodeURIComponent(name)}`;
 }
 
+export type MarkedVideoStatus = { status: "idle" | "queued" | "encoding" | "ready" | "failed" | "cancelled";
+  percent?: number; error?: string };
+
+const markedVideoPath = (id: string) => `${path}/jobs/${id}/marked-video`;
+
+export async function markedVideoStatus(id: string, signal: AbortSignal): Promise<MarkedVideoStatus> {
+  const response = await checked(await authenticatedFetch(markedVideoPath(id), { cache: "no-store", signal }));
+  return response.json();
+}
+
+export async function prepareMarkedVideo(id: string, options: { showBoxes: boolean; showZones: boolean; steadyBoxes: boolean }): Promise<MarkedVideoStatus> {
+  const response = await checked(await authenticatedFetch(markedVideoPath(id), {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(options),
+    signal: AbortSignal.timeout(15_000),
+  }));
+  return response.json();
+}
+
+export async function cancelMarkedVideo(id: string) {
+  await checked(await authenticatedFetch(markedVideoPath(id), { method: "DELETE", signal: AbortSignal.timeout(10_000) }));
+}
+
+export function markedVideoDownload(id: string) {
+  return `${markedVideoPath(id)}/file`;
+}
+
 /** Pixels and progress row are produced from the same decoded sample. */
 export async function analysisPreview(id: string, done: number, signal: AbortSignal) {
   const response = await authenticatedFetch(`${path}/jobs/${id}/preview/${done}`, {

@@ -1,15 +1,14 @@
 import { EquipmentVideo } from "./EquipmentVideo";
-import { buildMarkedAss } from "./live/markedAss";
 import { readReferences, referenceKey, slotPatch, type EmptyReferences } from "./live/slotVisibility";
 import { scaleSlotBoxes, validSlotBoxes, type SlotBox } from "./live/physicalSlots";
 import { canSaveEvent, hasEventEvidence, hasReviewClip, isReviewCue } from "./live/eventEvidence";
-import { AnalysisInterruptedError, retryAnalysis, AnalysisConnectionError, activeAnalysis, analysisClip, analysisHealth, analysisResult, cam04Calibration, isRememberedAnalysis, rememberedAnalysis, releaseAnalysis, stopActiveAnalysis, type AnalysisConfig, type BackgroundSave, type UploadProgress } from "./live/backendAnalysis";
+import { AnalysisInterruptedError, retryAnalysis, AnalysisConnectionError, activeAnalysis, analysisClip, analysisHealth, analysisResult, cancelMarkedVideo, cam04Calibration, isRememberedAnalysis, markedVideoDownload, markedVideoStatus, prepareMarkedVideo, rememberedAnalysis, releaseAnalysis, stopActiveAnalysis, type AnalysisConfig, type BackgroundSave, type UploadProgress } from "./live/backendAnalysis";
 import { retryRackTaskSave, activeRackTask, clearFinishedRackTask, startRackTask, subscribeRackTask, type RackReport, type RackTask } from "./live/backgroundAnalysis";
 import { inferencePercent, matchingAnalysedFrame } from "./live/footageSync";
 import { previewPersonLabel } from "./live/preview";
 import { CAM04_OVERRIDE_KEY, cameraOverride, parseCameraProfile } from './live/cameraCalibration';
-import { encodeMedia, ExpiredAnalysisVideo, releaseSource, saveAnalysisClips, stageSource } from "./live/media";
-import { recordMarkedVideo, seekVideo } from "./live/videoPlayback";
+import { ExpiredAnalysisVideo, saveAnalysisClips } from "./live/media";
+import { seekVideo } from "./live/videoPlayback";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
@@ -325,14 +324,10 @@ export function Evaluation({ state }: { state: State }) {
 
   // --- video ---
   const sourceFileRef = useRef<File | null>(null);
-  const mediaSourceRef = useRef<string | null>(null);
   const runAbortRef = useRef<AbortController | null>(null);
   const runLockRef = useRef(false);
   const liveRunKeyRef = useRef<string | null>(null);
-  const exportAbortRef = useRef<AbortController | null>(null);
   const runSlotsRef = useRef<SlotBox[] | undefined>(undefined);
-  const runZonesRef = useRef<LabZones | null>(null);
-  const runFpsRef = useRef(1);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [videoName, setVideoName] = useState("");
   const [videoMeta, setVideoMeta] = useState<{ dur: number; w: number; h: number } | null>(null);
@@ -451,11 +446,28 @@ export function Evaluation({ state }: { state: State }) {
   const [eventSaveError, setEventSaveError] = useState("");
   const [evidenceWarning, setEvidenceWarning] = useState("");
   const [reportSaveError, setReportSaveError] = useState("");
-  const [exporting, setExporting] = useState(false);
-  const [exportLabel, setExportLabel] = useState("");
-  const exportStopRef = useRef(false);
+  const exportJob = output && backendJobActive ? analysisIdRef.current : null;
+  const markedQuery = useQuery({
+    queryKey: ["marked-video", exportJob],
+    queryFn: ({ signal }) => markedVideoStatus(exportJob!, signal),
+    enabled: !!exportJob && !processing,
+    retry: false,
+    refetchInterval: query => {
+      const status = query.state.data?.status;
+      return status === "queued" || status === "encoding" ? 2500 : false;
+    },
+  });
+  const marked = markedQuery.data;
+  const prepareMarked = useMutation({
+    mutationFn: (id: string) => prepareMarkedVideo(id, { showBoxes, showZones, steadyBoxes }),
+    onSuccess: (result, id) => queryClient.setQueryData(["marked-video", id], result),
+  });
+  const cancelMarked = useMutation({
+    mutationFn: cancelMarkedVideo,
+    onSuccess: (_, id) => queryClient.invalidateQueries({ queryKey: ["marked-video", id] }),
+  });
+  const exporting = prepareMarked.isPending || marked?.status === "queued" || marked?.status === "encoding";
   const eventSaveRef = useRef<EventSave | null>(null);
-  const savingEvidenceRef = useRef(false);
   const mountedRef = useRef(false);
   const legacyReportRef = useRef<((report: RackReport) => void) | null>(null);
   const [serverOwnsPersistence, setServerOwnsPersistence] = useState(false);
@@ -476,10 +488,6 @@ export function Evaluation({ state }: { state: State }) {
       mountedRef.current = false;
       currentTaskRef.current = null;
       detailDownload.current?.abort();
-      exportAbortRef.current?.abort();
-      if (analysisIdRef.current && !activeRackTask() && !savingEvidenceRef.current) void releaseAnalysis(analysisIdRef.current);
-      const id = mediaSourceRef.current;
-      if (id && !savingEvidenceRef.current) void releaseSource(id);
     };
   }, []);
 
@@ -501,8 +509,6 @@ export function Evaluation({ state }: { state: State }) {
       setVideoName(task.file.name);
       setVideoMeta(task.meta);
       runSlotsRef.current = task.config.slotBoxes;
-      runZonesRef.current = task.config.zones ?? null;
-      runFpsRef.current = task.config.sampleFps;
     }
     runAbortRef.current = task.controller;
     setServerOwnsPersistence(task.backgroundEvents);
@@ -584,9 +590,6 @@ export function Evaluation({ state }: { state: State }) {
     setPlaybackError("");
     await dismissBackendJob();
     clearFinishedRackTask();
-    const prev = mediaSourceRef.current;
-    mediaSourceRef.current = null;
-    if (prev) await releaseSource(prev);
     sourceFileRef.current = f;
     let saved: SlotBox[] | undefined;
     let refs: EmptyReferences = {};
@@ -607,7 +610,6 @@ export function Evaluation({ state }: { state: State }) {
     setSlotDraft(null);
     slotAnchor.current = null;
     runSlotsRef.current = undefined;
-    runZonesRef.current = null;
     setVideoUrl(URL.createObjectURL(f));
     setVideoName(f.name);
     setVideoMeta(null);
@@ -757,7 +759,6 @@ export function Evaluation({ state }: { state: State }) {
   });
 
   const pushLive = useMutation({
-    onMutate: () => { savingEvidenceRef.current = true; },
     mutationFn: async (completedRun: PipelineOutput | undefined) => {
       const run = completedRun ?? output;
       if (processing && !completedRun) throw new Error("Event videos are still being prepared.");
@@ -841,8 +842,6 @@ export function Evaluation({ state }: { state: State }) {
       if (!partial) eventSaveRef.current = null;
     },
     onSettled: () => {
-      savingEvidenceRef.current = false;
-      if (!mountedRef.current && mediaSourceRef.current) void releaseSource(mediaSourceRef.current);
       setClipRecordLabel("");
       void queryClient.invalidateQueries({ queryKey: ["state"] });
     },
@@ -931,8 +930,6 @@ export function Evaluation({ state }: { state: State }) {
       emptyReferences: savedSlotBoxes?.map(box => emptyRefs[referenceKey(box)] ?? null),
     };
     runSlotsRef.current = config.slotBoxes;
-    runZonesRef.current = config.zones ?? null;
-    runFpsRef.current = config.sampleFps;
     const { w, h } = videoMeta;
     let reportSubmitted = false;
     const publishReport = (report: PipelineOutput & { width: number; height: number; duration: number; elapsedSeconds: number; skipped: number }) => {
@@ -1090,54 +1087,6 @@ export function Evaluation({ state }: { state: State }) {
     }
     downloadFile("all-rack-live-lab-results.csv", rows.join("\n"));
     toast(output.frames.length ? "Live Lab results and frame counts downloaded." : "Event report downloaded.");
-  };
-
-  const downloadMarked = async () => {
-    if (!output?.frames.length || !videoMeta || equipmentBusy || exporting || processing || pushLive.isPending) return;
-    const video = videoRef.current;
-    const overlay = overlayRef.current;
-    if (!video || !overlay) { toast("Load the tested video before downloading the marked copy."); return; }
-    exportStopRef.current = false;
-    setExporting(true);
-    const controller = new AbortController();
-    exportAbortRef.current = controller;
-    setExportLabel("Preparing marked video…");
-    // The analysis report is useful even if video encoding fails or is cancelled.
-    downloadResults();
-    try {
-      const source = sourceFileRef.current;
-      if (!mediaSourceRef.current && source) mediaSourceRef.current = await stageSource(source, controller.signal);
-      const media = mediaSourceRef.current;
-      const blob = media && runZonesRef.current
-        ? await encodeMedia(media, "marked", controller.signal, { marks: buildMarkedAss(output,
-          readyZones(calibRef.current), videoMeta.w, videoMeta.h, videoMeta.dur, runFpsRef.current,
-          { showBoxes, showZones, steadyBoxes }) })
-        : await recordMarkedVideo(
-        video,
-        overlay,
-        output.frames,
-        output.events,
-        videoMeta.w,
-        videoMeta.h,
-        (frame) => drawOverlay(frame, videoMeta.w, videoMeta.h, idMap),
-        (t, end) => setExportLabel(`Recording marked video ${fmtClock(t)} / ${fmtClock(end)}`),
-        () => exportStopRef.current,
-      );
-      const safe = (videoName || "test").replace(/\.[^.]+$/, "").replace(/[^\w.-]+/g, "-");
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `${safe}-marked.${blob.type.startsWith("video/mp4") ? "mp4" : "webm"}`;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 4000);
-      toast("Marked video and results downloaded.");
-    } catch (error) {
-      toast(exportStopRef.current ? "Marked video export cancelled." : error instanceof Error ? error.message : "Could not download the marked video.");
-    } finally {
-      exportAbortRef.current = null;
-      setExporting(false);
-      setExportLabel("");
-    }
   };
 
   const savableEvents = useMemo(() => {
@@ -1338,7 +1287,7 @@ export function Evaluation({ state }: { state: State }) {
   }, [calib, editing, activeZone, videoMeta, sel, showZones, showBoxes, steadyBoxes, editingSlots, activeSlot, slotBoxes, slotDraft, savedSlotBoxes, output, processing, playing]);
 
   syncPlaybackRef.current = (mediaTime) => {
-    if (!videoMeta || exporting) return;
+    if (!videoMeta) return;
     const task = currentTaskRef.current;
     const savedFrames = output?.frames.length ? output.frames : null;
     const rows = savedFrames ?? task?.previewFrames;
@@ -1351,7 +1300,7 @@ export function Evaluation({ state }: { state: State }) {
 
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !playing || exporting) return;
+    if (!video || !playing) return;
     let frameId = 0;
     if (typeof video.requestVideoFrameCallback === "function") {
       const update = (_now: number, frame: VideoFrameCallbackMetadata) => {
@@ -1367,7 +1316,7 @@ export function Evaluation({ state }: { state: State }) {
     };
     frameId = requestAnimationFrame(update);
     return () => cancelAnimationFrame(frameId);
-  }, [videoUrl, playing, exporting]);
+  }, [videoUrl, playing]);
 
   return (
     <section>
@@ -1497,7 +1446,7 @@ export function Evaluation({ state }: { state: State }) {
               {videoUrl && (
                 <div style={{ marginTop: 12 }}>
                   <div className="live-stage">
-                    <video ref={videoRef} src={videoUrl} controls={!exporting} preload="auto" playsInline
+                    <video ref={videoRef} src={videoUrl} controls preload="auto" playsInline
                       onLoadedMetadata={(e) => {
                         const v = e.currentTarget;
                         setVideoMeta({ dur: v.duration || 0, w: v.videoWidth || 1280, h: v.videoHeight || 720 });
@@ -1507,7 +1456,7 @@ export function Evaluation({ state }: { state: State }) {
                       onEnded={() => setPlaying(false)}
                       onError={() => setPlaybackError("The browser could not play this video.")}
                       onSeeked={(e) => {
-                        if (!exporting && !editing && !editingSlots) syncPlaybackRef.current(e.currentTarget.currentTime);
+                        if (!editing && !editingSlots) syncPlaybackRef.current(e.currentTarget.currentTime);
                       }} />
                     <canvas ref={overlayRef}
                       className={`live-overlay${(editing || editingSlots) && !processing ? " editing" : ""}`}
@@ -1614,7 +1563,7 @@ export function Evaluation({ state }: { state: State }) {
                   {backendJobActive && !processing && (
                     <p style={{ fontSize: 12, color: "var(--muted)", marginTop: 8 }}>
                       {recovery ? "Keep this video open. Resume analysis reconnects to the existing job."
-                        : <>Run complete. Review clips stay available while this run is open. Starting another run, leaving this page or pressing <b>Delete server analysis</b> removes the server copy.</>}
+                        : <>Run complete. Reopen the saved report in this tab to access its video and review clips while the server copy is retained.</>}
                     </p>
                   )}
                   {!videoMeta && <p style={{ fontSize: 12, color: "var(--muted)", marginTop: 8 }}>Reading video metadata…</p>}
@@ -1890,7 +1839,7 @@ export function Evaluation({ state }: { state: State }) {
                     TAKE evidence shows the carrying start and a second excerpt at re-rack, grace expiry, or the video end while still open. RETURN clips start at the return. If no TAKE was detected, its pickup footage cannot be linked automatically. Available source footage determines each excerpt’s length.
                     Confirmed event proposals save with source clips automatically when analysis finishes. Possible TAKE/RETURN review cues stay in the review list above and are not added to the Event Log. Keep this tab open until saving finishes. Lab output is pending frame verification.
                     A proposed +1 becomes final only after an operator confirms the return.
-                    Download marked video saves the source with timestamped detections and event labels, plus the results CSV.
+                    The marked MP4 is prepared on the server using this run’s saved video, detections and event labels.
                   </p>
                   {reportSaveError && <p role="alert">Report save failed: {reportSaveError}{saveLive.variables && <button className="btn ghost sm" disabled={saveLive.isPending} onClick={() => saveLive.mutate(saveLive.variables!)}>Retry report save</button>}</p>}
                   {serverOwnsPersistence && backgroundSave?.error && currentTaskRef.current &&
@@ -1923,11 +1872,21 @@ export function Evaluation({ state }: { state: State }) {
                         ? "Events and videos saved — open Event Log"
                         : eventSaveError ? "Retry saving event videos" : `Save ${savableEvents} event(s) with video`}
                   </button>}
-                  <button className="btn" style={{ justifyContent: "center" }} disabled={!hasFrameDetails || !videoMeta || equipmentBusy || exporting || processing || pushLive.isPending} onClick={() => void downloadMarked()}>
-                    {exporting ? exportLabel || "Recording marked video…" : "Download marked video + results"}
-                  </button>
-                  {exporting && <button className="btn red" style={{ justifyContent: "center" }} onClick={() => { exportStopRef.current = true; exportAbortRef.current?.abort(); }}>Cancel marked export</button>}
-                  <button className="btn ghost" style={{ justifyContent: "center" }} disabled={exporting} onClick={downloadResults}>
+                  {exportJob && !processing && <>
+                    {marked?.status === "ready" && <a className="btn" style={{ justifyContent: "center" }} href={markedVideoDownload(exportJob)}>Download marked MP4</a>}
+                    <button className="btn" style={{ justifyContent: "center" }} disabled={exporting}
+                      onClick={() => prepareMarked.mutate(exportJob)}>
+                      {exporting ? "Preparing marked video…" : marked?.status === "ready" ? "Prepare with current overlays" : "Prepare marked video"}
+                    </button>
+                    {exporting && <p role="status">{marked?.status === "encoding" ? `Encoding marked video · ${marked.percent ?? 0}%` : "Waiting for the export worker…"}</p>}
+                    {exporting && <button className="btn ghost" disabled={cancelMarked.isPending || prepareMarked.isPending}
+                      onClick={() => cancelMarked.mutate(exportJob)}>Cancel marked export</button>}
+                    {marked?.status === "cancelled" && <p role="status">Marked video export cancelled.</p>}
+                    {(prepareMarked.error || cancelMarked.error || marked?.error || markedQuery.error) && <p role="alert">
+                      {prepareMarked.error?.message ?? cancelMarked.error?.message ?? marked?.error ?? markedQuery.error?.message}
+                    </p>}
+                  </>}
+                  <button className="btn ghost" style={{ justifyContent: "center" }} onClick={downloadResults}>
                     {hasFrameDetails ? "Download Results + Frame Counts CSV" : "Download Event Report CSV"}
                   </button>
                   {backendJobActive && !serverOwnsPersistence && (

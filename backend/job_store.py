@@ -42,7 +42,7 @@ def save(job):
         received_bytes=job.received_bytes, total_bytes=job.total_bytes,
         received_ranges=job.received_ranges, streaming=job.streaming, upload_first=job.upload_first,
         source_identity=job.source_identity, recoverable=job.recoverable,
-        model_manifest=job.model_manifest,
+        model_manifest=job.model_manifest, marked_export=job.marked_export,
     ))
 
 
