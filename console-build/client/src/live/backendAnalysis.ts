@@ -172,12 +172,12 @@ function pause(ms: number, signal: AbortSignal) {
   });
 }
 
-async function jobRead<T>(url: string, id: string, stage: string, signal: AbortSignal, timeoutMs: number,
+async function jobRead<T>(url: string, id: string, stage: string, signal: AbortSignal, timeoutMs: number | undefined,
   onStage: ((message: string) => void) | undefined,
   decode: (response: Response, onActivity: () => void) => Promise<T>, idleMs?: number): Promise<T> {
   for (let attempt = 0; attempt < 3; attempt++) {
     signal.throwIfAborted();
-    const timeout = AbortSignal.timeout(timeoutMs);
+    const timeout = timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs);
     const idle = new AbortController();
     let idleTimer: ReturnType<typeof setTimeout> | undefined;
     const onActivity = () => {
@@ -186,12 +186,13 @@ async function jobRead<T>(url: string, id: string, stage: string, signal: AbortS
     };
     onActivity();
     try {
-      const response = await fetch(url, { signal: AbortSignal.any([signal, timeout, idle.signal]), cache: "no-store" });
+      const signals = timeout ? [signal, idle.signal, timeout] : [signal, idle.signal];
+      const response = await fetch(url, { signal: AbortSignal.any(signals), cache: "no-store" });
       if (!TRANSIENT_READ_STATUSES.has(response.status)) return await decode(await checked(response), onActivity);
       await response.body?.cancel().catch(() => undefined);
     } catch (error) {
       signal.throwIfAborted();
-      if (!timeout.aborted && !idle.signal.aborted && !(error instanceof TypeError) && !(error instanceof SyntaxError)
+      if (!timeout?.aborted && !idle.signal.aborted && !(error instanceof TypeError) && !(error instanceof SyntaxError)
         && !(error instanceof DOMException && ["NetworkError", "TimeoutError", "AbortError"].includes(error.name))) {
         throw error;
       }
@@ -446,7 +447,7 @@ export async function analyzeUpload<T extends { frames: unknown[] } = BackendRes
       ? { ...report, events: report.events.map((event, index) => ({ ...event,
           ...(manifest.clips[index] ? { clip: manifest.clips[index] } : {}) })),
           evidenceErrors: manifest.errors, elapsedSeconds: manifest.elapsedSeconds } as T
-      : await jobRead<T>(`${job}/result`, id, "downloading analysis results", signal, 300_000,
+      : await jobRead<T>(`${job}/result`, id, "downloading analysis results", signal, undefined,
         options?.onStage, (response, onActivity) => readResult<T>(response, onActivity, options?.onStage), 20_000);
     completed = true;
     if (!retainJob) {
