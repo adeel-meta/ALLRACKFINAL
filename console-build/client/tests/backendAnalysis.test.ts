@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { activeAnalysis, analysisPreview, analyzeUpload, stopActiveAnalysis } from "../src/live/backendAnalysis";
+import { activeAnalysis, analysisPreview, analysisResult, analyzeUpload, stopActiveAnalysis } from "../src/live/backendAnalysis";
 
 test("upload-first uses ordered source chunks even when streaming is available", async () => {
   const original = globalThis.fetch;
@@ -184,6 +184,31 @@ test("a failed optional report fetch falls back to the complete result", async (
     const result = await analyzeUpload<{ frames: number[] }>(new File(["v"], "test.mp4"),
       { sampleFps: 1 }, new AbortController().signal, () => {}, { retainJob: true, onReport: () => { throw new Error("unexpected"); } });
     expect(result.result.frames).toEqual([42]);
+  } finally { globalThis.fetch = original; }
+});
+
+test("rack analysis can return the report and clip before downloading frame details", async () => {
+  const original = globalThis.fetch;
+  const id = "8".repeat(32);
+  const resultUrls: string[] = [];
+  const event = { kind: "INCONCLUSIVE", clip: "event-0.mp4" };
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (!url.includes("/result")) return Response.json({ status: "done" });
+    resultUrls.push(url);
+    return url.endsWith("?view=summary")
+      ? Response.json({ frames: [], sampleCount: 2765, events: [event] })
+      : Response.json({ frames: [1, 2], events: [event] });
+  };
+  try {
+    const signal = new AbortController().signal;
+    const { result } = await analyzeUpload(new File(["v"], "test.webm"), { sampleFps: 5 }, signal, () => {}, {
+      resumeJobId: id, summaryFirst: true, retainJob: true,
+    });
+    expect(result).toMatchObject({ frames: [], sampleCount: 2765, events: [event] });
+    const details = await analysisResult<{ frames: number[] }>(id, signal, false);
+    expect(details.frames).toEqual([1, 2]);
+    expect(resultUrls).toEqual([`/api/video-analysis/jobs/${id}/result?view=summary`, `/api/video-analysis/jobs/${id}/result`]);
   } finally { globalThis.fetch = original; }
 });
 

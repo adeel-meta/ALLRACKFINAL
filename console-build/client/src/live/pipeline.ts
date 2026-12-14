@@ -210,6 +210,7 @@ export interface RunDiagnostics {
 export interface PipelineOutput {
   width?: number; height?: number; duration?: number; elapsedSeconds?: number; skipped?: number;
   analyzedFrames?: number;
+  sampleCount?: number;
   physicalSlots?: SlotBox[];
   frames: FrameResult[];
   events: LiveEvent[];

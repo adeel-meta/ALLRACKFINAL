@@ -3,7 +3,7 @@ import { buildMarkedAss } from "./live/markedAss";
 import { readReferences, referenceKey, slotPatch, type EmptyReferences } from "./live/slotVisibility";
 import { scaleSlotBoxes, validSlotBoxes, type SlotBox } from "./live/physicalSlots";
 import { canSaveEvent, hasEventEvidence, hasReviewClip, isReviewCue } from "./live/eventEvidence";
-import { AnalysisConnectionError, activeAnalysis, analysisClip, analysisHealth, analysisPreview, cam04Calibration, isRememberedAnalysis, releaseAnalysis, stopActiveAnalysis, type AnalysisConfig, type BackgroundSave, type UploadProgress } from "./live/backendAnalysis";
+import { AnalysisConnectionError, activeAnalysis, analysisClip, analysisHealth, analysisPreview, analysisResult, cam04Calibration, isRememberedAnalysis, rememberedAnalysis, releaseAnalysis, stopActiveAnalysis, type AnalysisConfig, type BackgroundSave, type UploadProgress } from "./live/backendAnalysis";
 import { activeRackTask, clearFinishedRackTask, startRackTask, subscribeRackTask, type RackReport, type RackTask } from "./live/backgroundAnalysis";
 import { latestPreview } from "./live/latestPreview";
 import { inferencePercent } from "./live/footageSync";
@@ -405,6 +405,35 @@ export function Evaluation({ state }: { state: State }) {
   const stopRef = useRef(false);
   const [liveFrame, setLiveFrame] = useState<FrameResult | null>(null);
   const [output, setOutput] = useState<PipelineOutput | null>(null);
+  const [detailStage, setDetailStage] = useState("");
+  const detailDownload = useRef<AbortController | null>(null);
+  const openReport = useMutation({
+    mutationFn: async (id: string) => {
+      const report = await analysisResult<RackReport>(id, AbortSignal.timeout(60_000), true);
+      if (!report.diagnostics) throw new Error("The saved job is not a rack report.");
+      return report;
+    },
+    onSuccess: (report, id) => {
+      if (!isRememberedAnalysis(id)) return;
+      analysisIdRef.current = id;
+      setBackendJobActive(true);
+      setServerOwnsPersistence(true);
+      setSelFrame(0);
+      setLiveFrame(null);
+      setOutput(report);
+    },
+  });
+  const frameDetails = useMutation({
+    mutationFn: (id: string) => {
+      const controller = new AbortController();
+      detailDownload.current = controller;
+      return analysisResult<RackReport>(id, controller.signal, false, setDetailStage);
+    },
+    onSuccess: (report, id) => {
+      if (analysisIdRef.current === id) setOutput(current => current && { ...current, frames: report.frames });
+    },
+    onSettled: () => { detailDownload.current = null; setDetailStage(""); },
+  });
   const [liveEvents, setLiveEvents] = useState<LiveEvent[]>([]);
   const [liveLog, setLiveLog] = useState<string[]>([]);
   const [runNote, setRunNote] = useState("");
@@ -451,6 +480,7 @@ export function Evaluation({ state }: { state: State }) {
       mountedRef.current = false;
       previewRef.current?.queue.close();
       previewRef.current = null;
+      detailDownload.current?.abort();
       exportAbortRef.current?.abort();
       if (analysisIdRef.current && !activeRackTask() && !savingEvidenceRef.current) void releaseAnalysis(analysisIdRef.current);
       const id = mediaSourceRef.current;
@@ -574,7 +604,8 @@ export function Evaluation({ state }: { state: State }) {
       if (!task.backgroundEvents) legacyReportRef.current?.(task.report);
     }
     if (task.backgroundEvents && task.result) {
-      setOutput(task.result);
+      const result = task.result;
+      setOutput(current => current?.events === result.events && current.frames.length ? current : result);
       const save = task.backgroundSave;
       setRunNote(!save || save.saving ? "Analysis complete. The server is saving the report and event videos."
         : save.error ? `Analysis complete. Server save: ${save.error}`
@@ -597,6 +628,7 @@ export function Evaluation({ state }: { state: State }) {
       toast("Finish saving the current event videos before loading another video.");
       return;
     }
+    detailDownload.current?.abort();
     eventSaveRef.current = null;
     setEventSaveError("");
     setEvidenceWarning("");
@@ -893,7 +925,7 @@ export function Evaluation({ state }: { state: State }) {
       sourceName: `Live Lab · ${task.file.name} · ${fmtClock(0)}–${fmtClock(report.duration)}`.slice(0, 200),
       videoName: task.file.name.slice(0, 200), rackFull: config.rackFull ?? full,
       holdSeconds: config.holdSeconds ?? hold, graceSeconds: config.graceSeconds ?? grace,
-      sampleCount: report.frames.length, durationSec: Math.round(report.duration * 10) / 10,
+      sampleCount: report.sampleCount ?? report.frames.length, durationSec: Math.round(report.duration * 10) / 10,
       rawTransitions: report.rawTransitions, heldTransitions: report.heldTransitions,
       scoredPlus: report.scoredPlus, scoredMinus: report.scoredMinus,
       inconclusive: report.inconclusiveCount + report.unconfirmedCount, pending: report.pendingCount,
@@ -901,16 +933,17 @@ export function Evaluation({ state }: { state: State }) {
       events: report.events.map(({ t, kind, label, from, to, durationSec, points, scored, note }) =>
         ({ t, kind, label, from, to, durationSec, points, scored, note })),
     });
-    keepReviewClipsRef.current = report.events.some(hasReviewClip);
+    keepReviewClipsRef.current = report.sampleCount !== undefined || report.events.some(hasReviewClip);
     const proposals = report.events.filter(canSaveEvent);
     const available = proposals.filter(hasEventEvidence);
     if (available.length < proposals.length) setEvidenceWarning(`${proposals.length - available.length} event video(s) could not be created.`);
     if (available.length && report.skipped === 0) pushLive.mutate(report);
-    else if (!keepReviewClipsRef.current) void dismissBackendJob();
+    else if (!keepReviewClipsRef.current && report.sampleCount === undefined) void dismissBackendJob();
   }, [processing, videoMeta]);
 
   const runInference = async () => {
     if (runLockRef.current || processing) return;
+    detailDownload.current?.abort();
     if (profileState !== 'ready') { toast('Load the saved CAM 04 zones before starting analysis.'); return; }
     if (equipmentBusy) { toast("Finish the plates video analysis first."); return; }
     if (pushLive.isPending || (eventSaveBlocking && !pushedLive)) {
@@ -969,7 +1002,7 @@ export function Evaluation({ state }: { state: State }) {
         sourceName: `Live Lab · ${videoName} · ${fmtClock(0)}–${fmtClock(report.duration)}`.slice(0, 200),
         videoName: videoName.slice(0, 200), rackFull: config.rackFull ?? full, holdSeconds: config.holdSeconds ?? hold,
         graceSeconds: config.graceSeconds ?? grace,
-        sampleCount: report.frames.length, durationSec: Math.round(report.duration * 10) / 10,
+        sampleCount: report.sampleCount ?? report.frames.length, durationSec: Math.round(report.duration * 10) / 10,
         rawTransitions: report.rawTransitions, heldTransitions: report.heldTransitions,
         scoredPlus: report.scoredPlus, scoredMinus: report.scoredMinus,
         inconclusive: report.inconclusiveCount + report.unconfirmedCount, pending: report.pendingCount,
@@ -999,11 +1032,12 @@ export function Evaluation({ state }: { state: State }) {
       const missingEvidence = proposed.length - evidenceReady.length;
       const keepJobForEvidence = evidenceReady.length > 0 && out.skipped === 0;
       const keepJobForReview = out.events.some(hasReviewClip);
-      keepReviewClipsRef.current = keepJobForReview;
+      keepReviewClipsRef.current = keepJobForReview || out.sampleCount !== undefined;
       if (missingEvidence) {
         setEvidenceWarning(`${missingEvidence} event video(s) could not be created. Those events cannot be added to the Event Log; available event videos can still be saved.`);
       }
-      if ((keepJobForEvidence || keepJobForReview) && id) {
+      const keepJob = keepJobForEvidence || keepJobForReview || out.sampleCount !== undefined;
+      if (keepJob && id) {
         analysisIdRef.current = id;
         setBackendJobActive(true);
       } else {
@@ -1018,12 +1052,13 @@ export function Evaluation({ state }: { state: State }) {
         setLiveFrame(first);
         void seekVideo(video, first.t).then(() => drawOverlay(first, w, h, buildIdMap(out))).catch(() => drawOverlay(null,w,h));
       }
+      const samples = out.sampleCount ?? out.frames.length;
       setRunNote(
         keepJobForReview
-          ? `Python analysis finished · ${out.frames.length} samples in ${out.elapsedSeconds.toFixed(1)}s. Possible take/return clips are available below for review only; no points were awarded for those cues.`
+          ? `Python analysis finished · ${samples} samples in ${out.elapsedSeconds.toFixed(1)}s. Possible take/return clips are available for review.`
           : keepJobForEvidence
-          ? `Python analysis finished · ${out.frames.length} samples in ${out.elapsedSeconds.toFixed(1)}s. Save event videos when ready, then delete the server copy.`
-          : `Python analysis finished · ${out.frames.length} samples in ${out.elapsedSeconds.toFixed(1)}s. Server copy removed.`,
+          ? `Python analysis finished · ${samples} samples in ${out.elapsedSeconds.toFixed(1)}s. Event videos are ready.`
+          : `Python analysis finished · ${samples} samples in ${out.elapsedSeconds.toFixed(1)}s.`,
       );
       publishReport(out);
       // The Event Log gets the exact source excerpts as soon as a run completes.
@@ -1075,6 +1110,11 @@ export function Evaluation({ state }: { state: State }) {
 
   const seekToEvent = (e: LiveEvent) => {
     if (!output || !videoMeta) return;
+    if (!output.frames.length) {
+      const video = videoRef.current;
+      if (video && !processing) void seekVideo(video, e.t).catch(() => toast("Could not seek to the event."));
+      return;
+    }
     let best = 0;
     let bestD = Infinity;
     output.frames.forEach((f, i) => { const d = Math.abs(f.t - e.t); if (d < bestD) { bestD = d; best = i; } });
@@ -1094,16 +1134,20 @@ export function Evaluation({ state }: { state: State }) {
     const rows = [
       "time_sec,clock,event,slot,track,slots_from,slots_to,duration_sec,points,scored,verdict,note",
       ...output.events.map((e, i) => [e.t.toFixed(1), fmtClock(e.t), e.kind, e.slot == null ? "" : e.slot + 1, e.trackId ?? "", e.from, e.to, e.durationSec ?? "", e.points, e.scored, verdicts[i] ?? "accepted", `"${e.note.replace(/"/g, '""')}"`].join(",")),
-      "",
-      "frame_t,slots_occupied,rack_raw,rack_detected,rack_counted,rack_smooth,rack_held,persons,carrying,your_count,reused_detection",
-      ...output.frames.map((f, i) => [f.t.toFixed(1), f.slotsOccupied, f.rackRaw, f.rackDetected, f.rackCounted, f.rackSmooth, f.rackHeld, f.persons.length, `"${f.carryingIds.join(";")}"`, humanCounts[i] ?? "", f.reused ?? false].join(",")),
     ];
+    if (output.frames.length) {
+      rows.push("", "frame_t,slots_occupied,rack_raw,rack_detected,rack_counted,rack_smooth,rack_held,persons,carrying,your_count,reused_detection");
+      for (const [i, f] of output.frames.entries()) {
+        rows.push([f.t.toFixed(1), f.slotsOccupied, f.rackRaw, f.rackDetected, f.rackCounted, f.rackSmooth, f.rackHeld, f.persons.length,
+          `"${f.carryingIds.join(";")}"`, humanCounts[i] ?? "", f.reused ?? false].join(","));
+      }
+    }
     downloadFile("all-rack-live-lab-results.csv", rows.join("\n"));
-    toast("Live Lab results (events + per-frame counts + your manual counts) downloaded.");
+    toast(output.frames.length ? "Live Lab results and frame counts downloaded." : "Event report downloaded.");
   };
 
   const downloadMarked = async () => {
-    if (!output || !videoMeta || equipmentBusy || exporting || processing || pushLive.isPending) return;
+    if (!output?.frames.length || !videoMeta || equipmentBusy || exporting || processing || pushLive.isPending) return;
     const video = videoRef.current;
     const overlay = overlayRef.current;
     if (!video || !overlay) { toast("Load the tested video before downloading the marked copy."); return; }
@@ -1182,11 +1226,13 @@ export function Evaluation({ state }: { state: State }) {
   }, [output, hold, grace]);
 
   const sel = processing ? liveFrame : output?.frames[selFrame] ?? liveFrame;
+  const rememberedJob = rememberedAnalysis();
+  const hasFrameDetails = Boolean(output?.frames.length);
   const progressPercent = progress
     ? inferencePercent(progress.done, progress.total, progress.framesComplete ?? !progress.sourceFrames) : null;
   const rackAppearance = output?.diagnostics.cam04SlotAppearance;
   const anotherServerJob = !!serverJob && recovery?.id !== serverJob.id;
-  const canRun = rackStatus === "ready" && profileState === 'ready' && !!videoMeta && !equipmentBusy && !editingSlots && !processing && !exporting && !pushLive.isPending && !(eventSaveBlocking && !pushedLive) && !anotherServerJob && !stopServerJob.isPending;
+  const canRun = rackStatus === "ready" && profileState === 'ready' && !!videoMeta && !equipmentBusy && !editingSlots && !processing && !exporting && !pushLive.isPending && !(eventSaveBlocking && !pushedLive) && !anotherServerJob && !stopServerJob.isPending && !openReport.isPending;
 
   const pointerNative = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const c = e.currentTarget;
@@ -1355,6 +1401,14 @@ export function Evaluation({ state }: { state: State }) {
           <span className="chip amber">Plates &amp; machines · weight-plate detections</span>
         </div>
       </div>
+      {rememberedJob && !output && !processing && !equipmentBusy && (
+        <div className="card" style={{ padding: 16, marginBottom: 14 }}>
+          <button className="btn sm" disabled={openReport.isPending} onClick={() => openReport.mutate(rememberedJob)}>
+            {openReport.isPending ? "Opening report…" : "Open last server report"}
+          </button>
+          {openReport.error && <p role="alert">{openReport.error.message}</p>}
+        </div>
+      )}
       {serverJob && !processing && !equipmentBusy && (
         <div className="card" style={{ padding: 16, marginBottom: 14 }}>
           <p role="status" className="sub" style={{ marginBottom: 8 }}>
@@ -1649,7 +1703,7 @@ export function Evaluation({ state }: { state: State }) {
                 {compare && output && (
                   <p style={{ fontSize: 12.5, color: "var(--ink2)", lineHeight: 1.6 }}>
                     <b>{compare.name}</b> (Python): {compare.samples} samples · {compare.transitions} raw transitions · counts {compare.min}–{compare.max}.<br />
-                    <b>This live run</b> (Python service): {output.frames.length} samples · {output.rawTransitions} raw slot change(s) · {output.heldTransitions} confirmed slot flip(s). Use the same calibration and sample rate to compare these runs.
+                    <b>This live run</b> (Python service): {output.sampleCount ?? output.frames.length} samples · {output.rawTransitions} raw slot change(s) · {output.heldTransitions} confirmed slot flip(s). Use the same calibration and sample rate to compare these runs.
                   </p>
                 )}
                 {compare && !output && <p style={{ fontSize: 12.5, color: "var(--ink2)" }}><b>{compare.name}</b>: {compare.samples} samples · {compare.transitions} raw transitions · counts {compare.min}–{compare.max}. Run live inference to compare against it.</p>}
@@ -1669,7 +1723,7 @@ export function Evaluation({ state }: { state: State }) {
 
       {output && (
         <div>
-          {output.analyzedFrames != null && <p className="sub">{output.analyzedFrames} source frames analysed · {output.frames.length} event-rule samples</p>}
+          {output.analyzedFrames != null && <p className="sub">{output.analyzedFrames} source frames analysed · {output.sampleCount ?? output.frames.length} event-rule samples</p>}
           <div className="kpis">
             {rackAppearance?.visibleSamples ? (
               <div className="card kpi">
@@ -1690,20 +1744,30 @@ export function Evaluation({ state }: { state: State }) {
               <div className="card">
                 <div className="card-head"><div><h3>{output.physicalSlots ? "Occupied Slots Over Time" : "Projection Bins Over Time"}</h3><p className="sub">{output.physicalSlots ? "The bold line shows confirmed occupied slots." : "The bold line shows estimated occupancy from projection bins."} Tap the chart to inspect a frame.</p></div></div>
                 <div style={{ padding: "2px 18px 8px" }}>
-                  <Timeline output={output} rackFull={full} onPick={inspectFrame} />
+                  {hasFrameDetails ? <Timeline output={output} rackFull={full} onPick={inspectFrame} /> : (
+                    <>
+                      <button className="btn ghost sm" disabled={processing || frameDetails.isPending || !backendJobActive}
+                        onClick={() => { const id = analysisIdRef.current; if (id) frameDetails.mutate(id); }}>
+                        {frameDetails.isPending ? detailStage || "Loading frame details…" : "Load frame details"}
+                      </button>
+                      {frameDetails.isPending && <button className="btn ghost sm" onClick={() => detailDownload.current?.abort()}>Cancel download</button>}
+                      {frameDetails.error && frameDetails.error.name !== "AbortError"
+                        && <p role="alert">{frameDetails.error.message}</p>}
+                    </>
+                  )}
                 </div>
                 <div className="card-head" style={{ borderTop: "1px solid var(--line)" }}>
                   <div><h3>Frame Inspector — manual check</h3><p className="sub">Step through the sampled frames and compare your own count with the model&apos;s</p></div>
                 </div>
                 <div style={{ padding: "0 18px 16px", display: "grid", gap: 10 }}>
-                  <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                  {hasFrameDetails && videoMeta && <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                     <button className="btn ghost sm" disabled={selFrame <= 0} onClick={() => inspectFrame(selFrame - 1)}>← Prev frame</button>
                     <span className="mono">Frame {selFrame + 1} / {output.frames.length} · {sel ? fmtClock(sel.t) : ""}</span>
                     <button className="btn ghost sm" disabled={selFrame >= output.frames.length - 1} onClick={() => inspectFrame(selFrame + 1)}>Next frame →</button>
                     <input type="range" aria-label="Scrub sampled frames" min={0} max={output.frames.length - 1} value={selFrame}
                       onChange={(e) => inspectFrame(Number(e.target.value))} style={{ flex: 1, minWidth: 120 }} />
-                  </div>
-                  {sel && (
+                  </div>}
+                  {hasFrameDetails && sel && videoMeta && (
                     <>
                       <div style={{ display: "flex", gap: 16, flexWrap: "wrap", fontSize: 13 }}>
                         <span>{output.physicalSlots ? "Slots occupied" : "Projection bins occupied"} · <b>{sel.slotsOccupied} / 32</b>{sel.slotPending.some(Boolean) ? ` · change pending at ${output.physicalSlots ? "slot" : "bin"} ${sel.slotPending.findIndex(Boolean) + 1}` : ""}</span>
@@ -1802,6 +1866,13 @@ export function Evaluation({ state }: { state: State }) {
                           ) : <p className="sub">{e.clip ? "The server copy was removed. Run the analysis again to reopen this review clip." : "No clip was produced for this cue. Tap its timestamp to inspect the source video."}</p>}
                         </div>
                       )}
+                      {hasEventEvidence(e) && backendJobActive && analysisIdRef.current && (
+                        <details>
+                          <summary style={{ cursor: "pointer" }}>Watch event clip</summary>
+                          <video controls playsInline preload="none" aria-label={`Event clip at ${fmtClock(e.t)}`}
+                            style={{ width: "100%", maxWidth: 640, marginTop: 8 }} src={analysisClip(analysisIdRef.current, e.clip!)} />
+                        </details>
+                      )}
                       {e.scored && !eventSaveRef.current && (
                         <div style={{ display: "flex", gap: 7, flexWrap: "wrap" }} role="group" aria-label={`Your verdict on event at ${fmtClock(e.t)}`}>
                           {(["accepted", "check", "rejected"] as Verdict[]).map((vd) => (
@@ -1824,7 +1895,7 @@ export function Evaluation({ state }: { state: State }) {
                   <div className="card-head"><div><h3>Event videos</h3><p className="sub">Real source clips appear in the Event Log after analysis</p></div></div>
                 <div style={{ padding: "0 18px 18px", display: "grid", gap: 9 }}>
                   <p style={{ fontSize: 12.5, color: "var(--muted)", lineHeight: 1.6 }}>
-                    {serverOwnsPersistence ? "The server saves the report and event videos in the background. " : savedRunId ? `This run is saved as evaluation run #${savedRunId} (see Previous Runs). ` : reportSaveError ? "The evaluation report could not be saved. " : "Saving this run to the console… "}
+                    {serverOwnsPersistence ? backgroundSave ? "The server saves the report and event videos in the background. " : "Report loaded from the analysis server. " : savedRunId ? `This run is saved as evaluation run #${savedRunId} (see Previous Runs). ` : reportSaveError ? "The evaluation report could not be saved. " : "Saving this run to the console… "}
                     TAKE evidence shows the carrying start and a second excerpt at re-rack, grace expiry, or the video end while still open. RETURN clips start at the return. If no TAKE was detected, its pickup footage cannot be linked automatically. Available source footage determines each excerpt’s length.
                     Confirmed event proposals save with source clips automatically when analysis finishes. Possible TAKE/RETURN review cues stay in the review list above and are not added to the Event Log. Keep this tab open until saving finishes. Lab output is pending frame verification.
                     A proposed +1 becomes final only after an operator confirms the return.
@@ -1856,11 +1927,13 @@ export function Evaluation({ state }: { state: State }) {
                         ? "Events and videos saved — open Event Log"
                         : eventSaveError ? "Retry saving event videos" : `Save ${savableEvents} event(s) with video`}
                   </button>}
-                  <button className="btn" style={{ justifyContent: "center" }} disabled={equipmentBusy || exporting || processing || pushLive.isPending} onClick={() => void downloadMarked()}>
+                  <button className="btn" style={{ justifyContent: "center" }} disabled={!hasFrameDetails || !videoMeta || equipmentBusy || exporting || processing || pushLive.isPending} onClick={() => void downloadMarked()}>
                     {exporting ? exportLabel || "Recording marked video…" : "Download marked video + results"}
                   </button>
                   {exporting && <button className="btn red" style={{ justifyContent: "center" }} onClick={() => { exportStopRef.current = true; exportAbortRef.current?.abort(); }}>Cancel marked export</button>}
-                  <button className="btn ghost" style={{ justifyContent: "center" }} disabled={exporting} onClick={downloadResults}>Download Results + Frame Counts CSV</button>
+                  <button className="btn ghost" style={{ justifyContent: "center" }} disabled={exporting} onClick={downloadResults}>
+                    {hasFrameDetails ? "Download Results + Frame Counts CSV" : "Download Event Report CSV"}
+                  </button>
                   {backendJobActive && !serverOwnsPersistence && (
                     <button className="btn ghost" style={{ justifyContent: "center" }} disabled={pushLive.isPending || processing}
                       onClick={() => void dismissBackendJob().then(() => toast("Server analysis deleted."))}>

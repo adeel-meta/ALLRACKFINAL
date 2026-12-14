@@ -50,7 +50,7 @@ export function startRackTask(file: File, config: AnalysisConfig, meta: RackTask
     try {
       const response = await analyzeUpload<RackReport>(file, config, controller.signal,
         (progress) => update({ progress }), {
-          retainJob: true, resumeJobId, background, uploadFirst: true,
+          retainJob: true, resumeJobId, background, uploadFirst: true, summaryFirst: true,
           onJob: ({ id, backgroundEvents }) => update({ id, backgroundEvents }),
           onBackgroundSave: backgroundSave => update({ backgroundSave }),
           onStage: stage => update({ stage }),

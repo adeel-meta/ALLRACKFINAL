@@ -111,8 +111,14 @@ export async function stopActiveAnalysis(id: string): Promise<boolean> {
 const ACTIVE_JOB_STORAGE_KEY = "all-rack-video-analysis-job";
 
 export function isRememberedAnalysis(id: string) {
-  try { return sessionStorage.getItem(ACTIVE_JOB_STORAGE_KEY) === id; }
-  catch { return false; }
+  return rememberedAnalysis() === id;
+}
+
+export function rememberedAnalysis() {
+  try {
+    const id = sessionStorage.getItem(ACTIVE_JOB_STORAGE_KEY);
+    return id && /^[a-f0-9]{32}$/.test(id) ? id : null;
+  } catch { return null; }
 }
 
 export function rememberAnalysisJobId(id: string | null) {
@@ -230,6 +236,13 @@ async function readResult<T>(response: Response, onActivity: () => void,
   return JSON.parse(await new Blob(chunks).text()) as T;
 }
 
+export function analysisResult<T>(id: string, signal: AbortSignal, summary: boolean,
+  onStage?: (message: string) => void) {
+  return jobRead<T>(`${path}/jobs/${encodeURIComponent(id)}/result${summary ? "?view=summary" : ""}`,
+    id, "downloading analysis results", signal, undefined, onStage,
+    (response, onActivity) => readResult<T>(response, onActivity, onStage), 20_000);
+}
+
 function formatGiB(bytes: number) {
   return `${(bytes / 1024 ** 3).toFixed(2)} GiB`;
 }
@@ -241,6 +254,7 @@ export async function analyzeUpload<T extends { frames: unknown[] } = BackendRes
     onStage?: (message: string) => void;
     onLiveUpdate?: (update: { events: PipelineOutput["events"]; log: string[] }) => void;
     onReport?: (report: T) => void;
+    summaryFirst?: boolean;
     background?: { runKey: string; videoName: string };
     /** Wait until the complete source is uploaded before starting inference. */
     uploadFirst?: boolean;
@@ -400,7 +414,7 @@ export async function analyzeUpload<T extends { frames: unknown[] } = BackendRes
         if ((data.status === "running" || data.status === "failed") && data.reportReady && options?.onReport && !reportRequest) {
           reportRequest = (async () => {
             try {
-              const response = await checked(await fetch(`${job}/report`, {
+              const response = await checked(await fetch(`${job}/report${options.summaryFirst ? "?view=summary" : ""}`, {
                 signal: AbortSignal.any([workSignal, AbortSignal.timeout(30_000)]), cache: "no-store",
               }));
               const report = await response.json() as T;
@@ -447,8 +461,7 @@ export async function analyzeUpload<T extends { frames: unknown[] } = BackendRes
       ? { ...report, events: report.events.map((event, index) => ({ ...event,
           ...(manifest.clips[index] ? { clip: manifest.clips[index] } : {}) })),
           evidenceErrors: manifest.errors, elapsedSeconds: manifest.elapsedSeconds } as T
-      : await jobRead<T>(`${job}/result`, id, "downloading analysis results", signal, undefined,
-        options?.onStage, (response, onActivity) => readResult<T>(response, onActivity, options?.onStage), 20_000);
+      : await analysisResult<T>(id, signal, options?.summaryFirst === true, options?.onStage);
     completed = true;
     if (!retainJob) {
       await releaseAnalysis(id);

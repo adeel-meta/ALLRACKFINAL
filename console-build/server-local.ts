@@ -198,6 +198,21 @@ async function startVideoAnalysis(req: Request, url: URL) {
 
 async function handleVideoAnalysis(req: Request, url: URL) {
   if (req.method === "POST" && url.pathname === "/api/video-analysis/jobs") return startVideoAnalysis(req, url);
+  if (req.method === "GET" && url.searchParams.get("view") === "summary"
+      && /^\/api\/video-analysis\/jobs\/[a-f0-9]{32}\/(result|report)$/.test(url.pathname)) {
+    const source = new URL(url);
+    source.search = "";
+    const response = await localApi(req, source);
+    if (!response?.ok) return response;
+    try {
+      const { frames, ...report } = await response.json();
+      if (!Array.isArray(frames)) throw new Error("Missing frame data");
+      return Response.json({ ...report, sampleCount: frames.length, frames: [] },
+        { headers: { "Cache-Control": "no-store" } });
+    } catch {
+      return Response.json({ error: "Could not read the saved analysis report." }, { status: 502 });
+    }
+  }
   const id = /^\/api\/video-analysis\/jobs\/([a-f0-9]{32})$/.exec(url.pathname)?.[1];
   const job = id ? backgroundJobs.get(id) : undefined;
   if (job?.state.saving && req.method === "DELETE") {
