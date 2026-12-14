@@ -111,13 +111,23 @@ jobs:
           ALLRACK_BACKEND_IMAGE: ${{ steps.refs.outputs.backend }}
           ALLRACK_FRONTEND_IMAGE: ${{ steps.refs.outputs.frontend }}
         run: |
-          compose=(docker compose -p allrack-ci -f docker-compose.yml -f deploy/cpanel/compose.images.yml)
+          compose=(docker compose -p allrack-ci --profile postgres -f docker-compose.yml -f deploy/cpanel/compose.images.yml)
           trap '"${compose[@]}" down --volumes' EXIT
           printf '%s\n' 'POSTGRES_PASSWORD=ci-only' \
             'DATABASE_URL=postgresql://allrack:ci-only@postgres:5432/allrack' \
             'ALLRACK_OPERATOR_EMAIL=ci@example.test' 'ALLRACK_OPERATOR_PASSWORD=ci-only' > .env
           "${compose[@]}" pull postgres backend frontend caddy
           "${compose[@]}" up -d --wait --wait-timeout 180 postgres
+          # Production expects a staged operator database. Initialize the same
+          # schema in the disposable container without touching any real data.
+          "${compose[@]}" run --rm --no-deps -T frontend bun -e '
+            import { SQL } from "bun";
+            import { schemaStatements } from "./server/src/postgres";
+            const db = new SQL(process.env.DATABASE_URL);
+            try {
+              for (const statement of schemaStatements) await db.unsafe(statement);
+            } finally { await db.close(); }
+          '
           "${compose[@]}" up -d --no-build --pull never --wait --wait-timeout 180 backend frontend caddy
           if ! bash deploy/cpanel/check-console.sh; then
             "${compose[@]}" logs --tail=40 postgres backend frontend caddy
