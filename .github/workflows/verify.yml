@@ -1,5 +1,13 @@
-name: Verify console and analysis
-on: [push, pull_request]
+name: Verify, build and deploy ALL Rack
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
 jobs:
   verify:
     runs-on: ubuntu-24.04
@@ -37,3 +45,122 @@ jobs:
           python -m unittest discover -s verification/single-pipeline -p 'test_*.py'
           python -m unittest discover -s verification/identity-events-20261208 -p 'test_*.py'
           python -m unittest discover -s verification/deploy -p 'test_*.py'
+
+  build:
+    name: Publish and smoke test Docker images
+    if: github.ref == 'refs/heads/main'
+    needs: verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      backend: ${{ steps.refs.outputs.backend }}
+      frontend: ${{ steps.refs.outputs.frontend }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: registry
+        name: Resolve image names
+        run: |
+          printf 'backend=ghcr.io/%s-backend\nfrontend=ghcr.io/%s-frontend\n' \
+            "${GITHUB_REPOSITORY,,}" "${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+      - id: backend
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: backend/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.registry.outputs.backend }}:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,scope=backend,mode=max,ignore-error=true
+      - id: frontend
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: console-export/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.registry.outputs.frontend }}:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,scope=frontend,mode=max,ignore-error=true
+      - id: refs
+        name: Resolve published digests
+        env:
+          BACKEND: ${{ steps.registry.outputs.backend }}@${{ steps.backend.outputs.digest }}
+          FRONTEND: ${{ steps.registry.outputs.frontend }}@${{ steps.frontend.outputs.digest }}
+        run: |
+          printf 'backend=%s\nfrontend=%s\n' "$BACKEND" "$FRONTEND" >> "$GITHUB_OUTPUT"
+          printf 'Backend: `%s`\n\nFrontend: `%s`\n' "$BACKEND" "$FRONTEND" >> "$GITHUB_STEP_SUMMARY"
+      - name: Smoke test the published images with Compose
+        env:
+          ALLRACK_BACKEND_IMAGE: ${{ steps.refs.outputs.backend }}
+          ALLRACK_FRONTEND_IMAGE: ${{ steps.refs.outputs.frontend }}
+        run: |
+          compose=(docker compose -p allrack-ci -f docker-compose.yml -f deploy/cpanel/compose.images.yml)
+          trap '"${compose[@]}" down --volumes' EXIT
+          printf '%s\n' 'POSTGRES_PASSWORD=ci-only' \
+            'DATABASE_URL=postgresql://allrack:ci-only@postgres:5432/allrack' \
+            'ALLRACK_OPERATOR_EMAIL=ci@example.test' 'ALLRACK_OPERATOR_PASSWORD=ci-only' > .env
+          "${compose[@]}" pull postgres backend frontend caddy
+          "${compose[@]}" up -d --wait --wait-timeout 180 postgres
+          "${compose[@]}" up -d --no-build --pull never --wait --wait-timeout 180 backend frontend caddy
+          if ! bash deploy/cpanel/check-console.sh; then
+            "${compose[@]}" logs --tail=40 postgres backend frontend caddy
+            exit 1
+          fi
+
+  deploy:
+    name: Deploy to cPanel
+    needs: build
+    if: github.ref == 'refs/heads/main' && vars.CPANEL_AUTO_DEPLOY == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 250
+    environment: cpanel
+    concurrency:
+      group: allrack-cpanel-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install the tested release over SSH
+        env:
+          CPANEL_HOST: ${{ vars.CPANEL_SSH_HOST }}
+          CPANEL_USER: ${{ vars.CPANEL_SSH_USER }}
+          CPANEL_PORT: ${{ vars.CPANEL_SSH_PORT || '22' }}
+          CPANEL_KEY: ${{ secrets.CPANEL_SSH_KEY }}
+          CPANEL_KNOWN_HOSTS: ${{ secrets.CPANEL_SSH_KNOWN_HOSTS }}
+          BACKEND: ${{ needs.build.outputs.backend }}
+          FRONTEND: ${{ needs.build.outputs.frontend }}
+        run: |
+          if ! [[ "$CPANEL_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ && "$CPANEL_USER" =~ ^[a-zA-Z_][a-zA-Z0-9_-]*$ &&
+            "$CPANEL_PORT" =~ ^[0-9]{1,5}$ && -n "$CPANEL_KEY" && -n "$CPANEL_KNOWN_HOSTS" ]]; then
+            echo 'Configure the cPanel SSH variables and secrets before enabling deployment.' >&2
+            exit 1
+          fi
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$BACKEND" =~ ^ghcr\.io/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$ &&
+            "$FRONTEND" =~ ^ghcr\.io/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$ ]]
+          umask 077
+          SSH_DIR=$(mktemp -d "$RUNNER_TEMP/allrack-ssh.XXXXXX")
+          trap 'rm -f "$SSH_DIR/key" "$SSH_DIR/known_hosts"; rmdir "$SSH_DIR"' EXIT
+          printf '%s\n' "$CPANEL_KEY" > "$SSH_DIR/key"
+          printf '%s\n' "$CPANEL_KNOWN_HOSTS" > "$SSH_DIR/known_hosts"
+          ssh -T -p "$CPANEL_PORT" -i "$SSH_DIR/key" -o IdentitiesOnly=yes -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$SSH_DIR/known_hosts" \
+            -o ConnectTimeout=15 -o ServerAliveInterval=30 "$CPANEL_USER@$CPANEL_HOST" \
+            "bash -s -- '$GITHUB_SHA' '$BACKEND' '$FRONTEND'" < deploy/cpanel/deploy-release.sh

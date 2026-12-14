@@ -1,0 +1,5 @@
+services:
+  backend:
+    image: ${ALLRACK_BACKEND_IMAGE:?Set ALLRACK_BACKEND_IMAGE to the published image digest}
+  frontend:
+    image: ${ALLRACK_FRONTEND_IMAGE:?Set ALLRACK_FRONTEND_IMAGE to the published image digest}

@@ -13,7 +13,7 @@ Recommended path: **Docker Compose on the server**, then put **Apache/nginx** (c
 | `frontend` (Bun) | Operator console UI + PostgreSQL-backed API |
 | `backend` (Python/FastAPI) | Video inference (FFmpeg, ONNX, Ultralytics) |
 | `postgres` | `allrack` database, schema `operator_console` |
-| `caddy` | Entrypoint on port **18082**. `/api/video-analysis/*` goes through the signed-in operator console. Other `/api/*` requests go to Python. |
+| `caddy` | Entrypoint on port **18082**. Public requests go through the operator console, which checks the session on API calls. |
 
 ## 1. Build the upload package (on your PC)
 
@@ -141,6 +141,21 @@ bash deploy/cpanel/set-operator.sh adeel@allrack.io 'YourNewPassword'
 ```
 
 ## 7. Updates
+
+### GitHub Actions builds and cPanel deployment
+
+Pushes to `main` run the tests, publish the backend and frontend images to GitHub Container Registry, and start an isolated Compose stack to verify that the published pair serves the homepage and protects the analysis API. Each image is tagged with the full Git commit. The Actions run summary lists the exact image digests used for deployment. Pull requests run verification without publishing or deploying.
+
+To enable cPanel deployment once:
+
+1. Keep the existing checkout at `~/all-rack` on `main`. Keep the production `.env`, footage, and Compose volumes in place. For direct public HTTP access, put `ALLRACK_CADDY_PUBLISH=18082` in `.env` and move any local port edit out of `docker-compose.yml`. Keep tracked files clean so the deploy can fast-forward.
+2. Authorize a dedicated SSH key for the cPanel account that can run Docker. In the repository’s **Settings → Environments**, create `cpanel`. Set environment variables `CPANEL_SSH_HOST`, `CPANEL_SSH_USER`, and optionally `CPANEL_SSH_PORT` (default `22`). Add the private key as `CPANEL_SSH_KEY` and the server’s verified `known_hosts` entry as `CPANEL_SSH_KNOWN_HOSTS`. For a nonstandard port, the entry starts with `[hostname]:port`. Verify the fingerprint via your host’s console or administrator before saving it. Keep the private key in GitHub Secrets.
+3. If the GHCR packages are private, sign in on cPanel as the deployment user with a GitHub token that has `read:packages` and access to both packages. Use `docker login ghcr.io -u YOUR_GITHUB_USERNAME` and enter the token at the password prompt.
+4. Set the **repository variable** `CPANEL_AUTO_DEPLOY` to `true` under **Settings → Secrets and variables → Actions → Variables**. Restrict the `cpanel` environment to `main`. Run **Verify, build and deploy ALL Rack** from the Actions tab once, or push the next change to `main`.
+
+The deploy job downloads the verified image digests rather than building on cPanel. It waits for active inference and marked-video exports, keeps the database volume and retained jobs, and verifies Caddy after the update. A failed health check tries the previous container images if both were running before the update. That recovery uses the current server configuration, model files and database, so it is an image rollback rather than a database rollback. Deployment skips a superseded commit. If a run is still active after four hours, re-run the workflow once the console is idle.
+
+### Manual update
 
 ```bash
 cd ~/all-rack
