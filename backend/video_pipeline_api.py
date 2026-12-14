@@ -201,14 +201,12 @@ def run(job):
 
     def progress(frame, done, total, skipped, elapsed, *, estimated_total=False):
         current = dict(frame=frame, done=done, total=total, skipped=skipped, elapsedSeconds=elapsed)
-        if not getattr(job.config, 'allFrames', False):
-            job.progress = current
-            return
         entry = dict(done=done, frame=frame)
         with lock:
             job.preview_frames.append(entry)
-            current.update(sourceFrames=True, estimatedTotal=estimated_total, framesComplete=not estimated_total,
-                           preview=entry if done in job.previews else job.progress.get('preview'))
+            if getattr(job.config, 'allFrames', False):
+                current.update(sourceFrames=True, estimatedTotal=estimated_total, framesComplete=not estimated_total,
+                               preview=entry if done in job.previews else job.progress.get('preview'))
             job.progress = current
 
     def preview(done, jpeg):

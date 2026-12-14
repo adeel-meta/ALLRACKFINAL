@@ -1,16 +1,26 @@
-/** Only use detections from the displayed presentation timestamp. */
-export function matchingFootageFrame<T extends { t: number }>(
-  rows: Array<{ frame: T }>, presentationTime: number, tolerance = 0.005,
+/** Match nearby detections inside the analysed portion of the footage. */
+export function matchingAnalysedFrame<T extends { t: number }>(
+  rows: readonly (T | { frame: T })[], presentationTime: number, tolerance: number,
 ): T | null {
+  const frameAt = (i: number) => {
+    const row = rows[i];
+    return row && "frame" in row ? row.frame : row;
+  };
+  const last = frameAt(rows.length - 1);
+  // Allow a small difference between the browser and server presentation clocks.
+  if (!last || presentationTime > last.t + 0.04) return null;
   let left = 0;
   let right = rows.length;
   while (left < right) {
     const middle = (left + right) >>> 1;
-    if (rows[middle]!.frame.t < presentationTime) left = middle + 1;
+    if (frameAt(middle)!.t < presentationTime) left = middle + 1;
     else right = middle;
   }
-  const candidates = [rows[left - 1]?.frame, rows[left]?.frame].filter((row): row is T => row !== undefined);
-  const nearest = candidates.reduce<T | null>((best, row) => !best || Math.abs(row.t - presentationTime) < Math.abs(best.t - presentationTime) ? row : best, null);
+  const before = frameAt(left - 1);
+  const after = frameAt(left);
+  const nearest = before && after
+    ? (presentationTime - before.t <= after.t - presentationTime ? before : after)
+    : (before ?? after);
   return nearest && Math.abs(nearest.t - presentationTime) <= tolerance ? nearest : null;
 }
 

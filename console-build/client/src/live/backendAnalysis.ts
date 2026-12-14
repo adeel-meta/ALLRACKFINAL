@@ -392,7 +392,7 @@ export async function analyzeUpload<T extends { frames: unknown[] } = BackendRes
       let previewCursor = 0;
       while (true) {
         workSignal.throwIfAborted();
-        const data = await readStatus(config.allFrames && options?.onPreviewFrames ? previewCursor : undefined);
+        const data = await readStatus(options?.onPreviewFrames ? previewCursor : undefined);
         if (!backgroundEvents && data.backgroundEvents === true) {
           backgroundEvents = true;
           options?.onJob?.({ id, backgroundEvents });

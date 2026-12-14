@@ -3,11 +3,10 @@ import { buildMarkedAss } from "./live/markedAss";
 import { readReferences, referenceKey, slotPatch, type EmptyReferences } from "./live/slotVisibility";
 import { scaleSlotBoxes, validSlotBoxes, type SlotBox } from "./live/physicalSlots";
 import { canSaveEvent, hasEventEvidence, hasReviewClip, isReviewCue } from "./live/eventEvidence";
-import { AnalysisConnectionError, activeAnalysis, analysisClip, analysisHealth, analysisPreview, analysisResult, cam04Calibration, isRememberedAnalysis, rememberedAnalysis, releaseAnalysis, stopActiveAnalysis, type AnalysisConfig, type BackgroundSave, type UploadProgress } from "./live/backendAnalysis";
+import { AnalysisConnectionError, activeAnalysis, analysisClip, analysisHealth, analysisResult, cam04Calibration, isRememberedAnalysis, rememberedAnalysis, releaseAnalysis, stopActiveAnalysis, type AnalysisConfig, type BackgroundSave, type UploadProgress } from "./live/backendAnalysis";
 import { activeRackTask, clearFinishedRackTask, startRackTask, subscribeRackTask, type RackReport, type RackTask } from "./live/backgroundAnalysis";
-import { latestPreview } from "./live/latestPreview";
-import { inferencePercent } from "./live/footageSync";
-import { previewPersonLabel, previewWithFallback } from "./live/preview";
+import { inferencePercent, matchingAnalysedFrame } from "./live/footageSync";
+import { previewPersonLabel } from "./live/preview";
 import { CAM04_OVERRIDE_KEY, cameraOverride, parseCameraProfile } from './live/cameraCalibration';
 import { encodeMedia, ExpiredAnalysisVideo, releaseSource, saveAnalysisClips, stageSource } from "./live/media";
 import { recordMarkedVideo, seekVideo } from "./live/videoPlayback";
@@ -21,8 +20,6 @@ import { MIRROR_POLY, NATIVE_H, NATIVE_W, RACK_CENTER, RACK_MAIN, pointInPolygon
 
 type Verdict = "accepted" | "rejected" | "check";
 type ModelStatus = "idle" | "loading" | "ready" | "error";
-type PreviewSample = { done: number; frame: FrameResult; jpeg?: { done: number; frame: FrameResult } };
-type PreviewPixels = { image: ImageBitmap | HTMLVideoElement | null; source: "server" | "local" | "marks"; frame: FrameResult };
 const ACTIVE_ANALYSIS_QUERY = ["video-analysis", "active"];
 type EventSave = {
   request: Parameters<typeof api.pushLiveEvents>[0];
@@ -341,7 +338,6 @@ export function Evaluation({ state }: { state: State }) {
   const [videoMeta, setVideoMeta] = useState<{ dur: number; w: number; h: number } | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const overlayRef = useRef<HTMLCanvasElement>(null);
-  const livePreviewRef = useRef<HTMLCanvasElement>(null);
   const calibFileRef = useRef<HTMLInputElement>(null);
   const slotFileRef = useRef<HTMLInputElement>(null);
   const [slotBoxes, setSlotBoxes] = useState<SlotBox[]>([]);
@@ -466,11 +462,11 @@ export function Evaluation({ state }: { state: State }) {
   const [backgroundSave, setBackgroundSave] = useState<BackgroundSave | undefined>();
   const taskUpdateRef = useRef<(task: RackTask) => void>(() => {});
   const taskReportRef = useRef<RackReport | undefined>(undefined);
-  const previewRef = useRef<{ task: RackTask; queue: ReturnType<typeof latestPreview<PreviewSample, PreviewPixels>> } | null>(null);
-  const [previewReady, setPreviewReady] = useState(false);
-  const [previewStatus, setPreviewStatus] = useState<"waiting" | "server" | "local" | "marks" | "failed">("waiting");
-  const failedPreviewDoneRef = useRef<number | null>(null);
-  const drawLiveOverlayRef = useRef<(frame: FrameResult | null, width: number, height: number) => void>(() => {});
+  const currentTaskRef = useRef<RackTask | null>(null);
+  const syncPlaybackRef = useRef<(mediaTime: number) => void>(() => {});
+  const [playbackTask, setPlaybackTask] = useState<RackTask | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [playbackError, setPlaybackError] = useState("");
   const [compare, setCompare] = useState<CsvCompare | null>(null);
   const csvRef = useRef<HTMLInputElement>(null);
 
@@ -478,8 +474,7 @@ export function Evaluation({ state }: { state: State }) {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      previewRef.current?.queue.close();
-      previewRef.current = null;
+      currentTaskRef.current = null;
       detailDownload.current?.abort();
       exportAbortRef.current?.abort();
       if (analysisIdRef.current && !activeRackTask() && !savingEvidenceRef.current) void releaseAnalysis(analysisIdRef.current);
@@ -493,70 +488,13 @@ export function Evaluation({ state }: { state: State }) {
   }, [videoUrl]);
 
   taskUpdateRef.current = (task) => {
-    if (previewRef.current?.task !== task) {
-      previewRef.current?.queue.close();
-      setPreviewReady(false);
-      setPreviewStatus("waiting");
-      failedPreviewDoneRef.current = null;
+    if (currentTaskRef.current !== task) {
+      currentTaskRef.current = task;
       if (task.running) {
         setAllFrames(task.config.allFrames === true);
         setSampleFps(task.config.sampleFps);
       }
-      let lastPaintedTime = -Infinity;
-      let nextServerAttempt = 0;
-      const queue = latestPreview<PreviewSample, PreviewPixels>(
-        async ({ frame, jpeg }, signal) => {
-          const id = task.id;
-          if (!id) return null;
-          const activeSignal = AbortSignal.any([signal, task.controller.signal]);
-          const pixels = await previewWithFallback<ImageBitmap | HTMLVideoElement>(activeSignal, async () => {
-            const video = videoRef.current;
-            if (!video) throw new Error("The source video is not ready.");
-            video.pause();
-            await seekVideo(video, frame.t, activeSignal, 1500, 0.005);
-            activeSignal.throwIfAborted();
-            return video;
-          }, async () => {
-            if (!jpeg || jpeg.frame.t < lastPaintedTime || performance.now() < nextServerAttempt) return null;
-            let bitmap: ImageBitmap | null = null;
-            try {
-              const response = await analysisPreview(id, jpeg.done,
-                AbortSignal.any([activeSignal, AbortSignal.timeout(4000)]));
-              bitmap = response ? await createImageBitmap(await response.blob()) : null;
-              return bitmap;
-            } finally {
-              if (!bitmap) nextServerAttempt = performance.now() + 3000;
-            }
-          });
-          return { ...pixels, frame: pixels.source === "server" ? jpeg!.frame : frame };
-        },
-        (_sample, { image, source, frame }) => {
-          if (!mountedRef.current || activeRackTask() !== task || task.controller.signal.aborted || !task.running) return;
-          const canvas = livePreviewRef.current;
-          if (!canvas) throw new Error("The preview canvas is not ready.");
-          if (canvas.width !== task.meta.w) canvas.width = task.meta.w;
-          if (canvas.height !== task.meta.h) canvas.height = task.meta.h;
-          const context = canvas.getContext("2d");
-          if (!context) throw new Error("The preview canvas is unavailable.");
-          if (image) context.drawImage(image, 0, 0, canvas.width, canvas.height);
-          else context.clearRect(0, 0, canvas.width, canvas.height);
-          setLiveFrame(frame);
-          drawLiveOverlayRef.current(frame, task.meta.w, task.meta.h);
-          setPreviewReady(true);
-          lastPaintedTime = frame.t;
-          failedPreviewDoneRef.current = null;
-          setPreviewStatus(source);
-        },
-        ({ image }) => { if (image && "close" in image) image.close(); },
-        (sample) => {
-          if (!mountedRef.current || activeRackTask() !== task || task.controller.signal.aborted) return;
-          failedPreviewDoneRef.current = sample.done;
-          setPreviewStatus("failed");
-        },
-      );
-      previewRef.current = { task, queue };
     }
-    if (!task.running || task.controller.signal.aborted) previewRef.current.queue.close();
     if (sourceFileRef.current !== task.file) {
       sourceFileRef.current = task.file;
       setVideoUrl(URL.createObjectURL(task.file));
@@ -589,8 +527,11 @@ export function Evaluation({ state }: { state: State }) {
       const pace = elapsedSeconds / done;
       setProgress({ done, total, frame, skipped, perFrameSec: Math.round(pace * 10) / 10,
         etaSec: total > 0 ? Math.max(0, Math.round(pace * (total - done))) : null, sourceFrames, estimatedTotal, framesComplete });
-      const jpeg = sourceFrames ? task.progress.preview : { done, frame };
-      if (task.id && task.running && done !== failedPreviewDoneRef.current) previewRef.current.queue.offer({ done, frame, jpeg });
+      if (task.running) {
+        setPlaybackTask(task);
+        const video = videoRef.current;
+        if (video?.paused) syncPlaybackRef.current(video.currentTime);
+      }
     }
     if (task.report && task.report !== taskReportRef.current) {
       taskReportRef.current = task.report;
@@ -613,8 +554,16 @@ export function Evaluation({ state }: { state: State }) {
 
   useEffect(() => {
     const video = videoRef.current;
-    if (processing && video) video.pause();
-  }, [processing, videoUrl]);
+    if (!video || !playbackTask?.running || playbackTask.file !== sourceFileRef.current) return;
+    video.playbackRate = 1;
+    video.defaultPlaybackRate = 1;
+    video.muted = true;
+    void video.play().catch(() => {
+      if (currentTaskRef.current === playbackTask && video.paused && !video.error) {
+        setPlaybackError("Press play to start the footage.");
+      }
+    });
+  }, [playbackTask, videoUrl]);
 
   const onVideo = async (f: File | undefined) => {
     if (!f) return;
@@ -629,11 +578,10 @@ export function Evaluation({ state }: { state: State }) {
     setReportSaveError("");
     setServerOwnsPersistence(false);
     setBackgroundSave(undefined);
-    previewRef.current?.queue.close();
-    previewRef.current = null;
-    setPreviewReady(false);
-    setPreviewStatus("waiting");
-    failedPreviewDoneRef.current = null;
+    currentTaskRef.current = null;
+    setPlaybackTask(null);
+    setPlaying(false);
+    setPlaybackError("");
     await dismissBackendJob();
     clearFinishedRackTask();
     const prev = mediaSourceRef.current;
@@ -665,7 +613,6 @@ export function Evaluation({ state }: { state: State }) {
     setVideoMeta(null);
     setOutput(null);
     setLiveFrame(null);
-    if (livePreviewRef.current) livePreviewRef.current.width = 0;
     if (overlayRef.current) overlayRef.current.width = 0;
     setSavedRunId(null);
     setPushedLive(false);
@@ -792,7 +739,7 @@ export function Evaluation({ state }: { state: State }) {
     }
   };
 
-  drawLiveOverlayRef.current = drawOverlay;
+
 
   // ---------- live inference ----------
   const saveLive = useMutation({
@@ -968,6 +915,8 @@ export function Evaluation({ state }: { state: State }) {
     setLiveFrame(null);
     drawOverlay(null, videoMeta.w, videoMeta.h);
     setOutput(null);
+    setPlaybackTask(null);
+    setPlaybackError("");
     setLiveEvents([]);
     setLiveLog([]);
     setVerdicts({});
@@ -1219,7 +1168,7 @@ export function Evaluation({ state }: { state: State }) {
     return { d, reasons };
   }, [output, hold, grace]);
 
-  const sel = processing ? liveFrame : output?.frames[selFrame] ?? liveFrame;
+  const sel = liveFrame;
   const rememberedJob = rememberedAnalysis();
   const hasFrameDetails = Boolean(output?.frames.length);
   const progressPercent = progress
@@ -1380,8 +1329,41 @@ export function Evaluation({ state }: { state: State }) {
 
   useEffect(() => {
     if (!videoMeta) return;
-    drawOverlay(sel ?? null, videoMeta.w, videoMeta.h, idMap);
-  }, [calib, editing, activeZone, videoMeta, sel, showZones, showBoxes, steadyBoxes, editingSlots, activeSlot, slotBoxes, slotDraft, savedSlotBoxes, output]);
+    const video = videoRef.current;
+    if (video && !editing && !editingSlots) syncPlaybackRef.current(video.currentTime);
+    else drawOverlay(null, videoMeta.w, videoMeta.h, idMap);
+  }, [calib, editing, activeZone, videoMeta, sel, showZones, showBoxes, steadyBoxes, editingSlots, activeSlot, slotBoxes, slotDraft, savedSlotBoxes, output, processing, playing]);
+
+  syncPlaybackRef.current = (mediaTime) => {
+    if (!videoMeta || exporting) return;
+    const task = currentTaskRef.current;
+    const savedFrames = output?.frames.length ? output.frames : null;
+    const rows = savedFrames ?? task?.previewFrames;
+    const tolerance = !savedFrames && task?.config.allFrames ? 0.075 : Math.min(0.5, 1 / (task?.config.sampleFps ?? sampleFps));
+    const frame = rows ? matchingAnalysedFrame(rows, mediaTime, tolerance) : null;
+    setLiveFrame(frame);
+    drawOverlay(frame, videoMeta.w, videoMeta.h, idMap);
+  };
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !playing || exporting) return;
+    let frameId = 0;
+    if (typeof video.requestVideoFrameCallback === "function") {
+      const update = (_now: number, frame: VideoFrameCallbackMetadata) => {
+        syncPlaybackRef.current(frame.mediaTime);
+        frameId = video.requestVideoFrameCallback(update);
+      };
+      frameId = video.requestVideoFrameCallback(update);
+      return () => video.cancelVideoFrameCallback(frameId);
+    }
+    const update = () => {
+      syncPlaybackRef.current(video.currentTime);
+      frameId = requestAnimationFrame(update);
+    };
+    frameId = requestAnimationFrame(update);
+    return () => cancelAnimationFrame(frameId);
+  }, [videoUrl, playing, exporting]);
 
   return (
     <section>
@@ -1504,15 +1486,18 @@ export function Evaluation({ state }: { state: State }) {
               {videoUrl && (
                 <div style={{ marginTop: 12 }}>
                   <div className="live-stage">
-                    <video ref={videoRef} src={videoUrl} controls={!processing && !exporting} preload="auto" playsInline muted={processing}
-                      style={{ visibility: processing && previewReady ? "hidden" : "visible" }}
+                    <video ref={videoRef} src={videoUrl} controls={!exporting} preload="auto" playsInline
                       onLoadedMetadata={(e) => {
                         const v = e.currentTarget;
                         setVideoMeta({ dur: v.duration || 0, w: v.videoWidth || 1280, h: v.videoHeight || 720 });
                       }}
-                      onSeeked={() => { if (!processing && sel) drawOverlay(sel, videoMeta?.w ?? 1280, videoMeta?.h ?? 720, idMap); }} />
-                    <canvas ref={livePreviewRef} aria-label="Latest analyzed video frame"
-                      style={{ display: processing && previewReady ? "block" : "none", position: "absolute", inset: 0, width: "100%", height: "100%", pointerEvents: "none" }} />
+                      onPlay={() => { setPlaying(true); setPlaybackError(""); }}
+                      onPause={() => setPlaying(false)}
+                      onEnded={() => setPlaying(false)}
+                      onError={() => setPlaybackError("The browser could not play this video.")}
+                      onSeeked={(e) => {
+                        if (!exporting && !editing && !editingSlots) syncPlaybackRef.current(e.currentTarget.currentTime);
+                      }} />
                     <canvas ref={overlayRef}
                       className={`live-overlay${(editing || editingSlots) && !processing ? " editing" : ""}`}
                       aria-label={editingSlots ? "Physical slot calibration. Drag to draw the selected slot." : editing ? "Calibration overlay. Click to add a corner of the selected zone. Drag a corner to move it." : "Detection overlay: rack zones, mirror exclusion zone, dumbbell boxes and person tracks"}
@@ -1521,23 +1506,20 @@ export function Evaluation({ state }: { state: State }) {
                       onPointerUp={onCalibUp}
                       onPointerCancel={() => { dragRef.current = null; slotAnchor.current = null; setSlotDraft(null); }} />
                   </div>
-                  {processing && <p className="sub" style={{ marginTop: 8 }} role={previewStatus === "failed" ? "alert" : "status"}>
-                    {previewStatus === "failed" ? "The video preview could not be displayed. Analysis is continuing."
-                      : previewStatus === "marks" ? "Live detections · footage unavailable"
-                      : previewReady && liveFrame ? `Live analysis · video time ${liveFrame.t.toFixed(1)}s`
-                      : uploadProgress && uploadProgress.uploadedBytes < uploadProgress.totalBytes
-                        ? "Uploading video. Live analysis starts when the upload finishes."
-                        : "Waiting for the first analysed frame."}</p>}
+                  {playbackError && <p className="sub" role="status">{playbackError}</p>}
+                  {processing && <p className="sub" style={{ marginTop: 8 }}>{progress
+                    ? `Analysis through ${fmtClock(progress.frame.t)} · boxes appear at analysed video times.`
+                    : "Live analysis starts after the upload finishes."}</p>}
                   <p style={{ fontSize: 12, color: "var(--muted)", fontWeight: 600, marginTop: 8 }}>
                     {videoName}{videoMeta ? ` · ${fmtClock(videoMeta.dur)} long · ${videoMeta.w}×${videoMeta.h}` : ""}
                     {sel ? ` · showing ${fmtClock(sel.t)}${sel.reused ? " (reused detections)" : ""} — slots ${sel.slotsOccupied}/32 occupied · rack raw ${sel.rackRaw} · held ${sel.rackHeld} · ${sel.previewPeople?.length ?? sel.persons.length} person(s) · carrying: ${sel.carryingIds.length ? sel.carryingIds.map((id) => (output?.trackIdentity[id] ? `${output.trackIdentity[id]} (T${id})` : `Track ${id}`)).join(", ") : "none"}` : ""}
                   </p>
                   <SlotStrip frame={sel} />
                   <div style={{ display: "flex", gap: 12, flexWrap: "wrap", fontSize: 12.5, marginTop: 6 }}>
-                    <label style={{ display: "inline-flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={showBoxes} onChange={(e) => { setShowBoxes(e.target.checked); if (sel && videoMeta) setTimeout(() => drawOverlay(sel, videoMeta.w, videoMeta.h, idMap), 0); }} /> Detection boxes</label>
+                    <label style={{ display: "inline-flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={showBoxes} onChange={(e) => setShowBoxes(e.target.checked)} /> Detection boxes</label>
                     <label style={{ display: "inline-flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={steadyBoxes} onChange={e => setSteadyBoxes(e.target.checked)} /> Stabilise equipment boxes</label>
                     <span className="muted">Dashed boxes show the last observation for up to 2 seconds.</span>
-                    <label style={{ display: "inline-flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={showZones} onChange={(e) => { setShowZones(e.target.checked); if (sel && videoMeta) setTimeout(() => drawOverlay(sel, videoMeta.w, videoMeta.h, idMap), 0); }} /> Rack + mirror zones</label>
+                    <label style={{ display: "inline-flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={showZones} onChange={(e) => setShowZones(e.target.checked)} /> Rack + mirror zones</label>
                   </div>
                   <div style={{ marginTop: 12, display: "grid", gap: 8 }}>
                     <div className="sample-btns">

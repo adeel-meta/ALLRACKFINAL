@@ -15,6 +15,7 @@ export interface RackTask {
   stage: string;
   upload?: UploadProgress;
   progress?: Progress<FrameResult>;
+  previewFrames: Array<{ done: number; frame: FrameResult }>;
   live?: { events: PipelineOutput["events"]; log: string[] };
   report?: RackReport;
   result?: RackReport;
@@ -43,18 +44,28 @@ export function startRackTask(file: File, config: AnalysisConfig, meta: RackTask
   if (current?.running) throw new Error("A rack analysis is already running in this tab.");
   const controller = new AbortController();
   const task: RackTask = { file, config, meta, background, controller, running: true, id: null,
-    backgroundEvents: false, stage: "Connecting to the Python analysis service…", promise: Promise.resolve() };
+    backgroundEvents: false, stage: "Connecting to the Python analysis service…", previewFrames: [], promise: Promise.resolve() };
   current = task;
   const update = (values: Partial<RackTask>) => { Object.assign(task, values); emit(task); };
   task.promise = (async () => {
     try {
       const response = await analyzeUpload<RackReport>(file, config, controller.signal,
-        (progress) => update({ progress }), {
+        (progress) => {
+          if (progress.done > (task.previewFrames.at(-1)?.done ?? 0)) {
+            task.previewFrames.push({ done: progress.done, frame: progress.frame });
+          }
+          if (task.previewFrames.length > 6000) task.previewFrames.splice(0, 500);
+          update({ progress });
+        }, {
           retainJob: true, resumeJobId, background, uploadFirst: true, summaryFirst: true,
           onJob: ({ id, backgroundEvents }) => update({ id, backgroundEvents }),
           onBackgroundSave: backgroundSave => update({ backgroundSave }),
           onStage: stage => update({ stage }),
           onUploadProgress: upload => update({ upload }),
+          onPreviewFrames: rows => {
+            const previous = task.previewFrames.at(-1)?.done ?? 0;
+            task.previewFrames.push(...rows.filter(row => row.done > previous));
+          },
           onLiveUpdate: live => update({ live }),
           onReport: report => update({ report }),
         });
