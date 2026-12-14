@@ -1,4 +1,4 @@
-"""BoT-SORT lifetime in sampled video seconds, with ReID required after loss."""
+"""BoT-SORT with source-time retention and appearance checks after loss."""
 from copy import copy
 import math
 
@@ -14,6 +14,8 @@ CONTINUATION_IOU = 0.50
 CONTINUATION_MARGIN = 0.20
 CONTINUATION_COSINE = 0.40
 CONTINUATION_SECONDS = 1.0
+BRIEF_LOSS_SECONDS = .5
+BRIEF_LOSS_IOU = .60
 
 
 class RetainedBoTSORT(BOTSORT):
@@ -121,7 +123,54 @@ class RetainedBoTSORT(BOTSORT):
             matched_detections = {remaining_detections[int(col)] for _, col in pairs}
             remaining_tracks = [i for i in remaining_tracks if i not in matched_tracks]
             remaining_detections = [i for i in remaining_detections if i not in matched_detections]
+
+        # Try a stricter spatial continuation only after ordinary appearance
+        # matching, so it cannot steal a detection from a stronger match.
+        matches = self._brief_loss_matches(strack_pool, detections, remaining_tracks, remaining_detections)
+        if matches:
+            self._apply_matches(matches, strack_pool, detections, activated, refind)
+            claimed_tracks, claimed_detections = map(set, zip(*matches))
+            remaining_tracks = [i for i in remaining_tracks if i not in claimed_tracks]
+            remaining_detections = [i for i in remaining_detections if i not in claimed_detections]
         return remaining_tracks, remaining_detections
+
+    def _brief_loss_matches(self, pool, detections, remaining_tracks, remaining_detections):
+        if self.current_seconds is None or not remaining_tracks or not remaining_detections:
+            return []
+        # Include competitors even if a strong match claimed them already. A
+        # weak reacquisition is unsafe when two people occupy the same space.
+        recent = {track.track_id: self.last_boxes.get(track.track_id, track.xyxy)
+                  for track in self.association_candidates
+                  if self.current_seconds - self.last_seen_seconds.get(track.track_id, -math.inf) <= BRIEF_LOSS_SECONDS}
+        candidates = [(i, pool[i]) for i in remaining_tracks
+                      if pool[i].state == TrackState.Lost and pool[i].is_activated and pool[i].track_id in recent]
+        if not candidates:
+            return []
+        indices = {track_id: row for row, track_id in enumerate(recent)}
+        overlaps = 1 - matching.iou_distance(list(recent.values()), [det.xyxy for det in detections])
+        matches = []
+        for index, track in candidates:
+            row = indices[track.track_id]
+            gallery = self.identity_gallery.get(track.track_id, [])
+            if not gallery:
+                continue
+            for column in remaining_detections:
+                overlap = overlaps[row, column]
+                if overlap < BRIEF_LOSS_IOU:
+                    continue
+                competing_person = np.delete(overlaps[:, column], row).max(initial=0)
+                competing_detection = np.delete(overlaps[row], column).max(initial=0)
+                if overlap - max(competing_person, competing_detection) < CONTINUATION_MARGIN:
+                    continue
+                feature = detections[column].curr_feat
+                if feature is None:
+                    continue
+                norm = np.linalg.norm(feature)
+                similarity = max(float(np.dot(feature / norm, emb)) for _, emb in gallery) if norm else -math.inf
+                if CONTINUATION_COSINE <= similarity < REID_THRESHOLD:
+                    matches.append((index, column))
+        # The two geometry margins above make eligible pairs one-to-one.
+        return matches
 
     def update(self, *args, timestamp=None, **kwargs):
         if self.timestamp_retention and timestamp is None:

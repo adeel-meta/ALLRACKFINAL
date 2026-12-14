@@ -70,6 +70,27 @@ class Regressions(unittest.TestCase):
         output = observe(tracker, [left, right], 1/3)
         self.assertNotIn(original, output[:, 4] if len(output) else [])
 
+    def test_short_missed_detection_recovers_the_same_visible_person(self):
+        tracker = RetainedBoTSORT(ARGS, 5, timestamp_retention=True)
+        original = int(observe(tracker, [A], 0)[0, 4])
+        observe(tracker, [], .2)
+        self.assertIn(original, [track.track_id for track in tracker.lost_stracks])
+        turned = ((12, 11, 52, 131), (.5, np.sqrt(.75)))
+        recovered = observe(tracker, [turned], .4)
+        self.assertEqual(recovered[:, 4].tolist(), [original])
+
+    def test_brief_loss_fallback_does_not_merge_crossing_people_or_long_gaps(self):
+        turned = ((11, 10, 51, 130), (.5, np.sqrt(.75)))
+        competing = ((9, 10, 49, 130), (.5, -np.sqrt(.75)))
+        for detections, time in (([turned, competing], .2), ([turned], .8), ([B], .2)):
+            with self.subTest(detections=detections, time=time):
+                tracker = RetainedBoTSORT(ARGS, 5, timestamp_retention=True)
+                original = int(observe(tracker, [A], 0)[0, 4])
+                observe(tracker, [], .1)
+                recovered = observe(tracker, detections, time)
+                self.assertNotIn(original, recovered[:, 4].tolist() if len(recovered) else [])
+                self.assertIn(original, [track.track_id for track in tracker.lost_stracks])
+
     def test_sixty_seconds_uses_video_clock_not_update_count(self):
         tracker=RetainedBoTSORT(ARGS,5)
         old=int(observe(tracker,[A],0)[0,4]);observe(tracker,[],1)

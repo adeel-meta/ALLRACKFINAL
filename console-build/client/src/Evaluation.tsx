@@ -477,6 +477,10 @@ export function Evaluation({ state }: { state: State }) {
   const currentTaskRef = useRef<RackTask | null>(null);
   const syncPlaybackRef = useRef<(mediaTime: number) => void>(() => {});
   const [playbackTask, setPlaybackTask] = useState<RackTask | null>(null);
+  const [previewMode, setPreviewMode] = useState<"analysis" | "footage">("analysis");
+  const [settledSeek, setSettledSeek] = useState<number | null>(null);
+  const followingAnalysis = processing && previewMode === "analysis";
+  const analysedThrough = progress?.frame.t;
   const [playing, setPlaying] = useState(false);
   const [playbackError, setPlaybackError] = useState("");
   const [compare, setCompare] = useState<CsvCompare | null>(null);
@@ -560,7 +564,7 @@ export function Evaluation({ state }: { state: State }) {
 
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !playbackTask?.running || playbackTask.file !== sourceFileRef.current) return;
+    if (followingAnalysis || !video || !playbackTask?.running || playbackTask.file !== sourceFileRef.current) return;
     video.playbackRate = 1;
     video.defaultPlaybackRate = 1;
     video.muted = true;
@@ -569,7 +573,20 @@ export function Evaluation({ state }: { state: State }) {
         setPlaybackError("Press play to start the footage.");
       }
     });
-  }, [playbackTask, videoUrl]);
+  }, [followingAnalysis, playbackTask, videoUrl]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!followingAnalysis || !video) return;
+    video.pause();
+    if (analysedThrough === undefined || video.readyState < 1 || video.seeking) return;
+    const target = Math.min(analysedThrough, video.duration);
+    if (!Number.isFinite(target)) return;
+    // Finish decoding the previous seek before requesting a newer observation.
+    // Keep its overlay until the video and the next observation can change together.
+    if (Math.abs(video.currentTime - target) > .008) video.currentTime = target;
+    else syncPlaybackRef.current(video.currentTime);
+  }, [followingAnalysis, analysedThrough, settledSeek, videoMeta, videoUrl]);
 
   const onVideo = async (f: File | undefined) => {
     if (!f) return;
@@ -1287,7 +1304,7 @@ export function Evaluation({ state }: { state: State }) {
   }, [calib, editing, activeZone, videoMeta, sel, showZones, showBoxes, steadyBoxes, editingSlots, activeSlot, slotBoxes, slotDraft, savedSlotBoxes, output, processing, playing]);
 
   syncPlaybackRef.current = (mediaTime) => {
-    if (!videoMeta) return;
+    if (!videoMeta || (followingAnalysis && videoRef.current?.seeking)) return;
     const task = currentTaskRef.current;
     const savedFrames = output?.frames.length ? output.frames : null;
     const rows = savedFrames ?? task?.previewFrames;
@@ -1300,7 +1317,7 @@ export function Evaluation({ state }: { state: State }) {
 
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !playing) return;
+    if (!video || !playing || followingAnalysis) return;
     let frameId = 0;
     if (typeof video.requestVideoFrameCallback === "function") {
       const update = (_now: number, frame: VideoFrameCallbackMetadata) => {
@@ -1316,7 +1333,7 @@ export function Evaluation({ state }: { state: State }) {
     };
     frameId = requestAnimationFrame(update);
     return () => cancelAnimationFrame(frameId);
-  }, [videoUrl, playing]);
+  }, [videoUrl, playing, followingAnalysis]);
 
   return (
     <section>
@@ -1446,17 +1463,23 @@ export function Evaluation({ state }: { state: State }) {
               {videoUrl && (
                 <div style={{ marginTop: 12 }}>
                   <div className="live-stage">
-                    <video ref={videoRef} src={videoUrl} controls preload="auto" playsInline
+                    <video ref={videoRef} src={videoUrl} controls={!followingAnalysis} preload="auto" playsInline
                       onLoadedMetadata={(e) => {
                         const v = e.currentTarget;
                         setVideoMeta({ dur: v.duration || 0, w: v.videoWidth || 1280, h: v.videoHeight || 720 });
                       }}
-                      onPlay={() => { setPlaying(true); setPlaybackError(""); }}
+                      onPlay={(e) => {
+                        if (followingAnalysis) { e.currentTarget.pause(); return; }
+                        setPlaying(true);
+                        setPlaybackError("");
+                      }}
                       onPause={() => setPlaying(false)}
                       onEnded={() => setPlaying(false)}
                       onError={() => setPlaybackError("The browser could not play this video.")}
                       onSeeked={(e) => {
-                        if (!editing && !editingSlots) syncPlaybackRef.current(e.currentTarget.currentTime);
+                        const time = e.currentTarget.currentTime;
+                        if (!editing && !editingSlots) syncPlaybackRef.current(time);
+                        if (followingAnalysis) setSettledSeek(time);
                       }} />
                     <canvas ref={overlayRef}
                       className={`live-overlay${(editing || editingSlots) && !processing ? " editing" : ""}`}
@@ -1467,9 +1490,18 @@ export function Evaluation({ state }: { state: State }) {
                       onPointerCancel={() => { dragRef.current = null; slotAnchor.current = null; setSlotDraft(null); }} />
                   </div>
                   {playbackError && <p className="sub" role="status">{playbackError}</p>}
-                  {processing && <p className="sub" style={{ marginTop: 8 }}>{progress
-                    ? `Analysis through ${fmtClock(progress.frame.t)} · boxes appear at analysed video times.`
-                    : "Live analysis starts after the upload finishes."}</p>}
+                  {processing && <div style={{ marginTop: 8 }}>
+                    <div className="sample-btns" aria-label="Video preview mode">
+                      <button type="button" className={`btn sm ${followingAnalysis ? "" : "ghost"}`}
+                        aria-pressed={followingAnalysis} onClick={() => setPreviewMode("analysis")}>Follow analysis</button>
+                      <button type="button" className={`btn sm ${followingAnalysis ? "ghost" : ""}`}
+                        aria-pressed={!followingAnalysis} onClick={() => setPreviewMode("footage")}>Footage</button>
+                    </div>
+                    <p className="sub" role="status" style={{ marginTop: 6 }}>{progress
+                      ? followingAnalysis ? `Analysis through ${fmtClock(progress.frame.t)} · preview updates as frames are analysed.`
+                        : `Analysis through ${fmtClock(progress.frame.t)} · footage plays at 1×.`
+                      : "Live analysis starts after the upload finishes."}</p>
+                  </div>}
                   <p style={{ fontSize: 12, color: "var(--muted)", fontWeight: 600, marginTop: 8 }}>
                     {videoName}{videoMeta ? ` · ${fmtClock(videoMeta.dur)} long · ${videoMeta.w}×${videoMeta.h}` : ""}
                     {sel ? ` · showing ${fmtClock(sel.t)}${sel.reused ? " (reused detections)" : ""} — slots ${sel.slotsOccupied}/32 occupied · rack raw ${sel.rackRaw} · held ${sel.rackHeld} · ${sel.previewPeople?.length ?? sel.persons.length} person(s) · carrying: ${sel.carryingIds.length ? sel.carryingIds.map((id) => (output?.trackIdentity[id] ? `${output.trackIdentity[id]} (T${id})` : `Track ${id}`)).join(", ") : "none"}` : ""}
