@@ -13,6 +13,7 @@ export const MAX_ANALYSIS_SOURCE_BYTES = 1024 ** 3;
 export interface AnalysisConfig {
   sampleFps: number;
   allFrames?: boolean;
+  detectorFps?: 20 | 30;
   previewJpeg?: boolean;
   graceSeconds?: number;
   holdSeconds?: number;

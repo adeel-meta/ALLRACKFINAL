@@ -74,6 +74,11 @@ class Config:
     liveEvidence: bool = False
     allFrames: bool = False
     previewJpeg: bool = False
+    detectorFps: int | None = None
+
+    @property
+    def uses_native_frames(self):
+        return self.allFrames or self.detectorFps is not None
 
     def __post_init__(self):
         if type(self.previewJpeg) is not bool:
@@ -86,8 +91,11 @@ class Config:
             raise ValueError('Invalid CAM 04 slot evidence setting.')
         if type(self.liveEvidence) is not bool:
             raise ValueError('Invalid live evidence setting.')
-        if type(self.allFrames) is not bool or (self.allFrames and self.skipUnchanged):
-            raise ValueError('Full-frame analysis cannot skip unchanged frames.')
+        if type(self.allFrames) is not bool or (self.uses_native_frames and self.skipUnchanged):
+            raise ValueError('Native frame analysis cannot skip unchanged frames.')
+        if self.detectorFps is not None and (type(self.detectorFps) is not int
+                or self.detectorFps not in (20, 30) or self.allFrames):
+            raise ValueError('Choose every source frame or a detection rate of 20 or 30 FPS.')
         if not .5 <= self.sampleFps <= 5:
             raise ValueError('Invalid sampling rate.')
         for value, low, high in ((self.graceSeconds, 10, 900),
@@ -1758,12 +1766,14 @@ def native_preview(state, pts, predictions, matched_row, preview_people):
 
 
 def analyze_native_frames(decoder, state, end, count, source_rate, check_cancel):
-    """Detect on every picture and feed the existing rule clock from those predictions."""
+    """Add timestamped detections while keeping the original rule sampling clock."""
     start, rate = state.config.start, state.config.sampleFps
+    detector_rate = state.config.detectorFps
     subsamples = state.subsamples
     limit = (count - 1) * subsamples + 1
     frames = native_frames(decoder, state.width, state.height, check_cancel)
     tick = 0
+    detector_tick = 0
     interval = 1 / source_rate if source_rate > 0 else 0
     current = next(frames, None)
     previous_people = []
@@ -1771,13 +1781,22 @@ def analyze_native_frames(decoder, state, end, count, source_rate, check_cancel)
         next_frame = next(frames, None)
         t, duration, rgb = current
         check_cancel()
-        predictions = state.predictions(rgb)
         if next_frame is None:
             boundary = min(end - start, t + max(duration or interval, 1e-7))
         else:
             boundary = next_frame[0]
             if boundary > t:
                 interval = boundary - t
+        # A detector tick selects the last native picture at or before it.
+        # Always keep rule samples and the final native frame for progress.
+        if detector_rate is not None:
+            next_detector_tick = math.ceil((boundary - 1e-9) * detector_rate)
+            rule_sample = tick < limit and tick / (rate * subsamples) < boundary - 1e-9
+            if detector_tick >= next_detector_tick and not rule_sample and next_frame is not None:
+                current = next_frame
+                continue
+            detector_tick = max(detector_tick, next_detector_tick)
+        predictions = state.predictions(rgb)
         matched = None
         # FFmpeg's sampled path uses fps:start_time=0:round=up. A rule tick
         # sees the latest decoded frame at or before that tick's timestamp.
@@ -1832,7 +1851,8 @@ def process_video(video_path, config=None, *, clip_dir=None, render_dir=None, pr
     source = Path(video_path).resolve(strict=True)
     started = time.monotonic()
     input_source = stream_url or source
-    if config.allFrames:
+    native = config.uses_native_frames
+    if native:
         width, height, duration, source_rate, source_count = probe(input_source, streaming=bool(stream_url), frame_metadata=True)
     else:
         width,height,duration = probe(input_source, streaming=True) if stream_url else probe(source)
@@ -1846,13 +1866,13 @@ def process_video(video_path, config=None, *, clip_dir=None, render_dir=None, pr
         render_dir = Path(render_dir)
         render_dir.mkdir(parents=True,exist_ok=True)
     input_options = ['-protocol_whitelist', 'http,tcp', '-format_whitelist', FORMATS] if stream_url else INPUT
-    cmd = ['ffmpeg', '-nostdin', '-hide_banner', '-nostats', '-v', 'info' if config.allFrames else 'error',
+    cmd = ['ffmpeg', '-nostdin', '-hide_banner', '-nostats', '-v', 'info' if native else 'error',
            '-filter_threads', '1', '-threads', '2', *input_options]
     # Even seeking to zero can require WebM cues in ranges that are still uploading.
     if not stream_url or config.start > 0:
         cmd += ['-ss', str(config.start)]
     cmd += ['-i', str(input_source), '-an']
-    if config.allFrames:
+    if native:
         filters = 'showinfo=checksum=0'
         if end < duration:
             filters = f'trim=end={end - config.start},{filters}'
@@ -1873,17 +1893,20 @@ def process_video(video_path, config=None, *, clip_dir=None, render_dir=None, pr
     last_preview = -math.inf
     try:
         decoder = subprocess.Popen(cmd, stdout=subprocess.PIPE,
-                                   stderr=subprocess.PIPE if config.allFrames else subprocess.DEVNULL)
-        if config.allFrames:
+                                   stderr=subprocess.PIPE if native else subprocess.DEVNULL)
+        if native:
             estimated_count = source_count if config.start == 0 and end == duration else 0
             estimated_count = estimated_count or round((end - config.start) * source_rate)
+            if config.detectorFps is not None:
+                target_count = math.ceil((end - config.start) * config.detectorFps)
+                estimated_count = min(estimated_count or target_count, target_count)
             rows = analyze_native_frames(decoder, state, end, count, source_rate, check_cancel)
         else:
             rows = analyze_sampled_frames(decoder, state, config, width, height, count, check_cancel)
         first_frame_time = None
         for analyzed, (frame, row, last_source_frame) in enumerate(rows, 1):
             now = time.monotonic()
-            if preview is not None and (not config.allFrames or now - last_preview >= .2 or last_source_frame):
+            if preview is not None and (not native or now - last_preview >= .2 or last_source_frame):
                 # Publish pixels from the exact decoded sample used for this row.
                 # The console draws this JPEG with the matching tracking overlay.
                 ok, jpeg = cv2.imencode('.jpg', cv2.cvtColor(frame, cv2.COLOR_RGB2BGR),
@@ -1898,7 +1921,7 @@ def process_video(video_path, config=None, *, clip_dir=None, render_dir=None, pr
                     raise ValueError('Use a new render directory.')
                 render_sample(frame, row, state.boxes, destination)
             if progress:
-                if config.allFrames:
+                if native:
                     if first_frame_time is None:
                         first_frame_time = row['t']
                     covered = row['t'] - first_frame_time
@@ -1941,7 +1964,11 @@ def process_video(video_path, config=None, *, clip_dir=None, render_dir=None, pr
     result.update(width=width,height=height,duration=duration,sampleFps=config.sampleFps,
                   graceSeconds=config.graceSeconds, skipped=state.skipped, personProbes=state.person_probes)
     if config.allFrames:
-        result.update(allFrames=True, analyzedFrames=analyzed)
+        result['allFrames'] = True
+    if config.detectorFps is not None:
+        result['detectorFps'] = config.detectorFps
+    if native:
+        result['analyzedFrames'] = analyzed
     evidence = []
     if config.evidence and clip_dir is not None and not state.skipped:
         for index, event in enumerate(result['events']):

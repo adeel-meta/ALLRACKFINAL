@@ -264,7 +264,7 @@ def run(job, evidence_only=False):
         entry = dict(done=done, frame=frame)
         with lock:
             job.preview_frames.append(entry)
-            if getattr(job.config, 'allFrames', False):
+            if getattr(job.config, 'uses_native_frames', False):
                 current.update(sourceFrames=True, estimatedTotal=estimated_total, framesComplete=not estimated_total,
                                preview=entry if done in job.previews else job.progress.get('preview'))
             job.progress = current

@@ -392,7 +392,7 @@ export function Evaluation({ state }: { state: State }) {
   }, [state.settings?.graceSeconds]);
   const [personDetail, setPersonDetail] = useState(false);
   const [sampleFps, setSampleFps] = useState(5);
-  const [allFrames, setAllFrames] = useState(false);
+  const [frameMode, setFrameMode] = useState<"sampled" | "all" | 20 | 30>("sampled");
   const [skipUnchanged, setSkipUnchanged] = useState(false);
 
   // --- processing ---
@@ -491,7 +491,7 @@ export function Evaluation({ state }: { state: State }) {
     if (currentTaskRef.current !== task) {
       currentTaskRef.current = task;
       if (task.running) {
-        setAllFrames(task.config.allFrames === true);
+        setFrameMode(task.config.detectorFps ?? (task.config.allFrames ? "all" : "sampled"));
         setSampleFps(task.config.sampleFps);
       }
     }
@@ -516,7 +516,7 @@ export function Evaluation({ state }: { state: State }) {
     if (task.stage) {
       const initialStage = task.stage === "Connecting to the Python analysis service…";
       setRunNote(initialStage && task.progress
-        ? `Python analysis · ${task.config.allFrames ? "every source frame" : `${task.config.sampleFps} fps`}${task.upload && task.upload.uploadedBytes < task.upload.totalBytes ? " · upload continuing" : ""}`
+        ? `Python analysis · ${task.config.allFrames ? "every source frame" : `${task.config.detectorFps ?? task.config.sampleFps} fps`}${task.upload && task.upload.uploadedBytes < task.upload.totalBytes ? " · upload continuing" : ""}`
         : initialStage && task.upload ? task.upload.uploadedBytes < task.upload.totalBytes
           ? "Uploading video to Python…" : "Upload complete. Python is preparing the first sample…"
           : task.stage);
@@ -924,8 +924,10 @@ export function Evaluation({ state }: { state: State }) {
     setPushedLive(false);
     let completed = false;
     const config = recovery?.config ?? {
-      sampleFps, ...(allFrames ? { allFrames: true } : {}), graceSeconds: grace, holdSeconds: hold, rackFull: full, confidence: rackConf,
-      skipUnchanged: allFrames ? false : skipUnchanged, personDetail, zones: readyZones(calibRef.current), slotBoxes: savedSlotBoxes,
+      sampleFps, ...(frameMode === "all" ? { allFrames: true } : {}),
+      ...(typeof frameMode === "number" ? { detectorFps: frameMode } : {}),
+      graceSeconds: grace, holdSeconds: hold, rackFull: full, confidence: rackConf,
+      skipUnchanged: frameMode === "sampled" && skipUnchanged, personDetail, zones: readyZones(calibRef.current), slotBoxes: savedSlotBoxes,
       emptyReferences: savedSlotBoxes?.map(box => emptyRefs[referenceKey(box)] ?? null),
     };
     runSlotsRef.current = config.slotBoxes;
@@ -1340,7 +1342,8 @@ export function Evaluation({ state }: { state: State }) {
     const task = currentTaskRef.current;
     const savedFrames = output?.frames.length ? output.frames : null;
     const rows = savedFrames ?? task?.previewFrames;
-    const tolerance = !savedFrames && task?.config.allFrames ? 0.075 : Math.min(0.5, 1 / (task?.config.sampleFps ?? sampleFps));
+    const dense = task?.config.allFrames || task?.config.detectorFps;
+    const tolerance = !savedFrames && dense ? 0.075 : Math.min(0.5, 1 / (task?.config.sampleFps ?? sampleFps));
     const frame = rows ? matchingAnalysedFrame(rows, mediaTime, tolerance) : null;
     setLiveFrame(frame);
     drawOverlay(frame, videoMeta.w, videoMeta.h, idMap);
@@ -1442,10 +1445,17 @@ export function Evaluation({ state }: { state: State }) {
                 <span className="num-input"><input type="number" aria-label="Carrying confirmation window in seconds" min={1} max={30} value={carryWindow} readOnly /><em>sec</em></span></div>
               <div className="set-row"><div><b>Carry-hold</b><span>New carrying state must hold this long · 1-sample gaps forgiven</span></div>
                 <span className="num-input"><input type="number" aria-label="Carry hold time in seconds" min={1} max={10} step={0.5} value={carryHold} readOnly /><em>sec</em></span></div>
-              <div className="set-row"><div><b>Frame processing</b><span>Sampled mode detects at the event cadence. Every-source-frame mode adds detections between event samples and takes more computing time.</span></div>
-                <select aria-label="Frame processing mode" value={allFrames ? "all" : "sampled"} disabled={processing}
-                  onChange={e => { const all = e.target.value === "all"; setAllFrames(all); if (all) setSkipUnchanged(false); }}>
-                  <option value="sampled">Sampled frames</option><option value="all">Every source frame</option>
+              <div className="set-row"><div><b>Frame processing</b><span>Higher rates add detection boxes between event samples and take longer on CPU. The video plays at its original frame rate.</span></div>
+                <select aria-label="Frame processing mode" value={frameMode} disabled={processing}
+                  onChange={e => {
+                    const value = e.target.value;
+                    const mode = value === "20" ? 20 : value === "30" ? 30 : value === "all" ? "all" : "sampled";
+                    setFrameMode(mode);
+                    if (mode !== "sampled") setSkipUnchanged(false);
+                  }}>
+                  <option value="sampled">Sampled frames</option>
+                  <option value="20">20 FPS target</option><option value="30">30 FPS target</option>
+                  <option value="all">Every source frame</option>
                 </select></div>
               <div className="set-row"><div><b>Event cadence</b><span>Event tracking and scoring samples per second. In sampled mode this is also the detector rate.</span></div>
                 <span className="num-input"><input type="number" aria-label="Sampling rate in frames per second" min={0.5} max={5} step={0.5} value={sampleFps} disabled={processing} onChange={(e) => setSampleFps(Number(e.target.value))} /><em>fps</em></span></div>
@@ -1455,7 +1465,7 @@ export function Evaluation({ state }: { state: State }) {
               </label>
               <div className="set-row"><div><b>Skip unchanged frames</b><span>Fast scan reuses detections when fewer than 1% of pixels in the reduced image change enough. Small movements can be skipped. Keep this off when checking pickups or saving event evidence.</span></div>
                 <label style={{ display: "inline-flex", gap: 6, alignItems: "center", flex: "none", fontSize: 12.5, fontWeight: 600 }}>
-                  <input type="checkbox" aria-label="Skip unchanged frames during a run" checked={!allFrames && skipUnchanged} disabled={processing || allFrames} onChange={(e) => setSkipUnchanged(e.target.checked)} /> Fast scan
+                  <input type="checkbox" aria-label="Skip unchanged frames during a run" checked={frameMode === "sampled" && skipUnchanged} disabled={processing || frameMode !== "sampled"} onChange={(e) => setSkipUnchanged(e.target.checked)} /> Fast scan
                 </label></div>
               <div className="set-row"><div><b>Rack confidence</b><span>cam04cctv-v1 equipment threshold — saved in Settings and sent to Python</span></div>
                 <span className="num-input"><input type="number" aria-label="Rack detection confidence threshold" min={0.05} max={0.9} step={0.05} value={rackConf} readOnly /></span></div>
@@ -1609,7 +1619,9 @@ export function Evaluation({ state }: { state: State }) {
                   )}
                   {!videoMeta && <p style={{ fontSize: 12, color: "var(--muted)", marginTop: 8 }}>Reading video metadata…</p>}
                   {videoMeta && rackStatus !== "ready" && <p style={{ fontSize: 12, color: "var(--muted)", marginTop: 8 }}>The rack model is loading automatically (step 1) — the run button enables as soon as it is ready.</p>}
-                  {videoMeta && rackStatus === "ready" && !processing && (allFrames ? <p style={{ fontSize: 12, color: "var(--muted)", marginTop: 8 }}>Every source frame will be analysed. Total frames and processing time are estimated during the run.</p> : (() => {
+                  {videoMeta && rackStatus === "ready" && !processing && (frameMode !== "sampled" ? <p style={{ fontSize: 12, color: "var(--muted)", marginTop: 8 }}>
+                    {frameMode === "all" ? "Every source frame will be analysed." : `The detector targets ${frameMode} source frames per second, where available.`} Processing time is estimated during the run.
+                  </p> : (() => {
                     const frames = Math.max(0, Math.round(videoMeta.dur * Math.max(0.5, sampleFps)));
                     return (
                       <p style={{ fontSize: 12, color: "var(--muted)", marginTop: 8 }}>
@@ -1640,7 +1652,7 @@ export function Evaluation({ state }: { state: State }) {
                           width: `${progressPercent}%`, animation: "none", transform: "none" }} />
                       </div>
                       <p style={{ fontSize: 12, color: "var(--muted)", marginTop: 6 }}>
-                        {progress.sourceFrames ? "Source frame" : "Sample"} {progress.done}{progress.total > 0 ? ` / ${progress.estimatedTotal ? "~" : ""}${progress.total}` : ""} · video time {fmtClock(progress.frame.t)}
+                        {progress.sourceFrames ? "Analysed frame" : "Sample"} {progress.done}{progress.total > 0 ? ` / ${progress.estimatedTotal ? "~" : ""}${progress.total}` : ""} · video time {fmtClock(progress.frame.t)}
                         {progress.perFrameSec != null ? ` · ~${progress.perFrameSec}s per frame on this machine` : ""}
                         {progress.skipped > 0 ? ` · ${progress.skipped} unchanged frame(s) skipped the model` : ""}
                         {progress.etaSec != null && progress.etaSec > 0 ? ` · about ${fmtClock(progress.etaSec)} left` : ""}
