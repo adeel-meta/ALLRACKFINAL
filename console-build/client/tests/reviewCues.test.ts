@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { canSaveEvent, eventClipRevision, hasEventEvidence, hasReviewClip, isReviewCue } from "../src/live/eventEvidence";
+import { canSaveEvent, eventClipRevision, hasEventEvidence, hasReviewClip, isLiveProposal, isReviewCue } from "../src/live/eventEvidence";
 import type { LiveEvent } from "../src/live/pipeline";
 
 function cue(suggestedKind: "TAKE" | "RETURN", extra: Partial<LiveEvent> = {}): LiveEvent {
@@ -10,6 +10,8 @@ function cue(suggestedKind: "TAKE" | "RETURN", extra: Partial<LiveEvent> = {}): 
 
 test("event video revision changes when live evidence is finalized or its window changes", () => {
   const live = { clipStart: 1, clipEnd: 4, source: "Live Lab · Live evidence; run in progress" };
+  expect(isLiveProposal(live)).toBe(true);
+  expect(isLiveProposal({ source: live.source + ".webm · Source excerpts 00:01–00:04" })).toBe(false);
   expect(eventClipRevision(live, 0)).not.toBe(eventClipRevision({ ...live, source: "Live Lab · final" }, 0));
   expect(eventClipRevision(live, 0)).not.toBe(eventClipRevision({ ...live, clipEnd: 8 }, 0));
   expect(eventClipRevision(live, 0)).not.toBe(eventClipRevision(live, 1));

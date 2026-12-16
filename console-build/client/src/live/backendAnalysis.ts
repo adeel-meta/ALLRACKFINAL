@@ -14,6 +14,7 @@ export interface AnalysisConfig {
   sampleFps: number;
   allFrames?: boolean;
   detectorFps?: 20 | 30;
+  adaptiveTracking?: boolean;
   previewJpeg?: boolean;
   graceSeconds?: number;
   holdSeconds?: number;

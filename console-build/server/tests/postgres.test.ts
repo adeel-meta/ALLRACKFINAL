@@ -5,7 +5,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Actions } from "../src/actions";
-import { finishBackgroundEvents, LIVE_PROPOSAL_NOTE, storeBackgroundEvent } from "../src/analysisBackground";
+import { finishBackgroundEvents, LIVE_PROPOSAL_NOTE, publishReportActors, storeBackgroundEvent } from "../src/analysisBackground";
 import { openConsoleDatabase, schemaStatements } from "../src/postgres";
 import * as schema from "../src/schema";
 import type { Ctx } from "@hatch/space-sdk";
@@ -194,20 +194,73 @@ test("background evidence attaches before publication and finalizes the same led
     expect(await Bun.file(join(clips, record!.clip)).text()).toBe("0000ftyp0000early");
     await expect(action("setEventStatus", { eventId: record!.id, status: "confirmed" })).rejects.toThrow("completed analysis");
 
-    const final = { ...early, clip: "event-0.mp4", windows: [{ start: 9, end: 24 }] };
+    const final = { ...early, identity: "P7", takeId: 6, trackId: 109, appearanceSimilarity: .83, clip: "event-0.mp4", windows: [{ start: 9, end: 24 }] };
+    const actor = { ...final, confirmed: true as const };
+    await publishReportActors(db, { ...meta, runKey: crypto.randomUUID() }, [actor]);
+    expect((await events())[0]?.memberName).toBe("Track 2 · Live Lab");
+    await publishReportActors(db, meta, [actor]);
+    expect((await events())[0]).toMatchObject({ id: record!.id, memberName: "P7 · Track 109 · Live Lab",
+      source: record!.source, pts: 0, status: "pending" });
+    expect(await Bun.file(join(clips, record!.clip)).text()).toBe("0000ftyp0000early");
+    await expect(action("setEventStatus", { eventId: record!.id, status: "confirmed" })).rejects.toThrow("completed analysis");
     await storeBackgroundEvent(db, clips, 1000, meta, final, reply("0000ftyp0000final"), true);
+    await publishReportActors(db, meta, [{ ...actor, identity: "P8" }]);
     const [complete] = await events();
     expect(await events()).toHaveLength(1);
     expect(complete?.id).toBe(record?.id);
     expect(complete?.pts).toBe(1);
+    expect(complete?.memberName).toBe("P7 · Track 109 · Live Lab");
+    const saved = await action("saveLiveRun", { runKey: meta.runKey, sourceName: meta.videoName,
+      videoName: meta.videoName, rackFull: 32, holdSeconds: 10, graceSeconds: 300, sampleCount: 50,
+      durationSec: 25, rawTransitions: 0, heldTransitions: 0, scoredPlus: 1, scoredMinus: 0,
+      inconclusive: 0, pending: 0, netPoints: 1, events: [] });
+    if (!("runId" in saved)) throw new Error("Missing run");
+    const search = async (query: string, runId = saved.runId) => {
+      const page = await action("listEvents", { search: query, runId });
+      if (!("matched" in page)) throw new Error("Missing results");
+      expect(page.events).toHaveLength(page.matched);
+      return page;
+    };
+    expect((await search("p7")).events[0]?.runId).toBe(saved.runId);
+    expect((await search("T109")).matched).toBe(1);
+    expect((await search("Track 10")).matched).toBe(0);
+    expect((await search("P7", saved.runId + 1)).matched).toBe(0);
+    await db.update(schema.events).set({ memberName: "Track 2 · Live Lab" }).where(eq(schema.events.id, record!.id));
+    await storeBackgroundEvent(db, clips, 1000, meta, final, reply("0000ftyp0000retry"), true);
+    await storeBackgroundEvent(db, clips, 1000, meta, early, reply("0000ftyp0000early"), false);
+    expect((await events())[0]?.memberName).toBe("P7 · Track 109 · Live Lab");
     expect(complete?.source).not.toContain(LIVE_PROPOSAL_NOTE);
     expect(await Bun.file(join(clips, complete!.clip)).text()).toBe("0000ftyp0000final");
     expect(await action("getEventClipSource", { eventId: complete!.id })).toEqual({ videoName: meta.videoName, windows: final.windows });
 
+    const pickup = { ...early, kind: "TAKE" as const, t: 4, liveKey: "matching-pickup", takeId: 6,
+      identity: "P7", trackId: 10, actorBox: [.3, .2, .5, .8], actorTime: 4.2,
+      windows: [{ start: 2, end: 12 }], clip: "event-1.mp4", points: 0 };
+    await storeBackgroundEvent(db, clips, 1000, meta, pickup, reply("0000ftyp0000pickup"), true);
+    const activity = await action("getRunActivity", { runId: saved.runId });
+    if (!("reviews" in activity)) throw new Error("Missing review data");
+    expect(activity.events.map(e => e.type)).toEqual(["take", "return"]);
+    expect(activity.events[0]?.box).toEqual(pickup.actorBox);
+    expect(activity.events[0]?.offset).toBeCloseTo(2.2);
+    expect(activity.events[1]?.similarity).toBe(.83);
+    const pair = { runId: saved.runId, pickup: activity.events[0]!.id, returned: record!.id,
+      revision: 0, decision: "different", note: "Two different shirts" };
+    await expect(action("reviewActorPair", { ...pair, runId: saved.runId+1 })).rejects.toThrow("pending pickup");
+    await action("reviewActorPair", pair);
+    await expect(action("reviewActorPair", pair)).rejects.toThrow("reviewed elsewhere");
+    const result = await action("getRunActivity", { runId: saved.runId });
+    if (!("reviews" in result)) throw new Error("Missing review history");
+    expect(result.reviews[0]?.decision).toBe("different");
+    expect(result.events[1]?.pts).toBe(1);
+    await action("reviewActorPair", { ...pair, revision: result.reviews[0]!.id, decision: "reset", note: "Undo" });
+    const reset = await action("getRunActivity", { runId: saved.runId });
+    expect("reviews" in reset && reset.reviews.map(r => r.decision)).toEqual(["reset", "different"]);
+
     const interrupted = { ...early, liveKey: "interrupted-interaction", t: 33 };
     await storeBackgroundEvent(db, clips, 1000, meta, interrupted, reply("0000ftyp0000early"), false);
+    expect(await action("getRunActivity", { runId: saved.runId })).toMatchObject({ finalizing: true });
     await finishBackgroundEvents(db, meta, new Set());
-    const retained = (await events()).find(e => e.id !== complete!.id);
+    const retained = (await events()).find(e => e.timeLabel === "00:33");
     expect(retained?.source).toContain("final confirmation is unavailable");
     expect(retained?.pts).toBe(0);
     expect(await Bun.file(join(clips, retained!.clip)).text()).toBe("0000ftyp0000early");

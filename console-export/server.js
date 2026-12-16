@@ -33,10 +33,10 @@ import { resolve as resolve6, sep } from "path";
 // server/src/postgres.ts
 var {SQL: SQL3 } = globalThis.Bun;
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/bun-sql/driver.js
+// node_modules/drizzle-orm/bun-sql/driver.js
 var {SQL: SQL2 } = globalThis.Bun;
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/entity.js
+// node_modules/drizzle-orm/entity.js
 var entityKind = Symbol.for("drizzle:entityKind");
 var hasOwnEntityKind = Symbol.for("drizzle:hasOwnEntityKind");
 function is(value, type) {
@@ -61,7 +61,7 @@ function is(value, type) {
   return false;
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/logger.js
+// node_modules/drizzle-orm/logger.js
 class ConsoleLogWriter {
   static [entityKind] = "ConsoleLogWriter";
   write(message) {
@@ -93,7 +93,7 @@ class NoopLogger {
   logQuery() {}
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/query-promise.js
+// node_modules/drizzle-orm/query-promise.js
 class QueryPromise {
   static [entityKind] = "QueryPromise";
   [Symbol.toStringTag] = "QueryPromise";
@@ -114,7 +114,7 @@ class QueryPromise {
   }
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/column.js
+// node_modules/drizzle-orm/column.js
 class Column {
   constructor(table, config) {
     this.table = table;
@@ -164,7 +164,7 @@ class Column {
   }
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/column-builder.js
+// node_modules/drizzle-orm/column-builder.js
 class ColumnBuilder {
   static [entityKind] = "ColumnBuilder";
   config;
@@ -220,10 +220,10 @@ class ColumnBuilder {
   }
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/table.utils.js
+// node_modules/drizzle-orm/table.utils.js
 var TableName = Symbol.for("drizzle:Name");
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/foreign-keys.js
+// node_modules/drizzle-orm/pg-core/foreign-keys.js
 class ForeignKeyBuilder {
   static [entityKind] = "PgForeignKeyBuilder";
   reference;
@@ -277,17 +277,17 @@ class ForeignKey {
   }
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/tracing-utils.js
+// node_modules/drizzle-orm/tracing-utils.js
 function iife(fn, ...args) {
   return fn(...args);
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/unique-constraint.js
+// node_modules/drizzle-orm/pg-core/unique-constraint.js
 function uniqueKeyName(table, columns) {
   return `${table[TableName]}_${columns.join("_")}_unique`;
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/utils/array.js
+// node_modules/drizzle-orm/pg-core/utils/array.js
 function parsePgArrayValue(arrayString, startFrom, inQuotes) {
   for (let i = startFrom;i < arrayString.length; i++) {
     const char = arrayString[i];
@@ -363,7 +363,7 @@ function makePgArray(array) {
   }).join(",")}}`;
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/common.js
+// node_modules/drizzle-orm/pg-core/columns/common.js
 class PgColumnBuilder extends ColumnBuilder {
   foreignKeyConfigs = [];
   static [entityKind] = "PgColumnBuilder";
@@ -496,7 +496,7 @@ class PgArray extends PgColumn {
   }
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/enum.js
+// node_modules/drizzle-orm/pg-core/columns/enum.js
 class PgEnumObjectColumnBuilder extends PgColumnBuilder {
   static [entityKind] = "PgEnumObjectColumnBuilder";
   constructor(name, enumInstance) {
@@ -567,7 +567,7 @@ function pgEnumObjectWithSchema(enumName, values, schema) {
   return enumInstance;
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/subquery.js
+// node_modules/drizzle-orm/subquery.js
 class Subquery {
   static [entityKind] = "Subquery";
   constructor(sql, fields, alias, isWith = false, usedTables = []) {
@@ -586,10 +586,10 @@ class WithSubquery extends Subquery {
   static [entityKind] = "WithSubquery";
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/version.js
+// node_modules/drizzle-orm/version.js
 var version = "0.45.2";
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/tracing.js
+// node_modules/drizzle-orm/tracing.js
 var otel;
 var rawTracer;
 var tracer = {
@@ -616,10 +616,10 @@ var tracer = {
   }
 };
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/view-common.js
+// node_modules/drizzle-orm/view-common.js
 var ViewBaseConfig = Symbol.for("drizzle:ViewBaseConfig");
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/table.js
+// node_modules/drizzle-orm/table.js
 var Schema = Symbol.for("drizzle:Schema");
 var Columns = Symbol.for("drizzle:Columns");
 var ExtraConfigColumns = Symbol.for("drizzle:ExtraConfigColumns");
@@ -663,7 +663,7 @@ function getTableUniqueName(table) {
   return `${table[Schema] ?? "public"}.${table[TableName]}`;
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/sql/sql.js
+// node_modules/drizzle-orm/sql/sql.js
 function isSQLWrapper(value) {
   return value !== null && value !== undefined && typeof value.getSQL === "function";
 }
@@ -1043,7 +1043,7 @@ Subquery.prototype.getSQL = function() {
   return new SQL([this]);
 };
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/alias.js
+// node_modules/drizzle-orm/alias.js
 class ColumnAliasProxyHandler {
   constructor(table) {
     this.table = table;
@@ -1122,7 +1122,7 @@ function mapColumnsInSQLToAlias(query, alias) {
   }));
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/selection-proxy.js
+// node_modules/drizzle-orm/selection-proxy.js
 class SelectionProxyHandler {
   static [entityKind] = "SelectionProxyHandler";
   config;
@@ -1174,7 +1174,7 @@ class SelectionProxyHandler {
   }
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/utils.js
+// node_modules/drizzle-orm/utils.js
 function mapResultRow(columns, row, joinsNotNullableMap) {
   const nullifyMap = {};
   const result = columns.reduce((result2, { path, field }, columnIndex) => {
@@ -1328,7 +1328,7 @@ function isConfig(data) {
 }
 var textDecoder = typeof TextDecoder === "undefined" ? null : new TextDecoder;
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/int.common.js
+// node_modules/drizzle-orm/pg-core/columns/int.common.js
 class PgIntColumnBaseBuilder extends PgColumnBuilder {
   static [entityKind] = "PgIntColumnBaseBuilder";
   generatedAlwaysAsIdentity(sequence) {
@@ -1367,7 +1367,7 @@ class PgIntColumnBaseBuilder extends PgColumnBuilder {
   }
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/bigint.js
+// node_modules/drizzle-orm/pg-core/columns/bigint.js
 class PgBigInt53Builder extends PgIntColumnBaseBuilder {
   static [entityKind] = "PgBigInt53Builder";
   constructor(name) {
@@ -1418,7 +1418,7 @@ function bigint(a, b) {
   return new PgBigInt64Builder(name);
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/bigserial.js
+// node_modules/drizzle-orm/pg-core/columns/bigserial.js
 class PgBigSerial53Builder extends PgColumnBuilder {
   static [entityKind] = "PgBigSerial53Builder";
   constructor(name) {
@@ -1472,7 +1472,7 @@ function bigserial(a, b) {
   return new PgBigSerial64Builder(name);
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/boolean.js
+// node_modules/drizzle-orm/pg-core/columns/boolean.js
 class PgBooleanBuilder extends PgColumnBuilder {
   static [entityKind] = "PgBooleanBuilder";
   constructor(name) {
@@ -1493,7 +1493,7 @@ function boolean(name) {
   return new PgBooleanBuilder(name ?? "");
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/char.js
+// node_modules/drizzle-orm/pg-core/columns/char.js
 class PgCharBuilder extends PgColumnBuilder {
   static [entityKind] = "PgCharBuilder";
   constructor(name, config) {
@@ -1519,7 +1519,7 @@ function char(a, b = {}) {
   return new PgCharBuilder(name, config);
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/cidr.js
+// node_modules/drizzle-orm/pg-core/columns/cidr.js
 class PgCidrBuilder extends PgColumnBuilder {
   static [entityKind] = "PgCidrBuilder";
   constructor(name) {
@@ -1540,7 +1540,7 @@ function cidr(name) {
   return new PgCidrBuilder(name ?? "");
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/custom.js
+// node_modules/drizzle-orm/pg-core/columns/custom.js
 class PgCustomColumnBuilder extends PgColumnBuilder {
   static [entityKind] = "PgCustomColumnBuilder";
   constructor(name, fieldConfig, customTypeParams) {
@@ -1581,7 +1581,7 @@ function customType(customTypeParams) {
   };
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/date.common.js
+// node_modules/drizzle-orm/pg-core/columns/date.common.js
 class PgDateColumnBaseBuilder extends PgColumnBuilder {
   static [entityKind] = "PgDateColumnBaseBuilder";
   defaultNow() {
@@ -1589,7 +1589,7 @@ class PgDateColumnBaseBuilder extends PgColumnBuilder {
   }
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/date.js
+// node_modules/drizzle-orm/pg-core/columns/date.js
 class PgDateBuilder extends PgDateColumnBaseBuilder {
   static [entityKind] = "PgDateBuilder";
   constructor(name) {
@@ -1644,7 +1644,7 @@ function date(a, b) {
   return new PgDateStringBuilder(name);
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/double-precision.js
+// node_modules/drizzle-orm/pg-core/columns/double-precision.js
 class PgDoublePrecisionBuilder extends PgColumnBuilder {
   static [entityKind] = "PgDoublePrecisionBuilder";
   constructor(name) {
@@ -1671,7 +1671,7 @@ function doublePrecision(name) {
   return new PgDoublePrecisionBuilder(name ?? "");
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/inet.js
+// node_modules/drizzle-orm/pg-core/columns/inet.js
 class PgInetBuilder extends PgColumnBuilder {
   static [entityKind] = "PgInetBuilder";
   constructor(name) {
@@ -1692,7 +1692,7 @@ function inet(name) {
   return new PgInetBuilder(name ?? "");
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/integer.js
+// node_modules/drizzle-orm/pg-core/columns/integer.js
 class PgIntegerBuilder extends PgIntColumnBaseBuilder {
   static [entityKind] = "PgIntegerBuilder";
   constructor(name) {
@@ -1719,7 +1719,7 @@ function integer(name) {
   return new PgIntegerBuilder(name ?? "");
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/interval.js
+// node_modules/drizzle-orm/pg-core/columns/interval.js
 class PgIntervalBuilder extends PgColumnBuilder {
   static [entityKind] = "PgIntervalBuilder";
   constructor(name, intervalConfig) {
@@ -1746,7 +1746,7 @@ function interval(a, b = {}) {
   return new PgIntervalBuilder(name, config);
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/json.js
+// node_modules/drizzle-orm/pg-core/columns/json.js
 class PgJsonBuilder extends PgColumnBuilder {
   static [entityKind] = "PgJsonBuilder";
   constructor(name) {
@@ -1783,7 +1783,7 @@ function json(name) {
   return new PgJsonBuilder(name ?? "");
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/jsonb.js
+// node_modules/drizzle-orm/pg-core/columns/jsonb.js
 class PgJsonbBuilder extends PgColumnBuilder {
   static [entityKind] = "PgJsonbBuilder";
   constructor(name) {
@@ -1820,7 +1820,7 @@ function jsonb(name) {
   return new PgJsonbBuilder(name ?? "");
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/line.js
+// node_modules/drizzle-orm/pg-core/columns/line.js
 class PgLineBuilder extends PgColumnBuilder {
   static [entityKind] = "PgLineBuilder";
   constructor(name) {
@@ -1876,7 +1876,7 @@ function line(a, b) {
   return new PgLineABCBuilder(name);
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/macaddr.js
+// node_modules/drizzle-orm/pg-core/columns/macaddr.js
 class PgMacaddrBuilder extends PgColumnBuilder {
   static [entityKind] = "PgMacaddrBuilder";
   constructor(name) {
@@ -1897,7 +1897,7 @@ function macaddr(name) {
   return new PgMacaddrBuilder(name ?? "");
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/macaddr8.js
+// node_modules/drizzle-orm/pg-core/columns/macaddr8.js
 class PgMacaddr8Builder extends PgColumnBuilder {
   static [entityKind] = "PgMacaddr8Builder";
   constructor(name) {
@@ -1918,7 +1918,7 @@ function macaddr8(name) {
   return new PgMacaddr8Builder(name ?? "");
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/numeric.js
+// node_modules/drizzle-orm/pg-core/columns/numeric.js
 class PgNumericBuilder extends PgColumnBuilder {
   static [entityKind] = "PgNumericBuilder";
   constructor(name, precision, scale) {
@@ -2033,7 +2033,7 @@ function numeric(a, b) {
   return mode === "number" ? new PgNumericNumberBuilder(name, config?.precision, config?.scale) : mode === "bigint" ? new PgNumericBigIntBuilder(name, config?.precision, config?.scale) : new PgNumericBuilder(name, config?.precision, config?.scale);
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/point.js
+// node_modules/drizzle-orm/pg-core/columns/point.js
 class PgPointTupleBuilder extends PgColumnBuilder {
   static [entityKind] = "PgPointTupleBuilder";
   constructor(name) {
@@ -2095,7 +2095,7 @@ function point(a, b) {
   return new PgPointObjectBuilder(name);
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/postgis_extension/utils.js
+// node_modules/drizzle-orm/pg-core/columns/postgis_extension/utils.js
 function hexToBytes(hex) {
   const bytes = [];
   for (let c = 0;c < hex.length; c += 2) {
@@ -2134,7 +2134,7 @@ function parseEWKB(hex) {
   throw new Error("Unsupported geometry type");
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/postgis_extension/geometry.js
+// node_modules/drizzle-orm/pg-core/columns/postgis_extension/geometry.js
 class PgGeometryBuilder extends PgColumnBuilder {
   static [entityKind] = "PgGeometryBuilder";
   constructor(name) {
@@ -2189,7 +2189,7 @@ function geometry(a, b) {
   return new PgGeometryObjectBuilder(name);
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/real.js
+// node_modules/drizzle-orm/pg-core/columns/real.js
 class PgRealBuilder extends PgColumnBuilder {
   static [entityKind] = "PgRealBuilder";
   constructor(name, length) {
@@ -2220,7 +2220,7 @@ function real(name) {
   return new PgRealBuilder(name ?? "");
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/serial.js
+// node_modules/drizzle-orm/pg-core/columns/serial.js
 class PgSerialBuilder extends PgColumnBuilder {
   static [entityKind] = "PgSerialBuilder";
   constructor(name) {
@@ -2243,7 +2243,7 @@ function serial(name) {
   return new PgSerialBuilder(name ?? "");
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/smallint.js
+// node_modules/drizzle-orm/pg-core/columns/smallint.js
 class PgSmallIntBuilder extends PgIntColumnBaseBuilder {
   static [entityKind] = "PgSmallIntBuilder";
   constructor(name) {
@@ -2270,7 +2270,7 @@ function smallint(name) {
   return new PgSmallIntBuilder(name ?? "");
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/smallserial.js
+// node_modules/drizzle-orm/pg-core/columns/smallserial.js
 class PgSmallSerialBuilder extends PgColumnBuilder {
   static [entityKind] = "PgSmallSerialBuilder";
   constructor(name) {
@@ -2293,7 +2293,7 @@ function smallserial(name) {
   return new PgSmallSerialBuilder(name ?? "");
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/text.js
+// node_modules/drizzle-orm/pg-core/columns/text.js
 class PgTextBuilder extends PgColumnBuilder {
   static [entityKind] = "PgTextBuilder";
   constructor(name, config) {
@@ -2317,7 +2317,7 @@ function text(a, b = {}) {
   return new PgTextBuilder(name, config);
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/time.js
+// node_modules/drizzle-orm/pg-core/columns/time.js
 class PgTimeBuilder extends PgDateColumnBaseBuilder {
   constructor(name, withTimezone, precision) {
     super(name, "string", "PgTime");
@@ -2351,7 +2351,7 @@ function time(a, b = {}) {
   return new PgTimeBuilder(name, config.withTimezone ?? false, config.precision);
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/timestamp.js
+// node_modules/drizzle-orm/pg-core/columns/timestamp.js
 class PgTimestampBuilder extends PgDateColumnBaseBuilder {
   static [entityKind] = "PgTimestampBuilder";
   constructor(name, withTimezone, precision) {
@@ -2432,7 +2432,7 @@ function timestamp(a, b = {}) {
   return new PgTimestampBuilder(name, config?.withTimezone ?? false, config?.precision);
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/uuid.js
+// node_modules/drizzle-orm/pg-core/columns/uuid.js
 class PgUUIDBuilder extends PgColumnBuilder {
   static [entityKind] = "PgUUIDBuilder";
   constructor(name) {
@@ -2456,7 +2456,7 @@ function uuid(name) {
   return new PgUUIDBuilder(name ?? "");
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/varchar.js
+// node_modules/drizzle-orm/pg-core/columns/varchar.js
 class PgVarcharBuilder extends PgColumnBuilder {
   static [entityKind] = "PgVarcharBuilder";
   constructor(name, config) {
@@ -2482,7 +2482,7 @@ function varchar(a, b = {}) {
   return new PgVarcharBuilder(name, config);
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/vector_extension/bit.js
+// node_modules/drizzle-orm/pg-core/columns/vector_extension/bit.js
 class PgBinaryVectorBuilder extends PgColumnBuilder {
   static [entityKind] = "PgBinaryVectorBuilder";
   constructor(name, config) {
@@ -2506,7 +2506,7 @@ function bit(a, b) {
   return new PgBinaryVectorBuilder(name, config);
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/vector_extension/halfvec.js
+// node_modules/drizzle-orm/pg-core/columns/vector_extension/halfvec.js
 class PgHalfVectorBuilder extends PgColumnBuilder {
   static [entityKind] = "PgHalfVectorBuilder";
   constructor(name, config) {
@@ -2536,7 +2536,7 @@ function halfvec(a, b) {
   return new PgHalfVectorBuilder(name, config);
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/vector_extension/sparsevec.js
+// node_modules/drizzle-orm/pg-core/columns/vector_extension/sparsevec.js
 class PgSparseVectorBuilder extends PgColumnBuilder {
   static [entityKind] = "PgSparseVectorBuilder";
   constructor(name, config) {
@@ -2560,7 +2560,7 @@ function sparsevec(a, b) {
   return new PgSparseVectorBuilder(name, config);
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/vector_extension/vector.js
+// node_modules/drizzle-orm/pg-core/columns/vector_extension/vector.js
 class PgVectorBuilder extends PgColumnBuilder {
   static [entityKind] = "PgVectorBuilder";
   constructor(name, config) {
@@ -2590,7 +2590,7 @@ function vector(a, b) {
   return new PgVectorBuilder(name, config);
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/columns/all.js
+// node_modules/drizzle-orm/pg-core/columns/all.js
 function getPgColumnBuilders() {
   return {
     bigint,
@@ -2628,7 +2628,7 @@ function getPgColumnBuilders() {
   };
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/table.js
+// node_modules/drizzle-orm/pg-core/table.js
 var InlineForeignKeys = Symbol.for("drizzle:PgInlineForeignKeys");
 var EnableRLS = Symbol.for("drizzle:EnableRLS");
 
@@ -2676,7 +2676,7 @@ var pgTable = (name, columns, extraConfig) => {
   return pgTableWithSchema(name, columns, extraConfig, undefined);
 };
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/primary-keys.js
+// node_modules/drizzle-orm/pg-core/primary-keys.js
 class PrimaryKeyBuilder {
   static [entityKind] = "PgPrimaryKeyBuilder";
   columns;
@@ -2704,10 +2704,10 @@ class PrimaryKey {
   }
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/view-common.js
+// node_modules/drizzle-orm/pg-core/view-common.js
 var PgViewConfig = Symbol.for("drizzle:PgViewConfig");
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/casing.js
+// node_modules/drizzle-orm/casing.js
 function toSnakeCase(input) {
   const words = input.replace(/['\u2019]/g, "").match(/[\da-z]+|[A-Z]+(?![a-z])|[A-Z][\da-z]+/g) ?? [];
   return words.map((word) => word.toLowerCase()).join("_");
@@ -2760,7 +2760,7 @@ class CasingCache {
   }
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/errors.js
+// node_modules/drizzle-orm/errors.js
 class DrizzleError extends Error {
   static [entityKind] = "DrizzleError";
   constructor({ message, cause }) {
@@ -2790,7 +2790,7 @@ class TransactionRollbackError extends DrizzleError {
   }
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/sql/expressions/conditions.js
+// node_modules/drizzle-orm/sql/expressions/conditions.js
 function bindIfParam(value, column) {
   if (isDriverValueEncoder(column) && !isSQLWrapper(value) && !is(value, Param) && !is(value, Placeholder) && !is(value, Column) && !is(value, Table) && !is(value, View)) {
     return new Param(value, column);
@@ -2895,7 +2895,7 @@ function notIlike(column, value) {
   return sql`${column} not ilike ${value}`;
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/sql/expressions/select.js
+// node_modules/drizzle-orm/sql/expressions/select.js
 function asc(column) {
   return sql`${column} asc`;
 }
@@ -2903,7 +2903,7 @@ function desc(column) {
   return sql`${column} desc`;
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/relations.js
+// node_modules/drizzle-orm/relations.js
 class Relation {
   constructor(sourceTable, referencedTable, relationName) {
     this.sourceTable = sourceTable;
@@ -3123,17 +3123,17 @@ function mapRelationalRow(tablesConfig, tableConfig, row, buildQueryResultSelect
   return result;
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/sql/functions/aggregate.js
+// node_modules/drizzle-orm/sql/functions/aggregate.js
 function count(expression) {
   return sql`count(${expression || sql.raw("*")})`.mapWith(Number);
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/view-base.js
+// node_modules/drizzle-orm/pg-core/view-base.js
 class PgViewBase extends View {
   static [entityKind] = "PgViewBase";
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/dialect.js
+// node_modules/drizzle-orm/pg-core/dialect.js
 class PgDialect {
   static [entityKind] = "PgDialect";
   casing;
@@ -3702,7 +3702,7 @@ class PgDialect {
   }
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/query-builders/query-builder.js
+// node_modules/drizzle-orm/query-builders/query-builder.js
 class TypedQueryBuilder {
   static [entityKind] = "TypedQueryBuilder";
   getSelectedFields() {
@@ -3710,7 +3710,7 @@ class TypedQueryBuilder {
   }
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/query-builders/select.js
+// node_modules/drizzle-orm/pg-core/query-builders/select.js
 class PgSelectBuilder {
   static [entityKind] = "PgSelectBuilder";
   fields;
@@ -4028,7 +4028,7 @@ var intersectAll = createSetOperator("intersect", true);
 var except = createSetOperator("except", false);
 var exceptAll = createSetOperator("except", true);
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/query-builders/query-builder.js
+// node_modules/drizzle-orm/pg-core/query-builders/query-builder.js
 class QueryBuilder {
   static [entityKind] = "PgQueryBuilder";
   dialect;
@@ -4106,7 +4106,7 @@ class QueryBuilder {
   }
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/view.js
+// node_modules/drizzle-orm/pg-core/view.js
 class DefaultViewBuilderCore {
   constructor(name, schema) {
     this.name = name;
@@ -4332,7 +4332,7 @@ function pgMaterializedViewWithSchema(name, selection, schema) {
   return new MaterializedViewBuilder(name, schema);
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/utils.js
+// node_modules/drizzle-orm/pg-core/utils.js
 function extractUsedTable(table) {
   if (is(table, PgTable)) {
     return [table[Schema] ? `${table[Schema]}.${table[Table.Symbol.BaseName]}` : table[Table.Symbol.BaseName]];
@@ -4346,7 +4346,7 @@ function extractUsedTable(table) {
   return [];
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/query-builders/delete.js
+// node_modules/drizzle-orm/pg-core/query-builders/delete.js
 class PgDeleteBase extends QueryPromise {
   constructor(table, session, dialect, withList) {
     super();
@@ -4406,7 +4406,7 @@ class PgDeleteBase extends QueryPromise {
   }
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/query-builders/insert.js
+// node_modules/drizzle-orm/pg-core/query-builders/insert.js
 class PgInsertBuilder {
   constructor(table, session, dialect, withList, overridingSystemValue_) {
     this.table = table;
@@ -4529,7 +4529,7 @@ class PgInsertBase extends QueryPromise {
   }
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/query-builders/refresh-materialized-view.js
+// node_modules/drizzle-orm/pg-core/query-builders/refresh-materialized-view.js
 class PgRefreshMaterializedView extends QueryPromise {
   constructor(view, session, dialect) {
     super();
@@ -4580,7 +4580,7 @@ class PgRefreshMaterializedView extends QueryPromise {
   };
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/query-builders/update.js
+// node_modules/drizzle-orm/pg-core/query-builders/update.js
 class PgUpdateBuilder {
   constructor(table, session, dialect, withList) {
     this.table = table;
@@ -4734,7 +4734,7 @@ class PgUpdateBase extends QueryPromise {
   }
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/query-builders/count.js
+// node_modules/drizzle-orm/pg-core/query-builders/count.js
 class PgCountBuilder extends SQL {
   constructor(params) {
     super(PgCountBuilder.buildEmbeddedCount(params.source, params.filters).queryChunks);
@@ -4775,7 +4775,7 @@ class PgCountBuilder extends SQL {
   }
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/query-builders/query.js
+// node_modules/drizzle-orm/pg-core/query-builders/query.js
 class RelationalQueryBuilder {
   constructor(fullSchema, schema, tableNamesMap, table, tableConfig, dialect, session) {
     this.fullSchema = fullSchema;
@@ -4858,7 +4858,7 @@ class PgRelationalQuery extends QueryPromise {
   }
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/query-builders/raw.js
+// node_modules/drizzle-orm/pg-core/query-builders/raw.js
 class PgRaw extends QueryPromise {
   constructor(execute, sql, query, mapBatchResult) {
     super();
@@ -4885,7 +4885,7 @@ class PgRaw extends QueryPromise {
   }
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/db.js
+// node_modules/drizzle-orm/pg-core/db.js
 class PgDatabase {
   constructor(dialect, session, schema) {
     this.dialect = dialect;
@@ -5011,7 +5011,7 @@ class PgDatabase {
   }
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/cache/core/cache.js
+// node_modules/drizzle-orm/cache/core/cache.js
 class Cache {
   static [entityKind] = "Cache";
 }
@@ -5037,7 +5037,7 @@ async function hashQuery(sql, params) {
   return hashHex;
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/sequence.js
+// node_modules/drizzle-orm/pg-core/sequence.js
 class PgSequence {
   constructor(seqName, seqOptions, schema) {
     this.seqName = seqName;
@@ -5050,7 +5050,7 @@ function pgSequenceWithSchema(name, options, schema) {
   return new PgSequence(name, options, schema);
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/schema.js
+// node_modules/drizzle-orm/pg-core/schema.js
 class PgSchema {
   constructor(schemaName) {
     this.schemaName = schemaName;
@@ -5085,7 +5085,7 @@ function pgSchema(name) {
   return new PgSchema(name);
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/pg-core/session.js
+// node_modules/drizzle-orm/pg-core/session.js
 class PgPreparedQuery {
   constructor(query, cache, queryMetadata, cacheConfig) {
     this.query = query;
@@ -5217,7 +5217,7 @@ class PgTransaction extends PgDatabase {
   }
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/bun-sql/session.js
+// node_modules/drizzle-orm/bun-sql/session.js
 class BunSQLPreparedQuery extends PgPreparedQuery {
   constructor(client, queryString, params, logger, cache, queryMetadata, cacheConfig, fields, _isResponseInArrayMode, customResultMapper) {
     super({ sql: queryString, params }, cache, queryMetadata, cacheConfig);
@@ -5333,7 +5333,7 @@ class BunSQLTransaction extends PgTransaction {
   }
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/drizzle-orm/bun-sql/driver.js
+// node_modules/drizzle-orm/bun-sql/driver.js
 class BunSQLDatabase extends PgDatabase {
   static [entityKind] = "BunSQLDatabase";
 }
@@ -5621,6 +5621,15 @@ CREATE INDEX IF NOT EXISTS events_verified_member ON operator_console.events (ve
 CREATE INDEX IF NOT EXISTS events_suggested_member ON operator_console.events (suggested_member_id);
 CREATE INDEX IF NOT EXISTS live_batches_payload_hash ON operator_console.live_event_batches (md5(payload));
 CREATE INDEX IF NOT EXISTS live_batches_event_ids ON operator_console.live_event_batches USING gin ((ids_json::jsonb));
+CREATE TABLE IF NOT EXISTS operator_console.actor_reviews (
+  id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  pickup_id TEXT NOT NULL REFERENCES operator_console.events(id),
+  return_id TEXT NOT NULL REFERENCES operator_console.events(id),
+  decision TEXT NOT NULL CHECK (decision IN ('same','different','reset')),
+  note TEXT NOT NULL,
+  created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS actor_reviews_pair ON operator_console.actor_reviews (pickup_id, return_id, id DESC);
 CREATE TABLE IF NOT EXISTS operator_console.portrait_cleanup (
   member_id INTEGER PRIMARY KEY,
   created_at BIGINT NOT NULL
@@ -5668,7 +5677,7 @@ async function openConsoleDatabase(url = process.env.DATABASE_URL) {
   return drizzle(client, { schema: exports_schema });
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/zod/v4/core/core.js
+// node_modules/zod/v4/core/core.js
 var _a;
 function $constructor(name, initializer, params) {
   function init(inst, def) {
@@ -5743,7 +5752,7 @@ function config(newConfig) {
     Object.assign(globalConfig, newConfig);
   return globalConfig;
 }
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/zod/v4/core/util.js
+// node_modules/zod/v4/core/util.js
 function getEnumValues(entries) {
   const numericValues = Object.values(entries).filter((v) => typeof v === "number");
   const values = Object.entries(entries).filter(([k, _]) => numericValues.indexOf(+k) === -1).map(([_, v]) => v);
@@ -6144,7 +6153,7 @@ function issue(...args) {
   return { ...iss };
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/zod/v4/core/errors.js
+// node_modules/zod/v4/core/errors.js
 var initializer = (inst, def) => {
   inst.name = "$ZodError";
   Object.defineProperty(inst, "_zod", {
@@ -6213,7 +6222,7 @@ function formatError(error, mapper = (issue) => issue.message) {
   return fieldErrors;
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/zod/v4/core/parse.js
+// node_modules/zod/v4/core/parse.js
 var _parse = (_Err) => (schema, value, _ctx, _params) => {
   const ctx = _ctx ? { ..._ctx, async: false } : { async: false };
   const result = schema._zod.run({ value, issues: [] }, ctx);
@@ -6290,7 +6299,7 @@ var _safeEncodeAsync = (_Err) => async (schema, value, _ctx) => {
 var _safeDecodeAsync = (_Err) => async (schema, value, _ctx) => {
   return _safeParseAsync(_Err)(schema, value, _ctx);
 };
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/zod/v4/core/regexes.js
+// node_modules/zod/v4/core/regexes.js
 var cuid = /^[cC][0-9a-z]{6,}$/;
 var cuid2 = /^[0-9a-z]+$/;
 var ulid = /^[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{26}$/;
@@ -6347,7 +6356,7 @@ var boolean2 = /^(?:true|false)$/i;
 var lowercase = /^[^A-Z]*$/;
 var uppercase = /^[^a-z]*$/;
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/zod/v4/core/checks.js
+// node_modules/zod/v4/core/checks.js
 var $ZodCheck = /* @__PURE__ */ $constructor("$ZodCheck", (inst, def) => {
   var _a;
   inst._zod ?? (inst._zod = {});
@@ -6736,7 +6745,7 @@ var $ZodCheckOverwrite = /* @__PURE__ */ $constructor("$ZodCheckOverwrite", (ins
   };
 });
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/zod/v4/core/doc.js
+// node_modules/zod/v4/core/doc.js
 class Doc {
   constructor(args = []) {
     this.content = [];
@@ -6774,14 +6783,14 @@ class Doc {
   }
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/zod/v4/core/versions.js
+// node_modules/zod/v4/core/versions.js
 var version2 = {
   major: 4,
   minor: 4,
   patch: 3
 };
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/zod/v4/core/schemas.js
+// node_modules/zod/v4/core/schemas.js
 var $ZodType = /* @__PURE__ */ $constructor("$ZodType", (inst, def) => {
   var _a;
   inst ?? (inst = {});
@@ -8273,7 +8282,7 @@ function handleRefineResult(result, payload, input, inst) {
     payload.issues.push(issue(_iss));
   }
 }
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/zod/v4/core/registries.js
+// node_modules/zod/v4/core/registries.js
 var _a2;
 var $output = Symbol("ZodOutput");
 var $input = Symbol("ZodInput");
@@ -8323,7 +8332,7 @@ function registry() {
 }
 (_a2 = globalThis).__zod_globalRegistry ?? (_a2.__zod_globalRegistry = registry());
 var globalRegistry = globalThis.__zod_globalRegistry;
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/zod/v4/core/api.js
+// node_modules/zod/v4/core/api.js
 function _string(Class, params) {
   return new Class({
     type: "string",
@@ -8772,7 +8781,7 @@ function _check(fn, params) {
   ch._zod.check = fn;
   return ch;
 }
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/zod/v4/core/to-json-schema.js
+// node_modules/zod/v4/core/to-json-schema.js
 function initializeContext(params) {
   let target = params?.target ?? "draft-2020-12";
   if (target === "draft-4")
@@ -9124,7 +9133,7 @@ var createStandardJSONSchemaMethod = (schema, io, processors = {}) => (params) =
   extractDefs(ctx, schema);
   return finalize(ctx, schema);
 };
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/zod/v4/core/json-schema-processors.js
+// node_modules/zod/v4/core/json-schema-processors.js
 var formatMap = {
   guid: "uuid",
   url: "uri",
@@ -9485,7 +9494,7 @@ var optionalProcessor = (schema, ctx, _json, params) => {
   const seen = ctx.seen.get(schema);
   seen.ref = def.innerType;
 };
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/zod/v4/classic/iso.js
+// node_modules/zod/v4/classic/iso.js
 var ZodISODateTime = /* @__PURE__ */ $constructor("ZodISODateTime", (inst, def) => {
   $ZodISODateTime.init(inst, def);
   ZodStringFormat.init(inst, def);
@@ -9515,7 +9524,7 @@ function duration2(params) {
   return _isoDuration(ZodISODuration, params);
 }
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/zod/v4/classic/errors.js
+// node_modules/zod/v4/classic/errors.js
 var initializer2 = (inst, issues) => {
   $ZodError.init(inst, issues);
   inst.name = "ZodError";
@@ -9549,7 +9558,7 @@ var ZodRealError = /* @__PURE__ */ $constructor("ZodError", initializer2, {
   Parent: Error
 });
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/zod/v4/classic/parse.js
+// node_modules/zod/v4/classic/parse.js
 var parse3 = /* @__PURE__ */ _parse(ZodRealError);
 var parseAsync2 = /* @__PURE__ */ _parseAsync(ZodRealError);
 var safeParse2 = /* @__PURE__ */ _safeParse(ZodRealError);
@@ -9563,7 +9572,7 @@ var safeDecode = /* @__PURE__ */ _safeDecode(ZodRealError);
 var safeEncodeAsync = /* @__PURE__ */ _safeEncodeAsync(ZodRealError);
 var safeDecodeAsync = /* @__PURE__ */ _safeDecodeAsync(ZodRealError);
 
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/zod/v4/classic/schemas.js
+// node_modules/zod/v4/classic/schemas.js
 var _installedGroups = /* @__PURE__ */ new WeakMap;
 function _installLazyMethods(inst, group, methods) {
   const proto = Object.getPrototypeOf(inst);
@@ -10381,7 +10390,7 @@ function refine(fn, _params = {}) {
 function superRefine(fn, params) {
   return _superRefine(fn, params);
 }
-// ../../../home/waisf/Desktop/rack/all-rack/console-build/node_modules/@hatch/space-sdk/index.ts
+// node_modules/@hatch/space-sdk/index.ts
 function defineAction(spec) {
   return spec;
 }
@@ -10635,6 +10644,119 @@ async function allocateEventIds(db, count) {
   return rows.map((row) => row.id);
 }
 
+// server/src/actorReview.ts
+var runId = number2().int().positive();
+var decision = _enum(["same", "different", "reset"]);
+var entry = object({
+  id: string2(),
+  type: _enum(["take", "return"]),
+  status: string2(),
+  timeLabel: string2(),
+  pts: number2(),
+  takeId: number2().int().positive().nullable(),
+  label: string2(),
+  identity: string2().nullable(),
+  time: number2(),
+  clip: string2(),
+  offset: number2(),
+  box: array(number2()).length(4).nullable(),
+  similarity: number2().nullable()
+});
+var review = object({
+  id: number2(),
+  pickup: string2(),
+  returned: string2(),
+  decision,
+  note: string2(),
+  at: number2()
+});
+async function activity(db, id) {
+  const rows = await db.execute(sql`
+    select e.id, e.type, e.status, e.time_label, e.member_name, e.pts, e.clip, e.clip_start, e.source, b.payload
+    from operator_console.eval_runs r
+    join operator_console.live_event_batches b on split_part(b.request_id, ':', 2) = r.run_key
+      and b.request_id like 'background:%'
+    join operator_console.events e on b.ids_json = json_build_array(e.id)::text
+    where r.id = ${id} and e.type in ('take', 'return')`);
+  const batches = rows.map((row) => ({ row, meta: JSON.parse(String(row.payload)) }));
+  const finalizing = batches.some(({ meta }) => !meta.final && !meta.unmatched);
+  const events = batches.filter(({ meta }) => meta.final === true).map(({ row, meta }) => {
+    const label = String(row.member_name);
+    const [minutes, seconds] = String(row.time_label).split(":").map(Number);
+    const time = meta.t ?? minutes * 60 + seconds;
+    const take = / \u00B7 Take #(\d+) in this run(?: \u00B7 |$)/.exec(String(row.source));
+    return entry.parse({
+      id: row.id,
+      type: row.type,
+      status: row.status,
+      timeLabel: row.time_label,
+      pts: row.pts,
+      takeId: meta.takeId ?? (take ? Number(take[1]) : null),
+      label,
+      identity: meta.identity ?? /^(P\d+) \u00B7 Track /.exec(label)?.[1] ?? null,
+      time,
+      clip: row.clip,
+      offset: Math.max(0, (meta.actorTime ?? time) - Number(row.clip_start ?? time)),
+      box: meta.actorBox ?? null,
+      similarity: meta.appearanceSimilarity ?? null
+    });
+  }).sort((a, b) => a.time - b.time);
+  const log = await db.execute(sql`
+    select a.* from operator_console.actor_reviews a
+    join operator_console.live_event_batches b on b.ids_json = json_build_array(a.pickup_id)::text
+      and b.request_id like 'background:%'
+    join operator_console.eval_runs r on r.run_key = split_part(b.request_id, ':', 2)
+    where r.id = ${id} order by a.id desc`);
+  return { events, finalizing, reviews: log.map((row) => review.parse({
+    id: row.id,
+    pickup: row.pickup_id,
+    returned: row.return_id,
+    decision: row.decision,
+    note: row.note,
+    at: Number(row.created_at)
+  })) };
+}
+var actorReviewActions = {
+  getRunActivity: defineAction({
+    description: "Shows final pickup and return evidence and operator decisions for one run.",
+    request: object({ runId }),
+    response: object({ events: array(entry), finalizing: boolean3(), reviews: array(review) }),
+    async handler(ctx, args) {
+      return activity(ctx.db(), args.runId);
+    }
+  }),
+  reviewActorPair: defineAction({
+    description: "Record a review of the two actors. Scores and verified members are unchanged.",
+    request: object({
+      runId,
+      pickup: string2(),
+      returned: string2(),
+      decision,
+      note: string2().trim().min(1).max(300),
+      revision: number2().int().nonnegative()
+    }),
+    response: object({ saved: boolean3() }),
+    async handler(ctx, args) {
+      return ctx.db().transaction(async (tx) => {
+        await tx.execute(sql`select pg_advisory_xact_lock(842019)`);
+        await tx.execute(sql`select id from operator_console.events
+          where id in (${args.pickup}, ${args.returned}) order by id for update`);
+        const { events, reviews } = await activity(tx, args.runId);
+        const pickup = events.find((e) => e.id === args.pickup && e.type === "take");
+        const returned = events.find((e) => e.id === args.returned && e.type === "return");
+        if (!pickup?.takeId || pickup.takeId !== returned?.takeId || !pickup.clip || !returned.clip || pickup.status !== "pending" || returned.status !== "pending" || events.filter((e) => e.takeId === pickup.takeId).length !== 2)
+          throw new Error("Select one pending pickup and its matching return with both clips available.");
+        const previous = reviews.find((r) => r.pickup === args.pickup && r.returned === args.returned);
+        if ((previous?.id ?? 0) !== args.revision)
+          throw new Error("This pair was reviewed elsewhere. Refresh and try again.");
+        await tx.execute(sql`insert into operator_console.actor_reviews (pickup_id, return_id, decision, note, created_at)
+          values (${args.pickup}, ${args.returned}, ${args.decision}, ${args.note}, ${Date.now()})`);
+        return { saved: true };
+      });
+    }
+  })
+};
+
 // server/src/analysisBackground.ts
 import { createHash } from "crypto";
 import { existsSync as existsSync2, linkSync, renameSync, unlinkSync as unlinkSync2 } from "fs";
@@ -10675,6 +10797,13 @@ var backgroundMetadata = object({
   videoName: string2().trim().min(1).max(200)
 });
 var videoTime = number2().min(0).max(86400);
+var reportedActor = object({
+  liveKey: string2().min(1).max(256),
+  confirmed: literal(true),
+  kind: _enum(["TAKE", "RETURN"]),
+  trackId: number2().int().nullable(),
+  identity: string2().regex(/^P\d+$/).nullable()
+});
 var eventShape = object({
   liveKey: string2().min(1).max(256),
   kind: _enum(["TAKE", "RETURN", "MISSING"]),
@@ -10682,6 +10811,9 @@ var eventShape = object({
   trackId: number2().int().nullable().optional(),
   slot: number2().int().min(0).max(31).nullable().optional(),
   identity: string2().max(32).nullable().optional(),
+  appearanceSimilarity: number2().min(0).max(1).optional(),
+  actorTime: videoTime.optional(),
+  actorBox: array(number2().min(0).max(1)).length(4).optional(),
   takeId: number2().int().positive().nullable().optional(),
   carryTime: videoTime.nullable().optional(),
   durationSec: number2().min(0).max(86400).nullable().optional(),
@@ -10826,6 +10958,14 @@ function startBackgroundAnalysis(jobId, meta, config, deps) {
                 return read("result");
               throw error;
             }) : await read("result");
+            if (!terminal && deps.publishActors) {
+              const actors = report.events.flatMap((event) => {
+                const parsed = reportedActor.safeParse(event);
+                return parsed.success ? [parsed.data] : [];
+              });
+              if (actors.length)
+                await deps.publishActors(actors).catch((error) => console.error("Could not display report identities before clip finalization", error));
+            }
             state.runId = await deps.saveReport(reportArgs(meta, config, report));
             await checkpoint();
           } catch (error) {
@@ -10887,6 +11027,25 @@ function remove(path) {
 }
 var batchPrefix = (runKey) => `background:${runKey}:`;
 var batchKey = (runKey, eventKey) => batchPrefix(runKey) + createHash("sha256").update(eventKey).digest("hex");
+function actorLabel(event) {
+  return event.trackId == null ? "Person needs review \xB7 Live Lab" : `${event.identity ? event.identity + " \xB7 " : ""}Track ${event.trackId} \xB7 Live Lab`;
+}
+async function publishReportActors(db, meta, actors) {
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(842019)`);
+    const labels = actors.map((actor) => sql`(${batchKey(meta.runKey, actor.liveKey)}, ${actorLabel(actor)}, ${actor.kind.toLowerCase()})`);
+    if (!labels.length)
+      return;
+    await tx.execute(sql`
+      update operator_console.events e set member_name = a.label
+      from operator_console.live_event_batches b
+      join (values ${sql.join(labels, sql`, `)}) a(request_id, label, kind) on b.request_id = a.request_id
+      where b.ids_json = json_build_array(e.id)::text and e.type = a.kind
+        and e.status = 'pending' and e.verified_member_id is null
+        and right(e.source, ${LIVE_PROPOSAL_NOTE.length}) = ${LIVE_PROPOSAL_NOTE}
+        and b.payload::jsonb->>'final' = 'false'`);
+  });
+}
 async function storeBackgroundEvent(db, clips, limit, meta, event, response, final) {
   const length = Number(response.headers.get("content-length"));
   if (!Number.isSafeInteger(length) || length < 12 || length > limit) {
@@ -10910,6 +11069,7 @@ async function storeBackgroundEvent(db, clips, limit, meta, event, response, fin
       await tx.execute(sql`select pg_advisory_xact_lock(842019)`);
       const requestId = batchKey(meta.runKey, event.liveKey);
       const [batch] = await tx.select().from(liveEventBatches).where(eq(liveEventBatches.requestId, requestId)).limit(1);
+      const memberName = actorLabel(event);
       let id;
       let prior;
       if (batch) {
@@ -10918,6 +11078,11 @@ async function storeBackgroundEvent(db, clips, limit, meta, event, response, fin
         if (!prior || prior.status !== "pending" || prior.verifiedMemberId !== null)
           return;
         const previous = JSON.parse(batch.payload);
+        if (previous.final && !final)
+          return;
+        if (previous.final && previous.clip === event.clip && prior.memberName !== memberName) {
+          await tx.update(events).set({ memberName }).where(eq(events.id, id));
+        }
         if (previous.final || previous.clip === event.clip && !final) {
           const actual = Bun.file(resolve3(clips, `${id}.mp4`));
           if (await actual.exists() && actual.size > 0)
@@ -10937,6 +11102,7 @@ async function storeBackgroundEvent(db, clips, limit, meta, event, response, fin
       const type = event.kind === "TAKE" ? "take" : event.kind === "RETURN" ? "return" : "missing";
       const points = final && event.kind !== "TAKE" && event.scored ? event.points : 0;
       const update = {
+        memberName,
         timeLabel: clipClock(event.t),
         equip: `dumbbell \xB7 CAM 04 \xB7 Slot ${event.slot != null ? event.slot + 1 : "unknown"}`,
         pts: points,
@@ -10952,6 +11118,13 @@ async function storeBackgroundEvent(db, clips, limit, meta, event, response, fin
         liveKey: event.liveKey,
         clip: event.clip,
         final,
+        takeId: event.takeId,
+        trackId: event.trackId,
+        identity: event.identity,
+        t: event.t,
+        actorBox: event.actorBox,
+        actorTime: event.actorTime,
+        appearanceSimilarity: event.appearanceSimilarity,
         events: [{ windows, clipStart: update.clipStart, clipEnd: update.clipEnd }]
       });
       const candidate = final && event.trackId != null && event.suggestedMemberId != null ? (await tx.select().from(members).where(and(eq(members.id, event.suggestedMemberId), eq(members.faceEnrolled, true), eq(members.trackAcross, true), eq(members.scoringEnabled, true))).for("share"))[0] : undefined;
@@ -10967,8 +11140,7 @@ async function storeBackgroundEvent(db, clips, limit, meta, event, response, fin
           status: "pending",
           conf: 0,
           img: "",
-          zone: "Dumbbell Rack Area",
-          memberName: event.trackId == null ? "Person needs review \xB7 Live Lab" : `${event.identity ? event.identity + " \xB7 " : ""}Track ${event.trackId} \xB7 Live Lab`
+          zone: "Dumbbell Rack Area"
         });
         await tx.insert(liveEventBatches).values({ requestId, payload, idsJson: JSON.stringify([id]) });
       }
@@ -11283,6 +11455,7 @@ var MEMBER_COLORS = [
   "#a5542e"
 ];
 var Actions = {
+  ...actorReviewActions,
   getState: defineAction({
     description: "Loads console settings, members, history, ledger summary and recent runs.",
     request: object({ compact: boolean3().default(false) }),
@@ -11297,17 +11470,25 @@ var Actions = {
       offset: number2().int().min(0).default(0),
       limit: number2().int().min(1).max(200).default(50),
       search: string2().trim().max(160).default(""),
+      runId: number2().int().positive().optional(),
       type: eventShape2.shape.type.optional(),
       status: eventShape2.shape.status.optional()
     }),
-    response: object({ events: array(eventShape2), matched: number2() }),
+    response: object({ events: array(eventShape2.extend({ runId: number2().nullable() })), matched: number2() }),
     async handler(ctx, args) {
       const db = ctx.db();
       const e = events;
-      const where = and(args.type ? eq(e.type, args.type) : undefined, args.status ? eq(e.status, args.status) : undefined, args.search ? sql`strpos(lower(${e.memberName} || ' ' || ${e.equip} || ' ' || ${e.zone} || ' ' || ${e.id}), ${args.search.toLowerCase()}) > 0` : undefined);
-      const matched = (await db.select({ value: count() }).from(e).where(where))[0]?.value ?? 0;
-      const rows = await db.select().from(e).where(where).orderBy(desc(e.createdAt), desc(e.id)).limit(args.limit).offset(args.offset);
-      return { events: rows.map(eventView), matched };
+      const batch = liveEventBatches;
+      const run = evalRuns;
+      const batchMatch = sql`${batch.requestId} like 'background:%' and ${batch.idsJson} = json_build_array(${e.id})::text`;
+      const runMatch = eq(run.runKey, sql`split_part(${batch.requestId}, ':', 2)`);
+      const token = /^(p|t|track\s*)([0-9]+)$/i.exec(args.search);
+      const label = token && (token[1].toLowerCase() === "p" ? "P" : "Track ") + token[2];
+      const where = and(args.runId ? eq(run.id, args.runId) : undefined, args.type ? eq(e.type, args.type) : undefined, args.status ? eq(e.status, args.status) : undefined, label ? sql`lower(${label}) = any(string_to_array(lower(${e.memberName}), ' \u00B7 '))` : args.search ? sql`strpos(lower(${e.memberName} || ' ' || ${e.equip} || ' ' || ${e.zone} || ' ' || ${e.id}), ${args.search.toLowerCase()}) > 0` : undefined);
+      const totals = db.select({ value: count() }).from(e);
+      const matched = (await (args.runId ? totals.innerJoin(batch, batchMatch).innerJoin(run, runMatch) : totals).where(where))[0]?.value ?? 0;
+      const rows = await db.select({ event: e, runId: run.id }).from(e).leftJoin(batch, batchMatch).leftJoin(run, runMatch).where(where).orderBy(desc(e.createdAt), desc(e.id)).limit(args.limit).offset(args.offset);
+      return { events: rows.map(({ event, runId }) => ({ ...eventView(event), runId })), matched };
     }
   }),
   getEventClipSource: defineAction({
@@ -12974,6 +13155,7 @@ var supervisors = new AnalysisSupervisors(resolve6(DATA_DIR, "analysis-jobs"), (
       throw new Error(data.error ?? "No saved report ID.");
     return data.data.runId;
   },
+  publishActors: (actors) => publishReportActors(db, meta, actors),
   saveEvent: (event, clip, final) => storeBackgroundEvent(db, CLIPS_DIR, MAX_CLIP_BYTES, meta, event, clip, final),
   finishEvents: (keys) => finishBackgroundEvents(db, meta, keys)
 }));

@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
+import { ActorActivity } from "./ActorActivity";
 import { encodeMedia, releaseSource, stageSource, uploadEventClip } from "./live/media";
 import { recordEventVideo } from "./live/videoPlayback";
-import { eventClipRevision } from "./live/eventEvidence";
+import { eventClipRevision, isLiveProposal } from "./live/eventEvidence";
 import {
 Avatar,
 fmtClock,
@@ -21,6 +22,7 @@ type State,
 
 export function Events({ state }: { state: State }) {
   const queryClient = useQueryClient();
+  const [runId, setRunId] = useState<number>();
   const [search, setSearch] = useState("");
   const [typeF, setTypeF] = useState("all");
   const [statusF, setStatusF] = useState("all");
@@ -34,7 +36,7 @@ export function Events({ state }: { state: State }) {
   const [page, setPage] = useState(0);
   const limit = 50;
   const params = {
-    offset: page * limit, limit, search: search.trim(),
+    offset: page * limit, limit, runId, search: search.trim(),
     type: typeF === "all" ? undefined : typeF as ConsoleEvent["type"],
     status: statusF === "all" ? undefined : statusF as ConsoleEvent["status"],
   };
@@ -78,9 +80,10 @@ export function Events({ state }: { state: State }) {
     onError: (e) => toast(e instanceof Error ? e.message : "Could not update the event."),
   });
 
-  const selected: ConsoleEvent | undefined =
+  const selected =
     filtered.find((e) => e.id === selId) ?? filtered[0];
   const selectedClipRevision = selected ? eventClipRevision(selected, clipRevision) : "";
+  const provisional = !!selected && isLiveProposal(selected);
   const unmatchedReturn = selected?.type === "return" && selected.pts === 0
     && selected.source.includes("Matching pickup unresolved");
 
@@ -115,17 +118,19 @@ export function Events({ state }: { state: State }) {
   const profileMember = memberId ? state.members.find((m) => m.id === memberId) : suggestedMember;
   const selIndex = selected ? filtered.findIndex((e) => e.id === selected.id) : -1;
   const canAssignMember = !!selected
+    && !provisional
     && selected.source.startsWith("Live Lab")
     && selected.status === "pending";
   const needsLiveLabMember = canAssignMember && selected.pts !== 0;
   const confirmBlockedReason = useMemo(() => {
     if (!selected || selected.status === "confirmed") return null;
     if (setStatus.isPending) return "Saving…";
+    if (provisional) return "Confirmation will be available when the final clips are ready.";
     if (!selected.clip) return "Attach or save the event video before you can confirm scoring.";
     if (videoError) return "Replace the broken event video before confirming.";
     if (needsLiveLabMember && !memberId) return "Choose the gym member you verified in the footage.";
     return null;
-  }, [selected, setStatus.isPending, videoError, needsLiveLabMember, memberId]);
+  }, [selected, provisional, setStatus.isPending, videoError, needsLiveLabMember, memberId]);
   useEffect(() => { setVideoError(false); }, [selected?.id, selected?.clip, selectedClipRevision]);
 
   useEffect(() => {
@@ -153,7 +158,7 @@ export function Events({ state }: { state: State }) {
           <div className="filterbar">
             <div className="search">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
-              <input type="search" aria-label="Search events" placeholder="Search member, equipment, zone…"
+              <input type="search" aria-label="Search events" placeholder="Search P7, Track 10, member, zone…"
                 value={search} maxLength={160} onChange={(e) => { setSearch(e.target.value); changePage(0); }} />
             </div>
             <select aria-label="Filter by event type" value={typeF} onChange={(e) => { setTypeF(e.target.value); changePage(0); }}>
@@ -170,6 +175,11 @@ export function Events({ state }: { state: State }) {
               <option value="escalated">Escalated</option>
             </select>
           </div>
+          {runId != null && <div style={{ padding: "0 18px 10px" }}>
+            <button type="button" className="btn ghost sm" onClick={() => { setRunId(undefined); changePage(0); }}>
+              Run #{runId} · Show all runs
+            </button>
+          </div>}
           <div className="rows-head events-head">
             <span>Time</span><span>Member</span><span>Event</span><span>Status</span><span className="col-num">Pts</span>
           </div>
@@ -181,10 +191,10 @@ export function Events({ state }: { state: State }) {
                 <span className="who"><Avatar name={e.memberName} color={memberColor(state, e.memberName)} size={28}
                   src={memberPhotoUrl(state.members.find((m) => m.id === e.verifiedMemberId))} /><span>{e.memberName}</span></span>
                 <span>{typeChip(e)}</span>
-                <span>{statusChip(e.status)}</span>
+                <span>{isLiveProposal(e) && e.status === "pending" ? <span className="chip amber">Processing</span> : statusChip(e.status)}</span>
                 <span className={`pts col-num ${e.status === "confirmed" ? (e.pts > 0 ? "pos" : e.pts < 0 ? "neg" : "") : "sub"}`}
-                  aria-label={`${e.status === "confirmed" ? "Applied" : "Proposed"} points ${e.pts}`}>
-                  {e.pts > 0 ? "+" : ""}{e.pts}
+                  aria-label={isLiveProposal(e) ? "Points pending" : `${e.status === "confirmed" ? "Applied" : "Proposed"} points ${e.pts}`}>
+                  {isLiveProposal(e) ? "—" : `${e.pts > 0 ? "+" : ""}${e.pts}`}
                 </span>
               </button>
             ))}
@@ -208,7 +218,12 @@ export function Events({ state }: { state: State }) {
             <>
               <div className="card-head">
                 <div>
-                  <h3>{selected.id} · {typeLabel(selected.type)}</h3>
+                  <h3>{selected.id} · {typeLabel(selected.type)}{selected.runId != null && ` · Run #${selected.runId}`}</h3>
+                  {selected.runId != null && runId == null && (
+                    <button type="button" className="btn ghost sm" onClick={() => { setRunId(selected.runId!); changePage(0); }}>
+                      Only this run
+                    </button>
+                  )}
                   <p className="sub">{selected.zone} · {selected.timeLabel}{unmatchedReturn ? " · Pickup not detected" : ` · source: ${selected.source}`}</p>
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
@@ -217,10 +232,17 @@ export function Events({ state }: { state: State }) {
                   </span>
                   <button type="button" className="btn ghost sm" disabled={selIndex <= 0} onClick={() => goRel(-1)}>Previous</button>
                   <button type="button" className="btn ghost sm" disabled={selIndex < 0 || selIndex >= filtered.length - 1} onClick={() => goRel(1)}>Next</button>
-                  {statusChip(selected.status)}
+                  {provisional && selected.status === "pending" ? <span className="chip amber">Processing</span> : statusChip(selected.status)}
                 </div>
               </div>
               <div style={{ padding: "0 18px 16px", display: "grid", gap: 14 }}>
+                {provisional ? (
+                  <div role="status" className="card" style={{ padding: 12, fontSize: 13 }}>
+                    <b>{selected.runId == null ? "Matching people across the video…" : "Preparing final clips…"}</b>
+                    <p className="sub">Track numbers identify segments of footage. One person can have several tracks.
+                      A shared P label is the model’s estimate for this run. This page updates automatically.</p>
+                  </div>
+                ) : selected.runId != null && <ActorActivity key={selected.id} runId={selected.runId} eventId={selected.id} />}
                 <div className="evidence evidence-box">
                   {selected.clip && !videoError ? (
                     <>
@@ -265,19 +287,20 @@ export function Events({ state }: { state: State }) {
                   </div>
                   <span className={`pts ${selected.status === "confirmed" ? (selected.pts > 0 ? "pos" : selected.pts < 0 ? "neg" : "") : "sub"}`}
                     style={{ marginLeft: "auto", fontSize: 16 }}>
-                    {selected.pts > 0 ? "+" : ""}{selected.pts} {selected.status === "confirmed" ? "PTS" : "PROPOSED PTS"}
+                    {provisional ? "POINTS PENDING" : `${selected.pts > 0 ? "+" : ""}${selected.pts} ${selected.status === "confirmed" ? "PTS" : "PROPOSED PTS"}`}
                   </span>
                 </div>
                 <div className="kv">
                   <div><span>Equipment</span><b>{selected.equip}</b></div>
-                  {!unmatchedReturn && <>
+                  {!provisional && !unmatchedReturn && <>
                     <div><span>Detection confidence</span><b>{selected.conf > 0 ? Math.round(selected.conf * 100) + "%" : "Unavailable"}</b></div>
                     <div><span>Out-of-rack duration</span><b>{selected.dur}</b></div>
                     <div><span>Grace rule</span><b>{state.settings?.graceSeconds ?? 300} sec · Settings</b></div>
                   </>}
                 </div>
                 <p style={{ fontSize: 12.5, color: "var(--muted)", lineHeight: 1.6 }}>
-                  {selected.type === "take"
+                  {provisional ? "This is an initial clip. Pickup matching and proposed points will appear with the final evidence."
+                    : selected.type === "take"
                     ? "Proposed pickup. No points are awarded for a TAKE. Review the video to verify it."
                     : selected.type === "missing"
                       ? "The grace period expired with the equipment still off the rack. Confirm to apply −1, or escalate for floor-staff review."

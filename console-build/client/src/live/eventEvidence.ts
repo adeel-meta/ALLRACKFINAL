@@ -2,11 +2,15 @@ import type { LiveEvent } from "./pipeline";
 
 export interface EvidenceWindow { start: number; end: number }
 
+export function isLiveProposal(event: { source: string }): boolean {
+  return event.source.endsWith(" · Live evidence; run in progress");
+}
+
 /** Changes when a live preview is replaced by final evidence under the same filename. */
 export function eventClipRevision(event: { clipStart?: number | null; clipEnd?: number | null; source: string },
   localRevision: number): string {
   return JSON.stringify([event.clipStart ?? null, event.clipEnd ?? null,
-    event.source.includes("Live evidence; run in progress"), localRevision]);
+    isLiveProposal(event), localRevision]);
 }
 
 export function canSaveEvent(event: LiveEvent): boolean {

@@ -20,6 +20,14 @@ export const backgroundMetadata = z.object({
 export type BackgroundMetadata = z.infer<typeof backgroundMetadata>;
 
 const videoTime = z.number().min(0).max(86400);
+const reportedActor = z.object({
+  liveKey: z.string().min(1).max(256),
+  confirmed: z.literal(true),
+  kind: z.enum(["TAKE", "RETURN"]),
+  trackId: z.number().int().nullable(),
+  identity: z.string().regex(/^P\d+$/).nullable(),
+});
+type ReportedActor = z.infer<typeof reportedActor>;
 const eventShape = z.object({
   liveKey: z.string().min(1).max(256),
   kind: z.enum(["TAKE", "RETURN", "MISSING"]),
@@ -27,6 +35,9 @@ const eventShape = z.object({
   trackId: z.number().int().nullable().optional(),
   slot: z.number().int().min(0).max(31).nullable().optional(),
   identity: z.string().max(32).nullable().optional(),
+  appearanceSimilarity: z.number().min(0).max(1).optional(),
+  actorTime: videoTime.optional(),
+  actorBox: z.array(z.number().min(0).max(1)).length(4).optional(),
   takeId: z.number().int().positive().nullable().optional(),
   carryTime: videoTime.nullable().optional(),
   durationSec: z.number().min(0).max(86400).nullable().optional(),
@@ -68,6 +79,7 @@ export type BackgroundCheckpoint = { state: BackgroundSave; revisions: Array<[st
 export type BackgroundDependencies = {
   get: (path: string) => Promise<Response | null>;
   saveReport: (args: unknown) => Promise<number>;
+  publishActors?: (actors: ReportedActor[]) => Promise<void>;
   saveEvent: (event: Event, response: Response, final: boolean) => Promise<void>;
   finishEvents: (keys: ReadonlySet<string>) => Promise<void>;
   wait?: (ms: number) => Promise<void>;
@@ -189,6 +201,16 @@ export function startBackgroundAnalysis(jobId: string, meta: BackgroundMetadata,
             const report = snapshot.reportReady
               ? await read("report").catch(error => { if (final) return read("result"); throw error; })
               : await read("result");
+            // The report reconciles actors before the encoder replaces the live clips.
+            // Keep the original evidence and scoring locks until finalization.
+            if (!terminal && deps.publishActors) {
+              const actors = report.events.flatMap(event => {
+                const parsed = reportedActor.safeParse(event);
+                return parsed.success ? [parsed.data] : [];
+              });
+              if (actors.length) await deps.publishActors(actors).catch(error =>
+                console.error("Could not display report identities before clip finalization", error));
+            }
             state.runId = await deps.saveReport(reportArgs(meta, config, report));
             await checkpoint();
           } catch (error) {
@@ -251,6 +273,27 @@ function remove(path: string | undefined) {
 const batchPrefix = (runKey: string) => `background:${runKey}:`;
 const batchKey = (runKey: string, eventKey: string) => batchPrefix(runKey) + createHash("sha256").update(eventKey).digest("hex");
 
+function actorLabel(event: Pick<Event, "trackId" | "identity">) {
+  return event.trackId == null ? "Person needs review · Live Lab"
+    : `${event.identity ? event.identity + " · " : ""}Track ${event.trackId} · Live Lab`;
+}
+
+export async function publishReportActors(db: BunSQLDatabase<typeof schema>, meta: BackgroundMetadata, actors: ReportedActor[]) {
+  await db.transaction(async tx => {
+    await tx.execute(sql`select pg_advisory_xact_lock(842019)`);
+    const labels = actors.map(actor => sql`(${batchKey(meta.runKey, actor.liveKey)}, ${actorLabel(actor)}, ${actor.kind.toLowerCase()})`);
+    if (!labels.length) return;
+    await tx.execute(sql`
+      update operator_console.events e set member_name = a.label
+      from operator_console.live_event_batches b
+      join (values ${sql.join(labels, sql`, `)}) a(request_id, label, kind) on b.request_id = a.request_id
+      where b.ids_json = json_build_array(e.id)::text and e.type = a.kind
+        and e.status = 'pending' and e.verified_member_id is null
+        and right(e.source, ${LIVE_PROPOSAL_NOTE.length}) = ${LIVE_PROPOSAL_NOTE}
+        and b.payload::jsonb->>'final' = 'false'`);
+  });
+}
+
 /** A proposal becomes visible in the ledger only when its real MP4 is in place. */
 export async function storeBackgroundEvent(db: BunSQLDatabase<typeof schema>, clips: string, limit: number,
   meta: BackgroundMetadata, event: Event, response: Response, final: boolean) {
@@ -274,6 +317,8 @@ export async function storeBackgroundEvent(db: BunSQLDatabase<typeof schema>, cl
       const requestId = batchKey(meta.runKey, event.liveKey);
       const [batch] = await tx.select().from(schema.liveEventBatches)
         .where(eq(schema.liveEventBatches.requestId, requestId)).limit(1);
+      // The provisional actor may change when the full run reconciles identities.
+      const memberName = actorLabel(event);
       let id: string;
       let prior: typeof schema.events.$inferSelect | undefined;
       if (batch) {
@@ -281,6 +326,12 @@ export async function storeBackgroundEvent(db: BunSQLDatabase<typeof schema>, cl
         [prior] = await tx.select().from(schema.events).where(eq(schema.events.id, id)).for("update");
         if (!prior || prior.status !== "pending" || prior.verifiedMemberId !== null) return;
         const previous = JSON.parse(batch.payload) as { clip?: string; final?: boolean };
+        if (previous.final && !final) return;
+        if (previous.final && previous.clip === event.clip && prior.memberName !== memberName) {
+          // Retrying a completed run can repair a stale provisional label
+          // without replacing the final footage or changing proposed points.
+          await tx.update(schema.events).set({ memberName }).where(eq(schema.events.id, id));
+        }
         if (previous.final || (previous.clip === event.clip && !final)) {
           const actual = Bun.file(resolve(clips, `${id}.mp4`));
           if (await actual.exists() && actual.size > 0) return;
@@ -299,6 +350,7 @@ export async function storeBackgroundEvent(db: BunSQLDatabase<typeof schema>, cl
       const type: "take" | "return" | "missing" = event.kind === "TAKE" ? "take" : event.kind === "RETURN" ? "return" : "missing";
       const points = final && event.kind !== "TAKE" && event.scored ? event.points : 0;
       const update = {
+        memberName,
         timeLabel: clipClock(event.t),
         equip: `dumbbell · CAM 04 · Slot ${event.slot != null ? event.slot + 1 : "unknown"}`,
         pts: points, type,
@@ -307,6 +359,8 @@ export async function storeBackgroundEvent(db: BunSQLDatabase<typeof schema>, cl
         source: `Live Lab output, pending frame verification · ${meta.videoName}${event.takeId ? ` · Take #${event.takeId} in this run` : ""} · Source excerpts ${windows.map(w => `${clipClock(w.start)}–${clipClock(w.end)}`).join(", ")}${!final ? LIVE_PROPOSAL_NOTE : ""}`,
       };
       const payload = JSON.stringify({ videoName: meta.videoName, liveKey: event.liveKey, clip: event.clip, final,
+        takeId: event.takeId, trackId: event.trackId, identity: event.identity, t: event.t,
+        actorBox: event.actorBox, actorTime: event.actorTime, appearanceSimilarity: event.appearanceSimilarity,
         events: [{ windows, clipStart: update.clipStart, clipEnd: update.clipEnd }] });
       const candidate = final && event.trackId != null && event.suggestedMemberId != null
         ? (await tx.select().from(schema.members).where(and(eq(schema.members.id, event.suggestedMemberId),
@@ -318,8 +372,7 @@ export async function storeBackgroundEvent(db: BunSQLDatabase<typeof schema>, cl
         await tx.update(schema.liveEventBatches).set({ payload }).where(eq(schema.liveEventBatches.requestId, requestId));
       } else {
         await tx.insert(schema.events).values({ ...update, id, suggestedMemberId, status: "pending", conf: 0, img: "",
-          zone: "Dumbbell Rack Area", memberName: event.trackId == null ? "Person needs review · Live Lab"
-            : `${event.identity ? event.identity + " · " : ""}Track ${event.trackId} · Live Lab` });
+          zone: "Dumbbell Rack Area" });
         await tx.insert(schema.liveEventBatches).values({ requestId, payload, idsJson: JSON.stringify([id]) });
       }
     });

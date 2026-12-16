@@ -1,10 +1,11 @@
 """Canonical CAM 04 video analysis used by the operator console and batch CLI."""
-from collections import Counter, defaultdict, deque
-from copy import deepcopy
+from collections import Counter, OrderedDict, defaultdict, deque
+from bisect import bisect_left, bisect_right
+from operator import itemgetter
 from dataclasses import dataclass, field
 from fractions import Fraction
 from functools import lru_cache
-from hashlib import blake2s
+from hashlib import blake2s, sha256
 import json
 import logging
 import math
@@ -22,10 +23,11 @@ import numpy as np
 import onnxruntime as ort
 from ultralytics.engine.results import Boxes
 
-from identity.retained_botsort import GALLERY_SIZE, REID_THRESHOLD, RetainedBoTSORT
+from identity.retained_botsort import REID_THRESHOLD, RetainedBoTSORT, lateral_step, upper_body_crop
 from .live_evidence import LiveEvidence
-from .slot_appearance import (cam04_reference, cam04_view, observe_slot_changes, read_cam04_position,
-                              registered_cam04, verify_wrist_contact, visible_segments)
+from .session_identity import SessionMatcher, SessionViews
+from .slot_appearance import (MAX_HIDDEN_SECONDS, SlotChangeTracker, cam04_reference, cam04_view, read_cam04_position,
+                              registered_cam04, verify_wrist_contact)
 
 ROOT = Path(__file__).resolve().parents[2]
 FULL, HOLD, GRACE, EMPTY = 32, 10, 300, 10
@@ -75,12 +77,16 @@ class Config:
     allFrames: bool = False
     previewJpeg: bool = False
     detectorFps: int | None = None
+    adaptiveTracking: bool = False
 
     @property
     def uses_native_frames(self):
-        return self.allFrames or self.detectorFps is not None
+        return self.allFrames or self.detectorFps is not None or self.adaptiveTracking
 
     def __post_init__(self):
+        if type(self.adaptiveTracking) is not bool or (self.adaptiveTracking and
+                (self.allFrames or self.detectorFps is not None or self.equipmentOnly or self.sampleFps != 5)):
+            raise ValueError('Adaptive tracking requires 5 FPS event sampling and no fixed detector rate.')
         if type(self.previewJpeg) is not bool:
             raise ValueError('Invalid preview setting.')
         if self.personRecovery is None:
@@ -160,7 +166,6 @@ def centre(box):
 
 def track_for_wrist_contact(contact, frames):
     """Resolve the rack actor against actual full-video tracks in the same frames."""
-    from bisect import bisect_left, bisect_right
 
     if not contact.bodies:
         return None
@@ -296,7 +301,12 @@ def session(index):
     options.intra_op_num_threads = inference_threads()
     options.inter_op_num_threads = 1
     options.add_session_config_entry('session.intra_op.allow_spinning', '0')
-    return ort.InferenceSession(str(model_path), options, providers=['CPUExecutionProvider'])
+    model = ort.InferenceSession(str(model_path), options, providers=['CPUExecutionProvider'])
+    if index == 0:
+        # Bounded cache for repeat evaluations in this worker. The model
+        # owns its entries so a reload cannot reuse an older model's boxes.
+        model.equipment_cache = OrderedDict()
+    return model
 
 
 def infer(model, tensor):
@@ -344,6 +354,39 @@ def merge_person_detections(primary, recovery):
         else:
             merged.append(candidate)
     return merged
+
+
+def suppress_partial_people(detections, active_boxes):
+    """Prefer a continuing full body over a second crop of its upper body."""
+    if len(detections) < 2 or not active_boxes:
+        return detections
+    keep = []
+    for candidate in detections:
+        part = candidate[0]
+        # A wide box over two side-by-side people is not a third person.
+        # Preserve the two independent boxes, including low-confidence ones
+        # that BoT-SORT can use to maintain an occluded trajectory.
+        width = part[2] - part[0]
+        if width >= .70 * (part[3] - part[1]) and len(detections) >= 3:
+            inside = [box for box, _, _ in detections
+                      if box[2] - box[0] <= .8 * width and intersection(part, box) >= .75 * area(box)
+                      and box[3] - box[1] >= .60 * (part[3] - part[1])]
+            if any(abs(centre(a)[0] - centre(b)[0]) >= .45 * width and iou(a, b) < .15
+                   for i, a in enumerate(inside) for b in inside[i+1:]):
+                continue
+        duplicate = False
+        for body, _, _ in detections:
+            if not upper_body_crop(part, body):
+                continue
+            # Two independent trajectories can overlap while people cross.
+            if any(iou(old, part) >= .55 for old in active_boxes):
+                continue
+            if sum(iou(old, body) >= .60 for old in active_boxes) == 1:
+                duplicate = True
+                break
+        if not duplicate:
+            keep.append(candidate)
+    return keep
 
 
 def prepare(frame):
@@ -708,11 +751,19 @@ class RackCrossingReview:
 
     def fixed_across(self, point, start, end):
         x,y = self.cell(point)
-        times = [t for dx in (-1,0,1) for dy in (-1,0,1)
-                 for t, other in self.observations.get((x+dx,y+dy), [])
-                 if math.dist(point,other) <= 12*self.scale]
-        return any(start-2 <= t <= start-.5 for t in times) and \
-            any(end+.5 <= t <= end+2 for t in times)
+        def seen(left, right):
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    rows = self.observations.get((x+dx, y+dy), ())
+                    first = bisect_left(rows, left, key=itemgetter(0))
+                    for i in range(first, len(rows)):
+                        t, other = rows[i]
+                        if t > right:
+                            break
+                        if math.dist(point, other) <= 12*self.scale:
+                            return True
+            return False
+        return seen(start-2, start-.5) and seen(end+.5, end+2)
 
     def update(self, detections, t):
         while self.recent and t - self.recent[0][0] > 2:
@@ -769,7 +820,10 @@ class RackCrossingReview:
             selected.append(candidate)
         result = []
         for candidate in selected:
-            index = min(range(len(frames)), key=lambda i: abs(frames[i]['t']-candidate['t']))
+            at = candidate['t']
+            index = bisect_left(frames, at, key=itemgetter('t'))
+            if index and (index == len(frames) or at - frames[index-1]['t'] <= frames[index]['t'] - at):
+                index -= 1
             occupied = frames[index]['slotsOccupied']
             kind = candidate['kind'].lower()
             if candidate.get('appearance'):
@@ -793,14 +847,39 @@ class RackCrossingReview:
         return sorted(result, key=lambda row: row['t'])
 
 
-def identities_for(tracks, galleries, peers):
+def identity_summary(label, ids, tracks, best):
+    return dict(identity=label, trackIds=ids, frames=sum(tracks[i]['frames'] for i in ids),
+                firstT=min(tracks[i]['firstT'] for i in ids), lastT=max(tracks[i]['lastT'] for i in ids),
+                carryingFrames=sum(tracks[i]['carryingFrames'] for i in ids),
+                score=sum(tracks[i]['score'] for i in ids), bestCosine=best)
+
+
+def identities_for(tracks, galleries, peers, session_views=None, stats=None, events=()):
+    """Legacy offline grouping for replays without live session assignments."""
     groups = {tid: {tid} for tid in tracks}
     roots = {tid: tid for tid in tracks}
     matches = []
-    for i, (a, ga) in enumerate(galleries.items()):
-        for b, gb in list(galleries.items())[i+1:]:
+    long_matches = set()
+    actors = {e['trackId'] for e in events if e.get('confirmed') and e.get('trackId') is not None}
+    event_links = session_views.event_links(events, peers, stats) if session_views else {}
+    for (a, b), similarity in event_links.items():
+        if a in tracks and b in tracks:
+            matches.append((-similarity, a, b))
+    gallery_items = list(galleries.items())
+    for i, (a, ga) in enumerate(gallery_items):
+        for b, gb in gallery_items[i+1:]:
             gap = max(tracks[a]['firstT'], tracks[b]['firstT']) - min(tracks[a]['lastT'], tracks[b]['lastT'])
-            if b not in peers[a] and 0 <= gap <= 60:
+            if b in peers[a] or gap < 0 or (a in actors and b in actors):
+                continue
+            if gap > 60:
+                if session_views is None:
+                    continue
+                similarity = session_views.similarity(a, b)
+                # Keep near misses as competitors, never as accepted links.
+                if similarity >= SessionViews.MIN_MATCH - SessionViews.MARGIN:
+                    matches.append((-similarity, a, b))
+                    long_matches.add((a, b))
+            else:
                 similarity = max(float(np.dot(x[1], y[1])) for x in ga for y in gb)
                 if similarity >= REID_THRESHOLD:
                     matches.append((-similarity, a, b))
@@ -813,11 +892,23 @@ def identities_for(tracks, galleries, peers):
         # equally plausible appearance match for either endpoint.
         alternatives = [similarity for endpoint, partner in ((a,b),(b,a))
                         for similarity, other in neighbors[endpoint] if other != partner]
-        if alternatives and max(alternatives) >= -negative_similarity - .04:
+        event_match = (a, b) in event_links
+        distant = (a, b) in long_matches
+        if distant and -negative_similarity < SessionViews.MIN_MATCH:
+            continue
+        margin = SessionViews.MARGIN if distant else .04
+        if not event_match and alternatives and max(alternatives) >= -negative_similarity - margin:
             continue
         ra, rb = roots[a], roots[b]
         if ra == rb or any(peers[x] & groups[rb] for x in groups[ra]):
             continue
+        # A non-event fragment must never bridge two different event actors.
+        if not event_match and groups[ra] & actors and groups[rb] & actors:
+            continue
+        if event_match and stats is not None:
+            stats['eventIdentityLinks'] = stats.get('eventIdentityLinks', 0) + 1
+        if distant and stats is not None:
+            stats['sessionLinks'] = stats.get('sessionLinks', 0) + 1
         moved = groups.pop(rb)
         groups[ra].update(moved)
         for member in moved:
@@ -829,10 +920,8 @@ def identities_for(tracks, galleries, peers):
         if len(ids) == 1 and frames < 20:
             continue
         label = f'P{len(identities)+1}'
-        identities.append(dict(identity=label, trackIds=ids, frames=frames,
-            firstT=min(tracks[i]['firstT'] for i in ids), lastT=max(tracks[i]['lastT'] for i in ids),
-            carryingFrames=sum(tracks[i]['carryingFrames'] for i in ids), score=sum(tracks[i]['score'] for i in ids),
-            bestCosine=max((-s for s, a, b in matches if a in members and b in members), default=None)))
+        best = max((-s for s, a, b in matches if a in members and b in members), default=None)
+        identities.append(identity_summary(label, ids, tracks, best))
         labels.update((i, label) for i in ids)
     return identities, labels
 
@@ -885,8 +974,12 @@ def event_windows(event, events, duration, grace):
 
 def align_slot_evidence(transitions, flips, boxes):
     """Associate motion with one independently held physical slot change."""
+    if not transitions or not flips:
+        return [dict(row) for row in transitions]
     vacancy, open_slots, closed_at = {}, {}, {}
-    for index, (slot, t, kind) in sorted(enumerate(flips), key=lambda row: row[1][1]):
+    ordered = sorted(enumerate(flips), key=lambda row: row[1][1])
+    flip_times = [flip[1] for _, flip in ordered]
+    for index, (slot, t, kind) in ordered:
         if kind == 'TAKE':
             open_slots[slot] = index
             vacancy[index] = index
@@ -898,7 +991,9 @@ def align_slot_evidence(transitions, flips, boxes):
     by_motion, by_flip = defaultdict(list), defaultdict(list)
     for index, transition in enumerate(transitions):
         x, y = transition['point']
-        for i, (slot, t, kind) in enumerate(flips):
+        low = bisect_left(flip_times, transition['t'] - 5)
+        high = bisect_right(flip_times, transition['t'] + 5)
+        for i, (slot, t, kind) in ordered[low:high]:
             if kind != transition['kind'] or abs(t - transition['t']) > 5:
                 continue
             if transition['slot'] is not None and transition['slot'] != slot:
@@ -928,9 +1023,10 @@ def live_event_key(*parts):
 
 
 def score(transitions, frames, tracks, grace):
-    from bisect import bisect_left, bisect_right
     events, active, expired = [], [], []
-    times = [f['t'] for f in frames]
+    if not transitions:
+        return []
+    frame_time = itemgetter('t')
     last_pickup = {}
     take_seq = 0
     seen_transitions = set()
@@ -945,17 +1041,17 @@ def score(transitions, frames, tracks, grace):
             expired.append(take)
             take['event']['holderTrackId'] = None
             slot = take['slot']
-            index = bisect_left(times, deadline)
-            observed = index < len(frames) and times[index] <= deadline + 2
+            index = bisect_left(frames, deadline, key=frame_time)
+            observed = index < len(frames) and frames[index]['t'] <= deadline + 2
             slots = frames[index].get('slotObservations') if observed else None
             # A missed detection or an uncalibrated rack cannot prove a
             # penalty. Check the same verified vacancy at the grace deadline.
             empty = (take.get('vacancy') is not None and slots is not None and slot is not None
                      and 0 <= slot < len(slots) and slots[slot] == 'empty')
-            still_open = take.get('vacancyClosedAt', math.inf) > times[index] if observed else False
+            still_open = take.get('vacancyClosedAt', math.inf) > frames[index]['t'] if observed else False
             if empty and still_open and take['trackId'] is not None:
                 tracks[take['trackId']]['score'] -= 1
-                events.append(dict(take['event'], kind='MISSING', t=deadline, confirmedAt=times[index],
+                events.append(dict(take['event'], kind='MISSING', t=deadline, confirmedAt=frames[index]['t'],
                     liveKey=live_event_key('MISSING', take['event']['liveKey'], deadline),
                     label='Not returned · grace expired', durationSec=grace, points=-1, scored=True,
                     note='The pickup slot was still visibly empty when grace expired. A verified late return can still be linked.'))
@@ -967,7 +1063,7 @@ def score(transitions, frames, tracks, grace):
             continue
         seen_transitions.add(key)
         expire(t)
-        ix = max(0, bisect_right(times, t)-1)
+        ix = max(0, bisect_right(frames, t, key=frame_time)-1)
         slot_label = f'slot {slot+1}' if slot is not None else 'slot unknown'
         evidence = transition.get('evidence') or ('carrying-and-slot-crossing' if transition['crossing'] else 'carrying')
         event = dict(t=t, kind=transition['kind'], confirmedAt=transition['confirmedAt'], trackId=tid, slot=slot,
@@ -1027,12 +1123,12 @@ def score(transitions, frames, tracks, grace):
                     event['observations'] = [observation]
                     unmatched_reviews[review_key] = event
         events.append(event)
-    expire(times[-1], end=True)
+    expire(frames[-1]['t'], end=True)
     penalized = {event['takeId'] for event in events if event['kind'] == 'MISSING'}
     for take in active + expired:
         if take['event']['takeId'] in penalized:
             continue
-        elapsed = times[-1] - take['t']
+        elapsed = frames[-1]['t'] - take['t']
         events.append(dict(take['event'], kind='PENDING', label='Take still open',
             durationSec=math.floor(elapsed+.5), note='Grace expired with insufficient vacancy evidence for a penalty.'
             if elapsed >= grace else 'The take remains open at the end of the clip.'))
@@ -1094,16 +1190,22 @@ def encode_evidence(source, windows, destination, check_cancel):
 
 
 class VideoAnalysis:
-    def __init__(self, config, width, height, member_recognition=None):
+    def __init__(self, config, width, height, member_recognition=None, *, identity_session=None):
         self.config, self.width, self.height = config, width, height
         self.step = 1 / config.sampleFps
         self.subsamples = max(1, math.ceil(3 / config.sampleFps)) if not config.equipmentOnly else 1
         self.nearby = False
+        self.approach_until = self.interaction_until = -math.inf
+        self.visible_since = {}
+        self.overlap_pairs = set()
+        self.last_inputs = {}
+        self.adaptive_counts = Counter()
         self.polys = {key: self.polygon(config.zones.get(key, default)) for key, default in
                       [('rackMain', RACK_MAIN), ('rackCenter', RACK_CENTER), ('mirror', MIRROR)]}
         self.machines = [self.polygon(zone['points']) for zone in config.zones.get('machines', [])]
         self.appearance = None
         self.appearance_reads = {}
+        self.appearance_progress = {}
         self.appearance_step = self.step
         self.appearance_view = cam04_view(width, height)
         if (config.cam04SlotAppearance and not config.equipmentOnly and not config.slotBoxes
@@ -1142,7 +1244,8 @@ class VideoAnalysis:
         self.raw_changes = self.confirmed = 0
         self.flips = []
         self.frames, self.tracks, self.last_visible = [], {}, {}
-        self.galleries, self.peers = defaultdict(list), defaultdict(set)
+        self.matcher = SessionMatcher(identity_session)
+        self.previous_crops = {}
         self.dedupe = self.held = 0
         self.smooth = deque(maxlen=5)
         self.level = None
@@ -1155,6 +1258,11 @@ class VideoAnalysis:
         self.person_recovery_until = -math.inf
         self.person_recovery_calls = 0
         self.person_recovery_added = 0
+        self.stage_seconds = Counter()
+        self.recent_people = {}
+        self.handoff_examples = []
+        self.tracking_stats = Counter(personUpdates=0, assignedBoxes=0, weakBoxes=0,
+                                      suppressedParts=0, equipmentPasses=0, appearanceCrops=0)
 
     def polygon(self, points):
         return np.asarray([(x*self.width/2560, y*self.height/1440) for x,y in points], np.float32)
@@ -1258,20 +1366,99 @@ class VideoAnalysis:
                         self.confirmed += 1
         return matches, observations
 
+    def tracking_rate(self, t):
+        if t <= self.interaction_until:
+            return 20
+        return 10 if t <= self.approach_until else 5
+
+    def update_tracking_rate(self, people, t):
+        boxes = {p['trackId']: p['box'] for p in people}
+        # A short-lived false detection must not keep the entire camera at
+        # maximum rate. Boost for established losses and changing overlaps.
+        lost = any(t - since >= .4 for tid, since in self.visible_since.items() if tid not in boxes)
+        self.visible_since = {tid: self.visible_since.get(tid, t) for tid in boxes}
+        pairs = {(a, b) for a in boxes for b in boxes if a < b and iou(boxes[a], boxes[b]) >= .25}
+        if lost or pairs != self.overlap_pairs:
+            self.interaction_until = t + 2
+        self.overlap_pairs = pairs
+
+    def record_handoffs(self, people, t):
+        """Flag spatial handoffs for review without influencing association or scores."""
+        current = {person['trackId']: person['box'] for person in people}
+        recent = {tid: entry for tid, entry in self.recent_people.items() if t - entry[0] <= .5 + 1e-6}
+        missing = set(recent) - current.keys()
+        for tid in sorted(current):
+            if not missing:
+                break
+            # A competing torso ID can already be present on the last frame
+            # before expanding to cover the disappearing person's whole body.
+            matches = []
+            for old in missing:
+                last_t, body = recent[old]
+                if tid in recent:
+                    seen, part = recent[tid]
+                    if seen != last_t or not upper_body_crop(part, body):
+                        continue
+                overlap = iou(body, current[tid])
+                if overlap >= .7 or (overlap >= .25 and lateral_step(body, current[tid])):
+                    matches.append(old)
+            if len(matches) != 1:
+                continue
+            old = matches[0]
+            if any(other != tid and iou(recent[old][1], box) >= .5 for other, box in current.items()):
+                continue
+            self.tracking_stats['possibleHandoffs'] += 1
+            if len(self.handoff_examples) < 20:
+                self.handoff_examples.append(dict(t=round(t, 3), previousId=old, nextId=tid))
+            missing.remove(old)
+            del recent[old]
+        recent.update({tid: (t, box) for tid, box in current.items()})
+        self.recent_people = recent
+
     def people(self, rgb, detections, t, record=True):
+        started = time.perf_counter()
         bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
-        features = [embedding(rgb, d[0]) if d[2] >= PERSON_CONF else None for d in detections]
+        features = []
+        crops = {}
+        for box, _, confidence in detections:
+            if confidence < PERSON_CONF:
+                features.append(None)
+                continue
+            x0, y0, x1, y1 = box
+            key = (int(x0), int(y0), max(int(x0)+1, round(x1)), max(int(y0)+1, round(y1)))
+            left, top, right, bottom = key
+            crop = rgb[top:bottom, left:right]
+            previous = self.previous_crops.get(key)
+            if previous is not None and np.array_equal(previous[0], crop):
+                feature = previous[1]
+                self.tracking_stats['appearanceCacheHits'] += 1
+            else:
+                feature = embedding(rgb, box)
+            crops[key] = (crop.copy() if crop.flags.writeable else crop, feature)
+            features.append(feature)
+        self.previous_crops = crops
+        association = time.perf_counter()
+        self.stage_seconds['appearanceAndColor'] += association - started
         array = np.asarray([(*d[0], d[2], 0) for d in detections], np.float32).reshape(-1,6)
         # BoT-SORT consumes embeddings only for the high-confidence association pass.
         vectors = np.empty(len(features), dtype=object)
         vectors[:] = features
         tracked = self.tracker.update(Boxes(array, rgb.shape[:2]), img=bgr, feats=vectors, timestamp=t)
+        self.stage_seconds['association'] += time.perf_counter() - association
+        self.tracking_stats['unassignedBoxes'] += len(detections) - len(tracked)
+        self.tracking_stats['personUpdates'] += 1
+        self.tracking_stats['appearanceCrops'] += sum(feature is not None for feature in features)
+        self.tracking_stats['assignedBoxes'] += len(tracked)
+        collecting = time.perf_counter()
         people = []
+        observed = set()
         for row in tracked:
             tid, index = int(row[4]), int(row[-1])
             box, _, confidence = detections[index]
+            if confidence < PERSON_CONF:
+                self.tracking_stats['weakBoxes'] += 1
             cx, cy = centre(box)
-            people.append(dict(trackId=tid, box=box, cx=cx, cy=cy, weak=confidence<PERSON_CONF, carrying=False))
+            people.append(dict(trackId=tid, box=box, cx=cx, cy=cy, conf=confidence, weak=confidence<PERSON_CONF, carrying=False))
             if not record:
                 continue
             summary = self.tracks.setdefault(tid, dict(trackId=tid, frames=0, firstT=t, lastT=t,
@@ -1279,19 +1466,58 @@ class VideoAnalysis:
             summary['frames'] += 1
             summary['lastT'] = t
             if features[index] is not None:
-                gallery = self.galleries[tid]
-                gallery.append((area(box), features[index]))
-                gallery.sort(key=lambda view: -view[0])
-                del gallery[GALLERY_SIZE:]
+                x0, y0, x1, y1 = map(int, box)
+                if self.matcher.observe(tid, t, box, confidence, features[index], rgb[y0:y1, x0:x1]):
+                    observed.add(tid)
+        retired = self.matcher.update(people, t, observed)
+        if retired:
+            self.tracker.retire_lost(retired)
         if record:
-            ids = {p['trackId'] for p in people}
-            for tid in ids:
-                self.peers[tid].update(ids - {tid})
+            for person in people:
+                self.tracks[person['trackId']]['identity'] = person['identity']
+        self.stage_seconds['sessionViews'] += time.perf_counter() - collecting
+        if self.config.adaptiveTracking:
+            self.update_tracking_rate(people, t)
+        self.record_handoffs(people, t)
         return people
 
+    def detector_observations(self, index, rgb, prepared, threshold, labels):
+        # Repeated pictures can be byte-identical in camera screen recordings.
+        # Only cache the raw detector output. Association and evidence still
+        # run on every scheduled timestamp, including repeated pictures.
+        cached = self.last_inputs.get(index)
+        if cached is not None and np.array_equal(cached[0], prepared[0]):
+            self.tracking_stats['identicalInputHits'] += 1
+            return cached[1]
+        model = session(index)
+        cache = getattr(model, 'equipment_cache', None) if index == 0 else None
+        observations = None
+        if cache is not None:
+            key = (rgb.shape[:2], prepared[1:], threshold, tuple(labels), sha256(prepared[0]).digest())
+            hit = cache.get(key)
+            if hit is not None:
+                observations = list(hit)
+                self.tracking_stats['equipmentCacheHits'] += 1
+        if observations is None:
+            if index == 0:
+                self.tracking_stats['equipmentPasses'] += 1
+            observations = detect(model, rgb, prepared, threshold, labels, person=index == 1)
+            if cache is not None and len(observations) <= 128:
+                cache[key] = tuple(observations)
+                if len(cache) > 4096:
+                    cache.popitem(last=False)
+        self.last_inputs[index] = (prepared[0], observations)
+        return observations
+
     def primary_people(self, rgb, prepared):
-        return [d for d in detect(session(1), rgb, prepared, .18, ['person'], person=True)
-                if not self.contains('mirror', centre(d[0]))]
+        started = time.perf_counter()
+        primary = [d for d in self.detector_observations(1, rgb, prepared, .18, ['person'])
+                   if not self.contains('mirror', centre(d[0]))]
+        self.stage_seconds['primaryPersonDetection'] += time.perf_counter() - started
+        active = [track.xyxy for track in self.tracker.tracked_stracks if track.is_activated]
+        filtered = suppress_partial_people(primary, active)
+        self.tracking_stats['suppressedParts'] += len(primary) - len(filtered)
+        return filtered
 
     def person_detections(self, rgb, prepared, t, primary=None):
         if primary is None:
@@ -1367,11 +1593,15 @@ class VideoAnalysis:
             self.appearance_reads[position['id']].append((t, reading))
 
     def equipment_detections(self, rgb, prepared):
-        return detect(session(0), rgb, prepared, self.config.confidence, ['dumbbell','weight_plate','barbell'])
+        started = time.perf_counter()
+        equipment = self.detector_observations(0, rgb, prepared, self.config.confidence,
+                                               ['dumbbell','weight_plate','barbell'])
+        self.stage_seconds['equipmentDetection'] += time.perf_counter() - started
+        return equipment
 
-    def predictions(self, rgb):
+    def predictions(self, rgb, *, include_equipment=True):
         prepared = prepare(rgb)
-        equipment = self.equipment_detections(rgb, prepared)
+        equipment = self.equipment_detections(rgb, prepared) if include_equipment else None
         primary = None if self.config.equipmentOnly else self.primary_people(rgb, prepared)
         return prepared, equipment, primary
 
@@ -1452,6 +1682,12 @@ class VideoAnalysis:
                 self.motion.update(key, box, matched.get(det), owner, covered, visible, t)
             self.crossing_review.observe_departures(equipment, people, t, self.on_machine)
             self.crossing_review.record_contacts(people, t)
+            if self.config.adaptiveTracking:
+                if self.nearby:
+                    self.approach_until = t + 2
+                contacts = self.crossing_review.contacts
+                if (contacts and contacts[-1][0] == t) or any(p['carrying'] for p in people):
+                    self.interaction_until = t + 2
             for person in people:
                 row = self.tracks[person['trackId']]
                 row['carryingFrames'] += person['carrying']
@@ -1503,9 +1739,24 @@ class VideoAnalysis:
         return diagnostics
 
     def position_changes(self, position):
-        for segment in visible_segments(self.appearance_reads[position['id']]):
-            yield observe_slot_changes(segment, SlotHistory(max(HOLD, self.config.holdSeconds)),
-                                       self.appearance_step)
+        # Live proposals, clip verification and final scoring share the same
+        # append-only observations. Only advance past newly appended readings.
+        key = position['id']
+        readings = self.appearance_reads[key]
+        progress = self.appearance_progress.get(key)
+        if progress is None or progress[0] is not readings or len(readings) < progress[1]:
+            index, segments = 0, []
+        else:
+            _, index, segments = progress
+        for i in range(index, len(readings)):
+            t, observation = readings[i]
+            if observation != 'unknown' and (not segments or t - segments[-1].last_read_at > MAX_HIDDEN_SECONDS):
+                segments.append(SlotChangeTracker(SlotHistory(max(HOLD, self.config.holdSeconds))))
+            if segments:
+                segments[-1].update(t, observation, self.appearance_step)
+        self.appearance_progress[key] = (readings, len(readings), segments)
+        for segment in segments:
+            yield segment.changes
 
     def wrist_contact(self, source, change, position, bounds, check_cancel, *, source_offset=0):
         return_grip = position['returnGrip'] if change.kind == 'RETURN' else None
@@ -1574,7 +1825,7 @@ class VideoAnalysis:
         if not self.frames or self.config.equipmentOnly:
             return dict(events=[], log=[])
         transitions = align_slot_evidence(self.motion.events, self.flips, self.boxes)
-        tracks = deepcopy(self.tracks)
+        tracks = {tid: {'score': 0} for tid in self.tracks}
         events = [event for event in score(transitions, self.frames, tracks, self.config.graceSeconds)
                   if event['kind'] != 'PENDING']
         appearance_cues = []
@@ -1590,6 +1841,8 @@ class VideoAnalysis:
         events.extend(self.crossing_review.events(self.frames, events, appearance_cues=appearance_cues))
         events.sort(key=lambda event: event['t'])
         starts = sum(event['kind'] == 'TAKE' for event in self.motion.events)
+        for event in events:
+            event['identity'] = self.tracks.get(event.get('trackId'), {}).get('identity')
         return dict(events=events, log=[
             f'{len(self.frames)} backend samples. {starts} carry starts and '
             f'{len(self.motion.events) - starts} carry stops.',
@@ -1597,8 +1850,6 @@ class VideoAnalysis:
         ])
 
     def offer_live_evidence(self, clips, snapshot, check_cancel):
-        from bisect import bisect_left
-
         for event in snapshot['events']:
             if event['kind'] in ('TAKE', 'RETURN') and event['confirmed']:
                 clips.offer(event, event['t']-4, max(event['t']+5, event['confirmedAt']))
@@ -1624,7 +1875,8 @@ class VideoAnalysis:
                         contact = self.wrist_contact(source, change, position, (start, end), check_cancel,
                                                      source_offset=start)
                         if contact is not None:
-                            return dict(event, trackId=track_for_wrist_contact(contact, frames))
+                            tid = track_for_wrist_contact(contact, frames)
+                            return dict(event, trackId=tid, identity=self.matcher.labels.get(tid))
 
                     clips.offer(proposal, min(previous-1, change.changed_at-4),
                                 max(change.changed_at+5, change.confirmed_at), verify)
@@ -1633,6 +1885,7 @@ class VideoAnalysis:
         frames = self.frames
         if self.config.equipmentOnly:
             return dict(frames=frames, events=[])
+        started = time.perf_counter()
         transitions = align_slot_evidence(self.motion.events, self.flips, self.boxes)
         appearance = None
         if self.appearance is not None and source is not None:
@@ -1640,9 +1893,50 @@ class VideoAnalysis:
         events = score(transitions, frames, self.tracks, self.config.graceSeconds)
         events.extend(self.crossing_review.events(frames, events))
         events.sort(key=lambda event: event['t'])
-        identities, labels = identities_for(self.tracks, self.galleries, self.peers)
+        self.stage_seconds['eventVerification'] = time.perf_counter() - started
+        started = time.perf_counter()
+        # Event evidence remains useful for review, but cannot rename a
+        # published person, resolve a disputed track or transfer points.
+        labels = self.matcher.labels
+        self.tracking_stats['ambiguousActorPairs'] = 0
+        links = self.matcher.views.event_links(events, self.matcher.peers, self.tracking_stats)
+        linked = {(a, b) for a, b in links if a in labels and labels[a] == labels.get(b)}
+        self.tracking_stats['eventIdentityLinks'] = len(linked)
+        self.tracking_stats['pendingIdentityTracks'] = len(self.tracks) - len(labels)
+        groups = defaultdict(list)
+        for tid, label in labels.items():
+            groups[label].append(tid)
+        identities = []
+        long_links = 0
+        for label, members in groups.items():
+            best = max((self.matcher.matches[i] for i in members if i in self.matcher.matches), default=None)
+            identities.append(identity_summary(label, sorted(members), self.tracks, best))
+            for a, b in zip(members, members[1:]):
+                if self.tracks[b]['firstT'] - self.tracks[a]['lastT'] > 60 and tuple(sorted((a, b))) not in linked:
+                    long_links += 1
+        self.tracking_stats['sessionLinks'] = long_links
+        # Complete the pending prefix of a resolved track in saved playback.
+        for frame in frames:
+            for person in frame.get('persons', ()):
+                person['identity'] = labels.get(person['trackId'])
+        for transition in transitions:
+            transition['identity'] = labels.get(transition['trackId'])
+        self.stage_seconds['identityGrouping'] = time.perf_counter() - started
         for event in events:
             event['identity'] = labels.get(event['trackId'])
+            if event.get('kind') == 'RETURN' and event.get('takeId') in self.matcher.views.pair_scores:
+                event['appearanceSimilarity'] = self.matcher.views.pair_scores[event['takeId']]
+            # Only describe boxes actually observed near the contact. These
+            # normalized coordinates also work on scaled evidence clips.
+            if event.get('confirmed') and event['trackId'] is not None:
+                i = bisect_left(frames, event['t'], key=lambda f: f['t'])
+                for f in sorted(frames[max(0, i-1):i+1], key=lambda f: abs(f['t'] - event['t'])):
+                    actor = next((p for p in f.get('persons', []) if p['trackId'] == event['trackId']), None)
+                    if actor and abs(f['t'] - event['t']) <= .25:
+                        event['actorBox'] = [round(float(v / scale), 6) for v, scale in
+                                             zip(actor['box'], (self.width, self.height) * 2)]
+                        event['actorTime'] = f['t']
+                        break
         detected = [f['rackDetected'] for f in frames]
         counted = [f['rackCounted'] for f in frames]
         occupied = [f['slotsOccupied'] for f in frames]
@@ -1657,6 +1951,14 @@ class VideoAnalysis:
             personRecoveryCalls=self.person_recovery_calls, personRecoveryAdded=self.person_recovery_added,
             mergedGroups=sum(len(g['trackIds'])>1 for g in identities), minSlots=min(occupied), maxSlots=max(occupied),
             startSlots=occupied[0], endSlots=occupied[-1], slotFlips=self.confirmed)
+        diagnostics['tracking'] = dict(self.tracking_stats, lateralCandidates=getattr(self.tracker, 'lateral_candidates', 0),
+                                       motionCandidates=getattr(self.tracker, 'motion_candidates', 0),
+                                       deferredCrops=getattr(self.tracker, 'deferred_crops', 0),
+                                       possibleHandoffs=self.tracking_stats['possibleHandoffs'],
+                                       handoffExamples=self.handoff_examples,
+                                       stageSeconds={k: round(v, 3) for k, v in self.stage_seconds.items()})
+        if self.config.adaptiveTracking:
+            diagnostics['tracking']['framesByTargetFps'] = dict(self.adaptive_counts)
         if appearance is not None:
             diagnostics['cam04SlotAppearance'] = appearance
         if self.member_recognition is not None:
@@ -1692,11 +1994,14 @@ def render_sample(rgb, frame, physical_boxes, destination):
     image = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
     for item in frame.get('equipment', frame.get('plates', [])):
         cv2.rectangle(image, (round(item['x0']),round(item['y0'])), (round(item['x1']),round(item['y1'])), (90,200,130), 2)
-    for person in frame.get('persons', []):
+    for person in frame.get('previewPeople', frame.get('persons', [])):
         l,t,r,b = map(round, person['box'])
-        color = (80,200,240) if person['carrying'] else (240,160,100)
+        color = (80,200,240) if person.get('carrying') else (240,160,100)
         cv2.rectangle(image, (l,t), (r,b), color, 2)
-        label = f"T{person['trackId']}" + (' CARRYING' if person['carrying'] else '')
+        label = (f"{person.get('identity') or 'Pending'} / T{person['trackId']}"
+                 if 'trackId' in person else 'Person')
+        if person.get('carrying'):
+            label += ' CARRYING'
         cv2.putText(image,label,(l,max(18,t-4)),cv2.FONT_HERSHEY_SIMPLEX,.6,color,2)
     for i, box in enumerate(physical_boxes):
         l,t,r,b = map(round,box)
@@ -1739,15 +2044,17 @@ def native_frames(decoder, width, height, check_cancel):
 
 def preview_person_tracks(detections, tracked):
     """Use the tracker assignment for this observation, including weak matches."""
-    ids_by_box = {tuple(person['box']): person['trackId'] for person in tracked}
+    by_box = {tuple(person['box']): person for person in tracked}
     display = []
     for box, label, confidence in detections or ():
-        track_id = ids_by_box.get(tuple(box))
-        if confidence < PERSON_CONF and track_id is None:
+        match = by_box.get(tuple(box))
+        if confidence < PERSON_CONF and match is None:
             continue
         person = box_json(box, label, confidence)
-        if track_id is not None:
-            person['trackId'] = track_id
+        person['box'] = box
+        person['weak'] = confidence < PERSON_CONF
+        if match is not None:
+            person.update(trackId=match['trackId'], identity=match.get('identity'))
         display.append(person)
     return display
 
@@ -1758,6 +2065,15 @@ def native_preview(state, pts, predictions, matched_row, preview_people):
     previous = state.frames[-1] if state.frames else dict(
         rackRaw=0, rackDetected=0, rackCounted=0, rackSmooth=0, rackHeld=0, slotsOccupied=0,
         slotStates=[], slotPending=[], slotObservations=['unknown'] * FULL, carrierMode='person')
+    if predictions[1] is None:
+        # Only display past equipment observations. A rule tick always gets
+        # fresh detections, including during a rack interaction.
+        # Keep the same style until the next equipment check. A skipped pass
+        # is not a missed detection. Preserve the original observation time.
+        held = [item for item in previous.get('displayEquipment', [])
+                if pts - item['observedAt'] <= (2 if item['stale'] else .25)]
+        return dict(previous, t=pts, equipment=[], plates=[], displayEquipment=held,
+                    dumbbells=[], barbellDets=[], persons=[], carryingIds=[], previewPeople=preview_people)
     equipment = [box_json(*d) for d in predictions[1]
                  if d[1] != 'weight_plate' and not state.contains('mirror', centre(d[0]))]
     return dict(previous, t=pts, equipment=equipment, displayEquipment=None,
@@ -1774,7 +2090,6 @@ def analyze_native_frames(decoder, state, end, count, source_rate, check_cancel)
     limit = (count - 1) * subsamples + 1
     frames = native_frames(decoder, state.width, state.height, check_cancel)
     tick = 0
-    detector_tick = 0
     interval = 1 / source_rate if source_rate > 0 else 0
     current = next(frames, None)
     while current is not None:
@@ -1789,14 +2104,22 @@ def analyze_native_frames(decoder, state, end, count, source_rate, check_cancel)
                 interval = boundary - t
         # A detector tick selects the last native picture at or before it.
         # Always keep rule samples and the final native frame for progress.
+        if state.config.adaptiveTracking:
+            detector_rate = state.tracking_rate(start + t)
         if detector_rate is not None:
-            next_detector_tick = math.ceil((boundary - 1e-9) * detector_rate)
+            # Compare both endpoints on the same clock even when the rate changes.
+            first_tick = math.ceil((t - 1e-9) * detector_rate)
+            next_tick = math.ceil((boundary - 1e-9) * detector_rate)
             rule_sample = tick < limit and tick / (rate * subsamples) < boundary - 1e-9
-            if detector_tick >= next_detector_tick and not rule_sample and next_frame is not None:
+            if first_tick >= next_tick and not rule_sample and next_frame is not None:
                 current = next_frame
                 continue
-            detector_tick = max(detector_tick, next_detector_tick)
-        predictions = state.predictions(rgb)
+            if state.config.adaptiveTracking:
+                state.adaptive_counts[detector_rate] += 1
+        if detector_rate is not None and not rule_sample and not state.config.equipmentOnly:
+            predictions = state.predictions(rgb, include_equipment=False)
+        else:
+            predictions = state.predictions(rgb)
         matched = None
         tracked = None
         # FFmpeg's sampled path uses fps:start_time=0:round=up. A rule tick
@@ -1843,7 +2166,7 @@ def analyze_sampled_frames(decoder, state, config, width, height, count, check_c
 def process_video(video_path, config=None, *, clip_dir=None, render_dir=None, progress=None,
                   preview=None, live=None, check_cancel=lambda: None, member_recognition=None,
                   stream_url=None, wait_for_upload=lambda: None, report_ready=None, live_evidence=None,
-                  stage=lambda value: None):
+                  stage=lambda value: None, identity_session=None):
     """Analyze presentation-clock samples. API and CLI share this entry point."""
     config = config or Config()
     source = Path(video_path).resolve(strict=True)
@@ -1858,7 +2181,8 @@ def process_video(video_path, config=None, *, clip_dir=None, render_dir=None, pr
     count = math.ceil((end-config.start)*config.sampleFps)
     if count <= 0:
         raise ValueError('The requested source window is empty.')
-    state = VideoAnalysis(config,width,height,member_recognition)
+    session_options = {} if identity_session is None else dict(identity_session=identity_session)
+    state = VideoAnalysis(config, width, height, member_recognition, **session_options)
     last_live = 0.0
     if render_dir is not None:
         render_dir = Path(render_dir)
@@ -1895,6 +2219,8 @@ def process_video(video_path, config=None, *, clip_dir=None, render_dir=None, pr
         if native:
             estimated_count = source_count if config.start == 0 and end == duration else 0
             estimated_count = estimated_count or round((end - config.start) * source_rate)
+            if config.adaptiveTracking:
+                estimated_count = 0  # Estimate from observed coverage as tracking speed changes.
             if config.detectorFps is not None:
                 target_count = math.ceil((end - config.start) * config.detectorFps)
                 estimated_count = min(estimated_count or target_count, target_count)
@@ -1961,6 +2287,8 @@ def process_video(video_path, config=None, *, clip_dir=None, render_dir=None, pr
     result = state.result(source, end, check_cancel)
     result.update(width=width,height=height,duration=duration,sampleFps=config.sampleFps,
                   graceSeconds=config.graceSeconds, skipped=state.skipped, personProbes=state.person_probes)
+    if config.adaptiveTracking:
+        result['adaptiveTracking'] = True
     if config.allFrames:
         result['allFrames'] = True
     if config.detectorFps is not None:

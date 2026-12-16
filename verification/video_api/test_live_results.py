@@ -3,10 +3,36 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
-from backend.pipeline.all_rack_pipeline import Config, RackCrossingReview, VideoAnalysis
+from backend.pipeline.all_rack_pipeline import Config, RackCrossingReview, SlotHistory, VideoAnalysis
+from backend.pipeline.slot_appearance import observe_slot_changes, visible_segments
 
 
 class LiveResultsTests(TestCase):
+    def test_incremental_evidence_matches_batch_through_occlusions_and_reset(self):
+        analysis = VideoAnalysis(Config(sampleFps=5), 320, 240)
+        position = {'id': 'rack'}
+        readings = analysis.appearance_reads['rack'] = []
+        states = (['unknown'] * 3 + ['occupied'] * 10 + ['empty'] * 30 +
+                  ['unknown'] * 3 + ['empty'] * 35 + ['occupied'] * 55 +
+                  ['unknown'] * 25 + ['empty'] * 55 + ['occupied'] * 60)
+        for i, state in enumerate(states):
+            readings.append((i / 5, state))
+            expected = [observe_slot_changes(segment, SlotHistory(), .2)
+                        for segment in visible_segments(readings)]
+            self.assertEqual(list(analysis.position_changes(position)), expected)
+        self.assertEqual([[c.kind for c in group] for group in expected], [['TAKE', 'RETURN'], ['RETURN']])
+        with patch.object(SlotHistory, 'update', side_effect=AssertionError('replayed prior evidence')):
+            self.assertEqual(list(analysis.position_changes(position)), expected)
+
+    def test_crossing_checks_only_time_windows_and_includes_endpoints(self):
+        review = RackCrossingReview([], 1)
+        point = (50, 50)
+        rows = review.observations[review.cell(point)]
+        rows.extend([(1, point), (8, point), (13.01, point)])
+        self.assertFalse(review.fixed_across(point, 10, 11))
+        rows.insert(2, (13, point))
+        self.assertTrue(review.fixed_across(point, 10, 11))
+
     def test_provisional_scoring_does_not_change_final_tracks(self):
         analysis = VideoAnalysis.__new__(VideoAnalysis)
         analysis.config = SimpleNamespace(equipmentOnly=False, graceSeconds=300)

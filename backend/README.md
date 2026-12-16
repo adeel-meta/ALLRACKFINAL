@@ -16,6 +16,22 @@ From the checkout, `bash start-console.sh` launches the console and local servic
 .venv-native/bin/python scripts/run_allrack.py test-clips/test.webm --sample-fps .5 --out-dir outputs/my-new-analysis
 ```
 
+### Session identities
+
+Each console analysis starts a separate session. A P-number identifies an estimated person within that session. A T-number identifies a temporary motion track within one source. After at least three clear, separated observations the matcher compares the track with stored views of each person. It uses the existing appearance embedding, upper and lower clothing, texture, box proportions and recent movement on the same camera. Similar or weak matches can stay pending. The report fills in the earlier frames of tracks that resolve later.
+
+A session keeps up to 32 appearance samples per person in memory without an absence timeout. It ends when the run finishes. Saved reports retain the labels and track IDs. They cannot restart matching after a service restart. P-numbers give no membership or scoring authorization. Event points stay on the original tracks.
+
+For several videos in one session, run them together in analysis order.
+
+```bash
+.venv-native/bin/python scripts/run_allrack.py camera-a.mp4 --session-video camera-b.mp4 --out-dir outputs/gym-session
+```
+
+Repeat `--session-video` for more recordings. Each source gets its own report under `source-01`, `source-02` and so on. The CLI applies the same analysis settings to each input. For different camera calibrations, pass the same `IdentitySession()` from `backend.pipeline.session_identity` as `identity_session=` to sequential `process_video` calls with separate `Config` objects. Only appearance memory and P-numbers are shared. Each video has its own tracking, timeline, equipment events and scores.
+
+### Video jobs
+
 The Lab creates one job with `POST /api/video-analysis/jobs`, then uploads the video to that same job in 8 MiB `PUT /api/video-analysis/jobs/{id}/source` chunks. Each chunk carries `Content-Range: bytes start-end/total`; the final chunk starts analysis. A single whole-file PUT remains supported. Poll `GET /api/video-analysis/jobs/{id}`; each new `progress.done` value has a matching JPEG at `GET /api/video-analysis/jobs/{id}/preview/{done}`. Retrieve `result` and `clips/{name}` after completion. Only one analysis runs at a time; completed jobs remain available until the client releases them or starts the next job. The full contract and calibration options are in the [single-pipeline report](../verification/single-pipeline/REPORT.md).
 
 

@@ -7,7 +7,9 @@ from tempfile import TemporaryFile
 import time
 
 
-PALETTE = ('EB6325', '0B9EF5', '81B910', 'C1998B', '4444EF', 'F65C8B')
+# Console TRACK_COLORS in ASS blue-green-red order.
+PALETTE = ('F5835B', '78A60D', '00A3F5', '4D48E5', '94950E',
+           '7C49C2', 'D65C7C', '1E7BE0', 'A56D4A', '1E6D8A')
 
 
 def overlay_row(frame):
@@ -75,8 +77,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     add(1, config.start, end, label(title, scaled[0][0] + 8, scaled[0][1], color))
 
         identities = report.get('trackIdentity', {})
-        identity_colors = {group['identity']: PALETTE[group['trackIds'][0] % len(PALETTE)]
-                           for group in report.get('identities', []) if group.get('trackIds')}
         slots = report.get('physicalSlots') or []
         it = iter(frames)
         frame = next(it, None)
@@ -113,9 +113,15 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     for person in frame.get('previewPeople', frame.get('persons', [])):
                         coords = person.get('box') or tuple(person[k] for k in ('x0', 'y0', 'x1', 'y1'))
                         track = person.get('trackId')
-                        identity = identities.get(str(track))
-                        color = identity_colors.get(identity, PALETTE[track % len(PALETTE)] if track is not None else '64A0F0')
-                        title = f'{identity} · T{track}' if identity else f'Track {track}' if track is not None else 'Person'
+                        identity = identities.get(str(track)) or identities.get(track) or person.get('identity')
+                        color, title = '64A0F0', 'Person'
+                        if identity:
+                            color = PALETTE[(int(identity[1:]) - 1) % len(PALETTE)]
+                            title = f'{identity} · T{track}'
+                        elif track is not None and 'identity' in person:
+                            title = f'Pending · T{track}'
+                        elif track is not None:
+                            color, title = PALETTE[(track - 1) % len(PALETTE)], f'Track {track}'
                         if person.get('carrying'):
                             title += ' · CARRYING'
                         add(1, at, until, box(coords, color))
@@ -125,6 +131,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         banners = {}
         for event in report.get('events', []):
             name = event['kind']
+            if event.get('identity'):
+                name += f" · {event['identity']}"
             if event.get('slot') is not None:
                 name += f' · slot {event["slot"] + 1}'
             banners.setdefault(event['t'], []).append(name)

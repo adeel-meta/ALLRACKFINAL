@@ -2,6 +2,7 @@
 import type { SlotBox, SlotState } from "./physicalSlots";
 
 export interface Det {
+  identity?: string | null;
   x0: number; y0: number; x1: number; y1: number;
   conf: number;
   cls: string;
@@ -27,6 +28,7 @@ export interface FrameInput {
 }
 
 export interface TrackedPerson {
+  identity?: string | null;
   trackId: number;
   box: [number, number, number, number];
   cx: number;
@@ -94,9 +96,7 @@ export interface LiveEvent {
   slot: number | null;
   referencePockets?: number;
   trackId: number | null;
-  /** Identity ("P1", "P2", …) this event's track was merged into
-   *  by the post-run ReID merge; null when the track got no
-   *  identity. Assigned after the run, never used by scoring. */
+  /** Session person ID. Null means pending on assigned tracks. Scoring uses trackId. */
   identity?: string | null;
   suggestedMemberId?: number;
   takeId: number | null;
@@ -109,6 +109,7 @@ export interface LiveEvent {
 }
 
 export interface TrackSummary {
+  identity?: string | null;
   trackId: number;
   frames: number;
   firstT: number;
@@ -118,13 +119,9 @@ export interface TrackSummary {
   mirrorExcluded: number;
 }
 
-/**
- * One person after the post-run ReID merge: one or more raw
- * tracker IDs joined into a single identity (mirrors the identity
- * records reid_pipeline.py writes).
- */
+/** One session identity can cover several temporary tracks. */
 export interface IdentitySummary {
-  /** "P1", "P2", … in first-appearance order. */
+  /** Stable P-number assigned during the session. */
   identity: string;
   /** Raw tracker IDs merged into this person, ascending. */
   trackIds: number[];
@@ -181,6 +178,24 @@ export interface RunDiagnostics {
   carrierMode: "person" | "dumbbell";
   /** Raw person tracks the tracker produced (person mode). */
   trackCount: number;
+  tracking?: {
+    personUpdates: number;
+    assignedBoxes: number;
+    weakBoxes: number;
+    unassignedBoxes: number;
+    suppressedParts: number;
+    deferredCrops: number;
+    equipmentPasses: number;
+    equipmentCacheHits?: number;
+    motionCandidates?: number;
+    framesByTargetFps?: Record<string, number>;
+    possibleHandoffs: number;
+    sessionLinks?: number;
+    eventIdentityLinks?: number;
+    ambiguousActorPairs?: number;
+    handoffExamples: Array<{ t: number; previousId: number; nextId: number }>;
+    stageSeconds: Record<string, number>;
+  };
   /** Identities after the post-run ReID merge. */
   identityCount: number;
   /** Identities formed from more than one raw track. */
@@ -215,8 +230,7 @@ export interface PipelineOutput {
   frames: FrameResult[];
   events: LiveEvent[];
   tracks: TrackSummary[];
-  /** Post-run ReID identity merge (person mode; empty when no
-   *  track produced a usable identity). */
+  /** Resolved session identities in this report. */
   identities: IdentitySummary[];
   /** Raw track id → identity label ("P1") for tracks that belong
    *  to an identity; tracks absent here got no identity. */

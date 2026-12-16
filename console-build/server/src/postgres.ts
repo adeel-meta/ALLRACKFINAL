@@ -114,6 +114,15 @@ CREATE INDEX IF NOT EXISTS events_verified_member ON operator_console.events (ve
 CREATE INDEX IF NOT EXISTS events_suggested_member ON operator_console.events (suggested_member_id);
 CREATE INDEX IF NOT EXISTS live_batches_payload_hash ON operator_console.live_event_batches (md5(payload));
 CREATE INDEX IF NOT EXISTS live_batches_event_ids ON operator_console.live_event_batches USING gin ((ids_json::jsonb));
+CREATE TABLE IF NOT EXISTS operator_console.actor_reviews (
+  id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  pickup_id TEXT NOT NULL REFERENCES operator_console.events(id),
+  return_id TEXT NOT NULL REFERENCES operator_console.events(id),
+  decision TEXT NOT NULL CHECK (decision IN ('same','different','reset')),
+  note TEXT NOT NULL,
+  created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS actor_reviews_pair ON operator_console.actor_reviews (pickup_id, return_id, id DESC);
 CREATE TABLE IF NOT EXISTS operator_console.portrait_cleanup (
   member_id INTEGER PRIMARY KEY,
   created_at BIGINT NOT NULL

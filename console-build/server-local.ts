@@ -13,7 +13,7 @@ import { isOperator, operatorSession } from "./server/src/operatorSession";
 import { localMedia, MAX_SOURCE_BYTES } from "./server/src/localMedia";
 import { portraitDimensions } from "./server/src/memberPhotoValidation";
 import { findMemberPortrait, memberPortraitUpdates, portraitColumn } from "./server/src/memberPortraits";
-import { backgroundMetadata, finishBackgroundEvents, storeBackgroundEvent } from "./server/src/analysisBackground";
+import { backgroundMetadata, finishBackgroundEvents, publishReportActors, storeBackgroundEvent } from "./server/src/analysisBackground";
 import { AnalysisSupervisors, missingSupervisor } from "./server/src/analysisSupervisors";
 import { analysisSummary } from "./server/src/analysisSummary";
 import { retryPortraitCleanup } from "./server/src/memberCleanup";
@@ -434,6 +434,7 @@ const supervisors = new AnalysisSupervisors(resolve(DATA_DIR, "analysis-jobs"), 
     if (result.status !== 200 || typeof data.data?.runId !== "number") throw new Error(data.error ?? "No saved report ID.");
     return data.data.runId;
   },
+  publishActors: actors => publishReportActors(db, meta, actors),
   saveEvent: (event, clip, final) => storeBackgroundEvent(db, CLIPS_DIR, MAX_CLIP_BYTES, meta, event, clip, final),
   finishEvents: keys => finishBackgroundEvents(db, meta, keys),
 }));

@@ -19,6 +19,119 @@ def transition(kind,t,item,slot=None):
     return dict(kind=kind,t=t,confirmedAt=t+2,trackId=1,item=item,slot=slot,crossing=False)
 
 class Regressions(unittest.TestCase):
+    def test_forward_motion_can_support_a_turn_but_not_an_unrelated_appearance(self):
+        for similarity in (.37, 0.):
+            with self.subTest(similarity=similarity):
+                tracker = RetainedBoTSORT(ARGS, 5, timestamp_retention=True)
+                for tick in range(6):
+                    x = 10 + tick * 20
+                    out = observe(tracker, [((x, 10, x+60, 190), (1., 0.))], tick/5)
+                    if not tick:
+                        initial = int(out[0, 4])
+                    self.assertEqual(out[:, 4].tolist(), [initial])
+                count = tracker.motion_candidates
+                feature = (similarity, np.sqrt(1 - similarity**2))
+                out = observe(tracker, [((130, 10, 190, 190), feature)], 1.2)
+                if similarity:
+                    self.assertGreater(tracker.motion_candidates, count)
+                    self.assertEqual(out[:, 4].tolist(), [initial])
+                else:
+                    self.assertEqual(tracker.motion_candidates, count)
+                    self.assertFalse(any(int(row[4]) == initial for row in out))
+
+    def test_sparse_lateral_step_keeps_full_body_through_crossing(self):
+        tracker = RetainedBoTSORT(ARGS, 5, timestamp_retention=True)
+        body = ((100, 100, 180, 300), (1., 0.))
+        original = int(observe(tracker, [body], 0)[0, 4])
+        step = ((139, 108, 205, 298), (.58, np.sqrt(1 - .58 ** 2)))
+        neighbour = ((94, 80, 140, 240), (.56, np.sqrt(1 - .56 ** 2)))
+        out = observe(tracker, [neighbour, step], .2)
+        self.assertEqual([(int(r[4]), int(r[-1])) for r in out], [(original, 1)])
+
+    def test_similar_upper_body_cannot_steal_a_moving_full_body(self):
+        tracker = RetainedBoTSORT(ARGS, 3, timestamp_retention=True)
+        body = ((100, 100, 180, 300), (1., 0.))
+        original = int(observe(tracker, [body], 0)[0, 4])
+        step = ((132, 100, 212, 300), (.58, np.sqrt(1 - .58 ** 2)))
+        partial = ((99, 96, 150, 238), (.68, np.sqrt(1 - .68 ** 2)))
+        output = observe(tracker, [partial, step], 1/3)
+        self.assertEqual([(int(row[4]), int(row[-1])) for row in output], [(original, 1)])
+
+    def test_recent_views_allow_lateral_step_after_turn(self):
+        tracker = RetainedBoTSORT(ARGS, 3, timestamp_retention=True)
+        original = int(observe(tracker, [A], 0)[0, 4])
+        for tick in range(1, 6):
+            observe(tracker, [A], tick / 3)
+        turned = ((10, 10, 50, 130), (.8, .6))
+        observe(tracker, [turned], 2)
+        step = ((26, 10, 66, 130), (.52, np.sqrt(1 - .52 ** 2)))
+        self.assertEqual(observe(tracker, [step], 7/3)[:, 4].tolist(), [original])
+
+    def test_torso_only_gap_does_not_spawn_a_competing_id(self):
+        torso = ((19, 10, 49, 70), (.5, np.sqrt(.75)))
+        for fps in (20, 30):
+            with self.subTest(fps=fps):
+                tracker = RetainedBoTSORT(ARGS, fps, timestamp_retention=True)
+                original = int(observe(tracker, [A], 0)[0, 4])
+                for i in (1, 2):
+                    self.assertEqual(len(observe(tracker, [torso], i / fps)), 0)
+                self.assertEqual(tracker.deferred_crops, 2)
+                self.assertEqual(observe(tracker, [A], 3 / fps)[:, 4].tolist(), [original])
+
+    def test_unrelated_or_persistent_partial_can_start_its_own_track(self):
+        for feature, start in [((0., 1.), .05), ((.5, np.sqrt(.75)), .3)]:
+            tracker = RetainedBoTSORT(ARGS, 20, timestamp_retention=True)
+            original = int(observe(tracker, [A], 0)[0, 4])
+            torso = ((19, 10, 49, 70), feature)
+            observe(tracker, [torso], start)
+            tracks = observe(tracker, [torso], start + .05)
+            self.assertEqual(len(tracks), 1)
+            self.assertNotEqual(int(tracks[0, 4]), original)
+
+    def test_torso_does_not_reactivate_a_dormant_lookalike(self):
+        tracker = RetainedBoTSORT(ARGS, 20, timestamp_retention=True)
+        feature = (.5, np.sqrt(.75))
+        old = ((160, 10, 190, 70), feature)
+        original = int(observe(tracker, [A, old], 0)[0, 4])
+        observe(tracker, [A], .1)
+        observe(tracker, [A], 2.)
+        torso = ((19, 10, 49, 70), feature)
+        self.assertEqual(len(observe(tracker, [torso], 2.05)), 0)
+        self.assertEqual(observe(tracker, [A], 2.1)[:, 4].tolist(), [original])
+
+    def test_partial_lookalike_does_not_steal_weak_local_detection(self):
+        for fps in (5, 20, 30):
+            with self.subTest(fps=fps):
+                tracker = RetainedBoTSORT(ARGS, fps, timestamp_retention=True)
+                original = int(observe(tracker, [A], 0)[0, 4])
+                boxes = Boxes(np.array([[30, 10, 70, 130, .9, 0],
+                                        [12, 10, 52, 130, .3, 0]], np.float32), (500, 500))
+                features = np.array([[.6, .8], [0., 0.]], np.float32)
+                output = tracker.update(boxes, feats=features, timestamp=1 / fps)
+                self.assertEqual([(int(row[4]), int(row[-1])) for row in output], [(original, 1)])
+
+    def test_turning_person_keeps_id_after_large_front_views_fill_gallery(self):
+        for fps in (5, 20, 30):
+            with self.subTest(fps=fps):
+                tracker = RetainedBoTSORT(ARGS, fps, timestamp_retention=True)
+                original = int(observe(tracker, [A], 0)[0, 4])
+                for tick in range(1, fps):
+                    observe(tracker, [A], tick / fps)
+                for step, angle in enumerate((55, 100, 145)):
+                    radians = np.radians(angle)
+                    turned = ((11, 10, 49, 130), (np.cos(radians), np.sin(radians)))
+                    output = observe(tracker, [turned], 1 + step / 5)
+                    self.assertEqual(output[:, 4].tolist(), [original])
+
+    def test_distant_reentry_requires_stronger_appearance(self):
+        for feature, expected in [((.6, .8), False), ((1., 0.), True)]:
+            with self.subTest(feature=feature):
+                tracker = RetainedBoTSORT(ARGS, 5)
+                original = int(observe(tracker, [A], 0)[0, 4])
+                observe(tracker, [], .2)
+                output = observe(tracker, [((260, 10, 300, 130), feature)], 12)
+                self.assertEqual(any(int(row[4]) == original for row in output), expected)
+
     def test_overlap_cleanup_retains_both_people(self):
         tracker=RetainedBoTSORT(ARGS,1)
         old=int(observe(tracker,[A],0)[0,4]);observe(tracker,[A],1)

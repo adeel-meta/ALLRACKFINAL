@@ -1,3 +1,4 @@
+import { previewPersonLabel } from "./preview";
 import { fmtClock } from "../shared";
 import type { FrameResult, LiveEvent } from "./pipeline";
 
@@ -336,7 +337,7 @@ export async function recordMarkedVideo(
           ctx.fillStyle = "#fff";
           ctx.font = `700 ${Math.max(16, width / 48)}px Inter, sans-serif`;
           const banner = near.length
-            ? near.map((event) => `${event.kind}${event.slot != null ? ` · slot ${event.slot + 1}` : ""}${event.identity ? ` · ${event.identity}` : event.trackId != null ? ` · T${event.trackId}` : ""}${event.scored ? ` · ${event.points > 0 ? "+" : ""}${event.points}` : ""}`).join("    ")
+            ? near.map((event) => `${event.kind}${event.slot != null ? ` · slot ${event.slot + 1}` : ""}${event.trackId != null ? ` · ${previewPersonLabel(event)}` : ""}${event.scored ? ` · ${event.points > 0 ? "+" : ""}${event.points}` : ""}`).join("    ")
             : observation?.reused ? "Fast scan: detections reused"
               : observation ? `Observed ${observation.t.toFixed(2)}s` : "No observation";
           ctx.fillText(`${fmtClock(t)}   ${banner}`, 14, Math.max(26, height * 0.045));

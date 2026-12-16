@@ -9,6 +9,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from backend.pipeline.all_rack_pipeline import Config, process_video
+from backend.pipeline.session_identity import IdentitySession
 
 
 def calibration(path):
@@ -40,7 +41,9 @@ def source_fps(video):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('video',type=Path)
+    parser.add_argument('video', type=Path)
+    parser.add_argument('--session-video', type=Path, action='append', default=[],
+                        help='Additional recording in this session. Repeat for more sources, in analysis order.')
     parser.add_argument('--config',type=Path,help='JSON matching the Lab analysis configuration')
     rate = parser.add_mutually_exclusive_group()
     rate.add_argument('--sample-fps',type=float)
@@ -63,34 +66,52 @@ def main(argv=None):
         options['zones'] = json.loads(args.zones.read_text())
     if args.sample_fps is not None:
         options['sampleFps'] = args.sample_fps
-    if args.process_every is not None:
-        if args.process_every <= 0:
-            parser.error('--process-every must be positive')
-        rate = source_fps(args.video)/args.process_every
-        options['sampleFps'] = min(5,max(.5,rate))
-        print(f'Legacy process-every converted to {options["sampleFps"]:.4g} fps on the source clock.')
+    if args.process_every is not None and args.process_every <= 0:
+        parser.error('--process-every must be positive')
     for key, value in [('start',args.start_min),('end',args.end_min)]:
         if value is not None:
             options[key] = value*60
     if args.grace_seconds is not None:
         options['graceSeconds'] = args.grace_seconds
-    args.out_dir.mkdir(parents=True,exist_ok=True)
-    if any((args.out_dir/name).exists() for name in ('events.json','per_frame.csv')):
-        parser.error('Use a new output directory to preserve the earlier run.')
+    directories = []
+    for i, source in enumerate([args.video, *args.session_video], 1):
+        if not source.is_file():
+            parser.error(f'Missing video file {source}')
+        name = f'source-{i:02d}'
+        destination = args.out_dir / name if args.session_video else args.out_dir
+        render = args.render_dir / name if args.render_dir and args.session_video else args.render_dir
+        if any((destination / file).exists() for file in ('events.json', 'per_frame.csv')):
+            parser.error('Use a new output directory to preserve the earlier run.')
+        directories.append((source, destination, render))
 
-    def progress(frame, done, total, skipped, elapsed):
+    session = IdentitySession()
+    for source, destination, render in directories:
+        if args.process_every is not None:
+            rate = source_fps(source) / args.process_every
+            options['sampleFps'] = min(5, max(.5, rate))
+            print(f'Legacy process-every converted to {options["sampleFps"]:.4g} fps on the source clock.')
+        result = analyze_source(source, Config(**options), destination, render, session)
+    return result
+
+
+def analyze_source(source, config, destination, render, session):
+    destination.mkdir(parents=True, exist_ok=True)
+
+    def progress(frame, done, total, skipped, elapsed, **_):
         if done % 30 == 0 or done == total:
             print(f'{done} sampled frames, t={frame["t"]/60:.2f} min, rack={frame.get("slotsOccupied","?")}, {elapsed:.1f}s elapsed',flush=True)
 
-    result = process_video(args.video,Config(**options),clip_dir=args.out_dir/'clips',render_dir=args.render_dir,progress=progress)
-    with (args.out_dir/'events.json').open('x') as file:
+    result = process_video(source, config, clip_dir=destination/'clips', render_dir=render,
+                           progress=progress, identity_session=session)
+    with (destination/'events.json').open('x') as file:
         json.dump(result,file,allow_nan=False,separators=(',',':'))
-    with (args.out_dir/'per_frame.csv').open('x',newline='') as file:
+    with (destination/'per_frame.csv').open('x',newline='') as file:
         writer=csv.writer(file)
-        writer.writerow(['t','occupied_slots','rack_count','rack_detected','rack_counted','persons','carrying_ids'])
+        writer.writerow(['t','occupied_slots','rack_count','rack_detected','rack_counted','persons','carrying_ids','carrying_person_ids'])
         for frame in result['frames']:
             writer.writerow([frame['t'],frame.get('slotsOccupied'),frame.get('rackRaw'),frame.get('rackDetected'),
-                             frame.get('rackCounted'),len(frame.get('persons',[])), ' '.join(map(str,frame.get('carryingIds',[])))])
+                             frame.get('rackCounted'),len(frame.get('persons',[])), ' '.join(map(str,frame.get('carryingIds',[]))),
+                             ' '.join(result['trackIdentity'].get(i, 'pending') for i in frame.get('carryingIds', []))])
     print(f'Wrote {len(result["frames"])} samples and {len(result["events"])} events in {result["elapsedSeconds"]}s.')
     return result
 

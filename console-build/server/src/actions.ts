@@ -18,6 +18,7 @@ import { VERIFIED_SEGMENT } from "./data/verifiedSegment";
 import { LONG_SEGMENT } from "./data/longSegment";
 import { retryPortraitCleanup } from "./memberCleanup";
 import { allocateEventIds } from "./eventIds";
+import { actorReviewActions } from "./actorReview";
 import { LIVE_PROPOSAL_NOTE } from "./analysisBackground";
 
 const settingsShape = z.object({
@@ -296,6 +297,7 @@ const MEMBER_COLORS = [
 ];
 
 export const Actions = {
+  ...actorReviewActions,
   getState: defineAction({
     description: "Loads console settings, members, history, ledger summary and recent runs.",
     request: z.object({ compact: z.boolean().default(false) }),
@@ -311,21 +313,36 @@ export const Actions = {
       offset: z.number().int().min(0).default(0),
       limit: z.number().int().min(1).max(200).default(50),
       search: z.string().trim().max(160).default(""),
+      runId: z.number().int().positive().optional(),
       type: eventShape.shape.type.optional(),
       status: eventShape.shape.status.optional(),
     }),
-    response: z.object({ events: z.array(eventShape), matched: z.number() }),
+    response: z.object({ events: z.array(eventShape.extend({ runId: z.number().nullable() })), matched: z.number() }),
     async handler(ctx, args) {
       const db = ctx.db<BunSQLDatabase<typeof schema>>();
       const e = schema.events;
+      // Each background batch contains one event. Its run key, unlike a
+      // filename or P label, distinguishes repeated analyses of the same file.
+      const batch = schema.liveEventBatches;
+      const run = schema.evalRuns;
+      const batchMatch = sql`${batch.requestId} like 'background:%' and ${batch.idsJson} = json_build_array(${e.id})::text`;
+      const runMatch = eq(run.runKey, sql`split_part(${batch.requestId}, ':', 2)`);
+      const token = /^(p|t|track\s*)([0-9]+)$/i.exec(args.search);
+      const label = token && (token[1]!.toLowerCase() === "p" ? "P" : "Track ") + token[2];
       const where = and(
+        args.runId ? eq(run.id, args.runId) : undefined,
         args.type ? eq(e.type, args.type) : undefined,
         args.status ? eq(e.status, args.status) : undefined,
-        args.search ? sql`strpos(lower(${e.memberName} || ' ' || ${e.equip} || ' ' || ${e.zone} || ' ' || ${e.id}), ${args.search.toLowerCase()}) > 0` : undefined,
+        label ? sql`lower(${label}) = any(string_to_array(lower(${e.memberName}), ' · '))`
+          : args.search ? sql`strpos(lower(${e.memberName} || ' ' || ${e.equip} || ' ' || ${e.zone} || ' ' || ${e.id}), ${args.search.toLowerCase()}) > 0` : undefined,
       );
-      const matched = (await db.select({ value: count() }).from(e).where(where))[0]?.value ?? 0;
-      const rows = await db.select().from(e).where(where).orderBy(desc(e.createdAt), desc(e.id)).limit(args.limit).offset(args.offset);
-      return { events: rows.map(eventView), matched };
+      const totals = db.select({ value: count() }).from(e);
+      const matched = (await (args.runId ? totals.innerJoin(batch, batchMatch).innerJoin(run, runMatch) : totals)
+        .where(where))[0]?.value ?? 0;
+      const rows = await db.select({ event: e, runId: run.id }).from(e)
+        .leftJoin(batch, batchMatch).leftJoin(run, runMatch)
+        .where(where).orderBy(desc(e.createdAt), desc(e.id)).limit(args.limit).offset(args.offset);
+      return { events: rows.map(({ event, runId }) => ({ ...eventView(event), runId })), matched };
     },
   }),
 

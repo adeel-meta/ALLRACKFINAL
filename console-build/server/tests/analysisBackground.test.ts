@@ -16,12 +16,16 @@ test("background event is saved during inference and the same key is finalized",
       }
       if (path.endsWith("/report?view=summary")) return Response.json({ frames: [{}, {}], duration: 50,
         rawTransitions: 1, heldTransitions: 1, scoredPlus: 1, scoredMinus: 0,
-        inconclusiveCount: 0, unconfirmedCount: 0, pendingCount: 0, netPoints: 1, events: [] });
+        inconclusiveCount: 0, unconfirmedCount: 0, pendingCount: 0, netPoints: 1,
+        events: [{ ...proposal, confirmed: true, identity: "P6" }, { ...proposal, confirmed: false, identity: "P8" }] });
       return new Response(path);
     },
     async saveEvent(event, clip, final) {
       expect(await clip.text()).toEndWith(event.clip!);
       trace.push([event.liveKey, final, event.points]);
+    },
+    async publishActors(actors) {
+      trace.push(actors.map(a => [a.liveKey, a.identity]));
     },
     async saveReport(args) {
       expect(args).toMatchObject({ runKey: meta.runKey, sampleCount: 2, videoName: "CAM04.mp4" });
@@ -32,7 +36,7 @@ test("background event is saved during inference and the same key is finalized",
     wait: async () => {},
   });
   await done;
-  expect(trace).toEqual([["return-one", false, 0], "report", ["return-one", true, 1]]);
+  expect(trace).toEqual([["return-one", false, 0], [["return-one", "P6"]], "report", ["return-one", true, 1]]);
   expect(state).toEqual({ saving: false, runId: 42, savedEvents: 1, error: null, status: "saved" });
 });
 

@@ -41,28 +41,36 @@ class WristContact:
     bodies: tuple[tuple[float, tuple[float, float, float, float]], ...]
 
 
-def observe_slot_changes(readings, history, step):
-    """Keep the last visible old state and first visible new state for each flip."""
-    changes = []
-    previous_visible_at = None
-    last_read_at = None
-    for t, observation in readings:
+class SlotChangeTracker:
+    """Advance a single visible segment, keeping only confirmed changes."""
+
+    def __init__(self, history):
+        self.history = history
+        self.changes = []
+        self.previous_visible_at = None
+        self.last_read_at = None
+
+    def update(self, t, observation, step):
         if observation == 'unknown':
-            # Pause the hold through a brief occlusion. Invisible time never
-            # contributes to the required duration.
-            if history.candidate:
-                history.candidate['last'] = None
-            continue
-        if last_read_at is not None and t - last_read_at > MAX_HOLD_OCCLUSION + 1e-6:
-            history.candidate = None
-        last_read_at = t
-        onset = history.update(observation, t, step, observation == 'occupied')
+            if self.history.candidate:
+                self.history.candidate['last'] = None
+            return
+        if self.last_read_at is not None and t - self.last_read_at > MAX_HOLD_OCCLUSION + 1e-6:
+            self.history.candidate = None
+        self.last_read_at = t
+        onset = self.history.update(observation, t, step, observation == 'occupied')
         if onset is not None:
             kind = 'TAKE' if observation == 'empty' else 'RETURN'
-            changes.append(SlotChange(kind, previous_visible_at, onset, t))
-        if observation == history.state:
-            previous_visible_at = t
-    return changes
+            self.changes.append(SlotChange(kind, self.previous_visible_at, onset, t))
+        if observation == self.history.state:
+            self.previous_visible_at = t
+
+
+def observe_slot_changes(readings, history, step):
+    tracker = SlotChangeTracker(history)
+    for t, observation in readings:
+        tracker.update(t, observation, step)
+    return tracker.changes
 
 
 def unique_wrist_contact(observations):

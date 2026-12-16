@@ -35,3 +35,24 @@ test("marked export follows the visible zone, detection and stabilization switch
   expect(raw).not.toContain("Last seen");
   expect(raw).toContain("90%");
 });
+
+test("marked video resolves early previews from the report and leaves uncertain tracks pending", () => {
+  const frame = output.frames[0]!;
+  const person = frame.persons[0]!;
+  const report = {
+    ...output,
+    trackIdentity: { 6: "P6", 19: "P6" },
+    frames: [
+      { ...frame, persons: [{ ...person, trackId: 6, identity: "P6" }] },
+      { ...frame, t: 1, persons: [
+        { ...person, trackId: 19, identity: null },
+        { ...person, trackId: 20, identity: null },
+      ] },
+    ],
+  };
+  const ass = buildMarkedAss(report, zones, 640, 360, 2, 1);
+  expect(ass).toContain("P6 · T6");
+  expect(ass).toContain("P6 · T19");
+  expect(ass).toContain("Pending · T20");
+  expect(ass).not.toContain("Pending · T19");
+});

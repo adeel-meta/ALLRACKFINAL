@@ -1,5 +1,6 @@
+import { previewPersonColor, previewPersonLabel } from "./preview";
 import { scaleSlotBoxes } from "./physicalSlots";
-import { NATIVE_H, NATIVE_W, pointInPolygon, trackColor, type LabZones, type PipelineOutput } from "./pipeline";
+import { NATIVE_H, NATIVE_W, pointInPolygon, type LabZones, type PipelineOutput } from "./pipeline";
 
 const ASS_HEADER = (width: number, height: number) => {
   const size = Math.round(width / 72);
@@ -111,11 +112,9 @@ export function buildMarkedAss(output: PipelineOutput, zones: LabZones, width: n
         det.x0, Math.max(13, det.y0 - 4), hex));
     }
     for (const person of frame.persons) {
-      const id = output.trackIdentity[person.trackId];
-      const group = output.identities.find(identity => identity.identity === id);
-      const hex = trackColor(group?.trackIds[0] ?? person.trackId);
+      const hex = previewPersonColor(person, output.trackIdentity);
       add(1, frame.t, end, drawBox(person.box, hex));
-      add(2, frame.t, end, label((id ? `${id} · T${person.trackId}` : `Track ${person.trackId}`)
+      add(2, frame.t, end, label(previewPersonLabel(person, output.trackIdentity)
         + (person.carrying ? " · CARRYING" : ""),
         person.box[0], Math.max(0, person.box[1] - width / 58), hex));
     }
@@ -123,7 +122,8 @@ export function buildMarkedAss(output: PipelineOutput, zones: LabZones, width: n
   const banners = new Map<number, string[]>();
   for (const event of output.events) {
     const group = banners.get(event.t) ?? [];
-    group.push(event.kind + (event.slot != null ? " · slot " + (event.slot + 1) : ""));
+    group.push(event.kind + (event.slot != null ? " · slot " + (event.slot + 1) : "")
+      + (event.trackId != null ? " · " + previewPersonLabel(event, output.trackIdentity) : ""));
     banners.set(event.t, group);
   }
   const times = [...banners.keys()].sort((a, b) => a - b);
