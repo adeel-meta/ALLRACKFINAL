@@ -32,8 +32,8 @@ fi
 # Use the effective frontend environment. The password stays inside the
 # container and is never included in shell arguments or diagnostic output.
 docker compose exec -T frontend bun -e '
-  const email = process.env.ALLRACK_OPERATOR_EMAIL;
-  const password = process.env.ALLRACK_OPERATOR_PASSWORD;
+  const email = process.env.ALLRACK_OPERATOR_EMAIL?.trim();
+  const password = process.env.ALLRACK_OPERATOR_PASSWORD?.trim();
   if (!email || !password) {
     console.error("Operator credentials are missing from the frontend environment.");
     process.exit(1);
