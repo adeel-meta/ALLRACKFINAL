@@ -117,26 +117,7 @@ path.write_text("\n".join(out) + "\n")
 PY
   chmod 600 .env
   if docker compose version >/dev/null 2>&1; then
-    docker compose up -d --force-recreate --no-deps frontend
-    if command -v curl >/dev/null; then
-      local body origin="http://127.0.0.1:18082" verified=false
-      for attempt in {1..10}; do
-        body="$(OPERATOR_EMAIL="$email" OPERATOR_PASS="$pass" python3 -c \
-          'import json,os; print(json.dumps({"email":os.environ["OPERATOR_EMAIL"],"password":os.environ["OPERATOR_PASS"]}))' \
-          | curl -sS --max-time 5 -X POST "$origin/operator/session" \
-            -H "Content-Type: application/json" -H "Origin: $origin" --data-binary @-)" || body=""
-        if [[ "$body" == *'"authenticated":true'* ]]; then
-          verified=true
-          break
-        fi
-        sleep 1
-      done
-      if [[ "$verified" != true ]]; then
-        echo "Operator login check failed after frontend recreation. Check: docker compose logs --tail=30 frontend" >&2
-        return 1
-      fi
-      echo "Operator login check on 127.0.0.1:18082: OK"
-    fi
+    bash deploy/cpanel/fix-operator-login.sh
   else
     echo "Updated .env (Docker not available — restart frontend manually)." >&2
   fi
