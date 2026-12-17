@@ -159,3 +159,77 @@ class PersistentPeople(TestCase):
                                                              steadyBoxes=False), lambda: None)
             self.assertIn('P6 · T19', output.read_text())
             self.assertIn('Pending · T20', output.read_text())
+
+    def test_final_event_link_reconciles_early_person_ids_without_moving_points(self):
+        state = VideoAnalysis(Config(cam04SlotAppearance=False), 320, 240)
+        first, second = (10, 20, 74, 180), (20, 20, 84, 180)
+        state.tracks = {
+            7: dict(trackId=7, firstT=1, lastT=75, frames=191, carryingFrames=0,
+                    score=0, mirrorExcluded=0, identity='P5'),
+            90: dict(trackId=90, firstT=230, lastT=483, frames=1115, carryingFrames=1,
+                     score=1, mirrorExcluded=0, identity='P23'),
+        }
+        # Other people in the session took earlier P-numbers. The returner
+        # received P23 before its later views resembled the pickup actor.
+        for _ in range(23):
+            state.matcher.session.allocate()
+        state.matcher.labels.update({7: 'P5', 90: 'P23'})
+        return_feature = .8134*self.features[0] + np.sqrt(1-.8134**2)*self.features[1]
+        for tid, at, box, label, feature in ((7, 31.6, first, 'P5', self.features[0]),
+                                              (90, 471.4, second, 'P23', return_feature)):
+            for i in range(5):
+                state.matcher.views.observe(tid, at + i*.3, box, .9, feature, self.crop,
+                                            session=state.matcher.session, identity=label)
+        state.frames = [dict(t=at, rackDetected=30, rackCounted=30, slotsOccupied=30,
+                             persons=[dict(trackId=tid, box=box, identity=label)])
+                        for at, tid, box, label in ((31.6, 7, first, 'P5'),
+                                                    (471.4, 90, second, 'P23'))]
+        events = [dict(kind=kind, takeId=1, t=at, trackId=tid, confirmed=True,
+                       points=points, scored=bool(points))
+                  for kind, at, tid, points in (('TAKE',31.6,7,0), ('RETURN',471.4,90,1))]
+        with patch('backend.pipeline.all_rack_pipeline.align_slot_evidence', return_value=[]), \
+             patch('backend.pipeline.all_rack_pipeline.score', return_value=events):
+            report = state.result()
+        self.assertEqual(report['trackIdentity'], {7: 'P5', 90: 'P5'})
+        self.assertEqual(report['diagnostics']['tracking']['eventIdentityLinks'], 1)
+        self.assertGreater(report['events'][1]['appearanceSimilarity'], .80)
+        self.assertLess(report['events'][1]['appearanceSimilarity'], .83)
+        self.assertEqual(report['events'][0]['points'], 0)
+        self.assertEqual(report['events'][1]['points'], 1)
+        self.assertEqual([track['score'] for track in report['tracks']], [0, 1])
+        self.assertEqual([frame['persons'][0]['identity'] for frame in report['frames']], ['P5', 'P5'])
+        self.assertEqual(state.matcher.session.canonical('P23'), 'P5')
+        json.dumps(report, allow_nan=False)
+        other_camera = SessionMatcher(state.matcher.session)
+        for i in range(3):
+            other_camera.observe(32, i*.3, second, .9, return_feature, self.crop)
+            people = [dict(trackId=32, box=second)]
+            other_camera.update(people, i*.3, {32})
+        self.assertEqual(people[0]['identity'], 'P5')
+
+    def test_event_link_cannot_join_people_seen_together(self):
+        self.show(0, {7: self.features[0], 90: self.features[0]})
+        labels = dict(self.camera.labels)
+        self.assertEqual(self.camera.reconcile_event_links({(7,90): .99}), 0)
+        self.assertEqual(self.camera.labels, labels)
+
+    def test_event_link_splits_actor_from_conflicted_provisional_group(self):
+        first = self.camera.session.allocate()
+        second = self.camera.session.allocate()
+        self.camera.labels.update({7: first, 8: first, 90: second, 91: second})
+        self.camera.peers[91].add(8)
+        actor_samples = []
+        for _ in range(3):
+            sample = (self.features[0], np.zeros((2, 3)), .9, .4, np.zeros(2))
+            actor_samples.append(sample)
+            self.session.add(second, sample, owner=(self.camera.owner, 90))
+            self.session.add(second, (self.features[1], np.zeros((2, 3)), .9, .4,
+                                      np.zeros(2)), owner=(self.camera.owner, 91))
+        self.assertEqual(self.camera.reconcile_event_links({(7,90): .99}), 1)
+        self.assertEqual(self.camera.labels[90], first)
+        self.assertEqual(self.camera.labels[91], second)
+        self.assertNotIn(second, self.session.aliases)
+        self.assertTrue(all(any(item is sample for item in self.session.views[first])
+                            for sample in actor_samples))
+        self.assertTrue(all(not any(item is sample for item in self.session.views[second])
+                            for sample in actor_samples))

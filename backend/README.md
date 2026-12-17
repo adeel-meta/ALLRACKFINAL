@@ -18,9 +18,9 @@ From the checkout, `bash start-console.sh` launches the console and local servic
 
 ### Session identities
 
-Each console analysis starts a separate session. A P-number identifies an estimated person within that session. A T-number identifies a temporary motion track within one source. After at least three clear, separated observations the matcher compares the track with stored views of each person. It uses the existing appearance embedding, upper and lower clothing, texture, box proportions and recent movement on the same camera. Similar or weak matches can stay pending. The report fills in the earlier frames of tracks that resolve later.
+Each console analysis starts a separate session. A P-number identifies an estimated person within that session. A T-number identifies a temporary motion track within one source. After at least three clear, separated observations the matcher compares the track with stored views of each person. It uses the existing appearance embedding, upper and lower clothing, texture, box proportions and recent movement on the same camera. Similar or weak matches can stay pending. The final report also reconciles provisional P-numbers when a pickup and return have a unique appearance match with no co-visible conflict. It fills in earlier frames with the resolved label. Live labels can differ until that final review.
 
-A session keeps up to 32 appearance samples per person in memory without an absence timeout. It ends when the run finishes. Saved reports retain the labels and track IDs. They cannot restart matching after a service restart. P-numbers give no membership or scoring authorization. Event points stay on the original tracks.
+A session keeps up to 32 appearance samples per person in memory without an absence timeout. It ends when the run finishes. Saved reports retain the labels and track IDs. They cannot restart matching after a service restart, and a corrected matcher does not rewrite older reports. Reanalyse the saved source to obtain corrected labels. P-numbers give no membership or scoring authorization. Event points stay on the original tracks.
 
 For several videos in one session, run them together in analysis order.
 

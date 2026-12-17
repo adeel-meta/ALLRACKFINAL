@@ -1895,13 +1895,13 @@ class VideoAnalysis:
         events.sort(key=lambda event: event['t'])
         self.stage_seconds['eventVerification'] = time.perf_counter() - started
         started = time.perf_counter()
-        # Event evidence remains useful for review, but cannot rename a
-        # published person, resolve a disputed track or transfer points.
-        labels = self.matcher.labels
+        # A unique appearance-supported pickup/return can reconcile two
+        # provisional P numbers. Scores stay on their original raw tracks.
         self.tracking_stats['ambiguousActorPairs'] = 0
         links = self.matcher.views.event_links(events, self.matcher.peers, self.tracking_stats)
+        self.tracking_stats['eventIdentityLinks'] = self.matcher.reconcile_event_links(links)
+        labels = {tid: label for tid, label in self.matcher.labels.items() if tid in self.tracks}
         linked = {(a, b) for a, b in links if a in labels and labels[a] == labels.get(b)}
-        self.tracking_stats['eventIdentityLinks'] = len(linked)
         self.tracking_stats['pendingIdentityTracks'] = len(self.tracks) - len(labels)
         groups = defaultdict(list)
         for tid, label in labels.items():
@@ -1909,6 +1909,7 @@ class VideoAnalysis:
         identities = []
         long_links = 0
         for label, members in groups.items():
+            members.sort(key=lambda tid: (self.tracks[tid]['firstT'], tid))
             best = max((self.matcher.matches[i] for i in members if i in self.matcher.matches), default=None)
             identities.append(identity_summary(label, sorted(members), self.tracks, best))
             for a, b in zip(members, members[1:]):
@@ -1916,6 +1917,8 @@ class VideoAnalysis:
                     long_links += 1
         self.tracking_stats['sessionLinks'] = long_links
         # Complete the pending prefix of a resolved track in saved playback.
+        for tid, track in self.tracks.items():
+            track['identity'] = labels.get(tid)
         for frame in frames:
             for person in frame.get('persons', ()):
                 person['identity'] = labels.get(person['trackId'])

@@ -76,6 +76,41 @@ class ViewGallery:
 class IdentitySession(ViewGallery):
     """One in-memory person gallery shared only by sources in the same session."""
 
+    def __init__(self):
+        super().__init__()
+        self.aliases = {}
+        self.sample_owners = {}
+
+    def canonical(self, label):
+        while label in self.aliases:
+            label = self.aliases[label]
+        return label
+
+    def add(self, label, sample, owner=None):
+        previous = self.views[label][:]
+        super().add(label, sample)
+        retained = {id(item) for item in self.views[label]}
+        for item in previous:
+            if id(item) not in retained:
+                self.sample_owners.pop(id(item), None)
+        if owner is not None:
+            self.sample_owners[id(sample)] = owner
+
+    def move_track_views(self, owner, old_label, new_label):
+        """Move retained samples of one track without moving its old P group."""
+        old = self.views[old_label]
+        moved = 0
+        for sample in old[:]:
+            if self.sample_owners.get(id(sample)) != owner:
+                continue
+            index = next(i for i, item in enumerate(old) if item is sample)
+            old.pop(index)
+            self.add(new_label, sample, owner=owner)
+            moved += 1
+        if moved:
+            self._profiles.pop(old_label, None)
+        return moved
+
     def allocate(self):
         label = f'P{len(self.views) + 1}'
         self.views[label] = []
@@ -93,7 +128,7 @@ class SessionViews(ViewGallery):
         # two colours are kept, never crops or data from other sessions.
         self.timeline = deque(maxlen=32768)
 
-    def observe(self, tid, t, box, confidence, feature, crop, *, session=None, identity=None):
+    def observe(self, tid, t, box, confidence, feature, crop, *, session=None, identity=None, owner=None):
         width, height = box[2] - box[0], box[3] - box[1]
         if (feature is None or confidence < .55 or height < 50 or not crop.size or not .22 <= width / height <= .66
                 or t - self.last.get(tid, -1) < self.MIN_INTERVAL - 1e-6):
@@ -114,7 +149,7 @@ class SessionViews(ViewGallery):
         if identity is None:
             self.add(tid, sample)
         else:
-            session.add(identity, sample)
+            session.add(identity, sample, owner=owner)
         return True
 
     def event_links(self, events, peers, stats):
@@ -174,6 +209,7 @@ class SessionMatcher:
 
     def __init__(self, session=None):
         self.session = session if session is not None else IdentitySession()
+        self.owner = object()
         self.views = SessionViews()
         self.labels = {}
         self.peers = defaultdict(set)
@@ -184,7 +220,8 @@ class SessionMatcher:
 
     def observe(self, tid, t, box, confidence, feature, crop):
         return self.views.observe(tid, t, box, confidence, feature, crop,
-                                  session=self.session, identity=self.labels.get(tid))
+                                  session=self.session, identity=self.labels.get(tid),
+                                  owner=(self.owner, tid))
 
     def _record_position(self, person, t):
         tid, box = person['trackId'], person['box']
@@ -233,16 +270,22 @@ class SessionMatcher:
             scores = {}
             evidence = {}
             for tid in pending:
-                forbidden = {self.labels.get(other) for other in self.peers[tid]}
+                forbidden = {self.session.canonical(self.labels[other]) for other in self.peers[tid]
+                             if other in self.labels}
                 profile = self.views.profile(tid)
                 scores[tid] = {}
                 for label in self.session.views:
-                    if label in forbidden:
+                    if not self.session.views[label]:
+                        continue
+                    canonical = self.session.canonical(label)
+                    if canonical in forbidden:
                         continue
                     votes = self.views.votes(profile, self.session.profile(label))
                     if votes:
-                        evidence[tid, label] = votes
-                        scores[tid][label] = sum(votes) / len(votes)
+                        similarity = sum(votes) / len(votes)
+                        if similarity > scores[tid].get(canonical, 0.):
+                            evidence[tid, canonical] = votes
+                            scores[tid][canonical] = similarity
 
             for tid in ready:
                 candidates = scores[tid]
@@ -273,7 +316,51 @@ class SessionMatcher:
                 self.labels[tid] = label
                 self.last_track[label] = tid
                 for sample in self.views.take_views(tid):
-                    self.session.add(label, sample)
+                    self.session.add(label, sample, owner=(self.owner, tid))
         for person in people:
             person['identity'] = self.labels.get(person['trackId'])
         return retired
+
+    def reconcile_event_links(self, links):
+        """Join a uniquely supported pickup and return after the full run.
+
+        A rack vacancy alone never supplies an identity link. The caller
+        passes only links that survived the appearance and bystander checks.
+        Keep raw track scores and IDs intact for review.
+        """
+        accepted = 0
+        for (a, b), similarity in sorted(links.items(), key=lambda row: -row[1]):
+            if a not in self.labels or b not in self.labels:
+                continue
+            left_label = self.session.canonical(self.labels[a])
+            right_label = self.session.canonical(self.labels[b])
+            if left_label == right_label:
+                accepted += 1
+                continue
+            left = {tid for tid, label in self.labels.items() if self.session.canonical(label) == left_label}
+            right = {tid for tid, label in self.labels.items() if self.session.canonical(label) == right_label}
+            group_conflict = (any(self.peers[tid] & right for tid in left)
+                              or any(self.peers[tid] & left for tid in right))
+            if group_conflict:
+                # A provisional P group can contain a wrong appearance join.
+                # The event actor may still safely join the pickup identity
+                # when that track itself never appeared beside its members.
+                if self.peers[b] & left or any(b in self.peers[tid] for tid in left):
+                    continue
+                self.session.move_track_views((self.owner, b), right_label, left_label)
+                self.labels[b] = left_label
+                if self.last_track.get(right_label) == b:
+                    self.last_track.pop(right_label)
+                self.last_track[left_label] = b
+                self.matches[b] = max(self.matches.get(b, 0.), similarity)
+                accepted += 1
+                continue
+            # P-numbers are allocated across the whole shared session. Keep
+            # the older number even when this camera first saw it later.
+            keep, replaced = sorted((left_label, right_label), key=lambda label: int(label[1:]))
+            self.session.aliases[replaced] = keep
+            for tid in left | right:
+                self.labels[tid] = keep
+            self.matches[b] = max(self.matches.get(b, 0.), similarity)
+            accepted += 1
+        return accepted
